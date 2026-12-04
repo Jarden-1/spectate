@@ -911,7 +911,10 @@ void CallController::shareGameWindow(const QString& window) {
         auto source = wgc::capture_window(hwnd, {.monitors = false, .gpu = true});
         if (source) {
             share_opened(generation_, config, false, ScreenShareSources{.pictures = std::move(*source)});
-            if (sharing_) game_process_ = process;
+            if (sharing_) {
+                game_process_ = process;
+                setGameSound(true);
+            }
             return;
         }
     }

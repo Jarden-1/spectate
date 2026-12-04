@@ -39,6 +39,8 @@
 #include "ratcast/engine/android.h"
 #endif
 
+#include <algorithm>
+#include <array>
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
@@ -275,25 +277,41 @@ int main(int argc, char* argv[]) {
         if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
         auto* room = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
         if (!room) return EXIT_FAILURE;
-        auto* speaker_window = room->findChild<QQuickWindow*>(QStringLiteral("spectateSpeakerDock"));
-        const auto overlay = reinterpret_cast<HWND>(room->winId());
-        const auto speaker = speaker_window ? reinterpret_cast<HWND>(speaker_window->winId()) : nullptr;
-        const auto protect = [game](HWND window) {
-            if (!IsWindow(window)) return false;
-            SetWindowLongPtrW(window, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
-            return SetWindowDisplayAffinity(window, 0x11) != FALSE;
+        struct Overlay {
+            QQuickWindow* window;
+            HWND handle;
         };
-        const bool filtered = protect(overlay);
-        const bool speaker_filtered = protect(speaker);
-        room->setProperty("overlayProtected", filtered);
-        room->setProperty("speakerProtected", speaker_filtered);
-        LOG_INFO("app", "game controls capture exclusion requested: toolbar=" << filtered
-                        << " speaker=" << speaker_filtered);
+        const auto protect = [game, room](QQuickWindow* window, const char* property) -> Overlay {
+            const auto handle = window ? reinterpret_cast<HWND>(window->winId()) : nullptr;
+            bool filtered = false;
+            if (IsWindow(handle)) {
+                SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
+                filtered = SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+            }
+            room->setProperty(property, filtered);
+            LOG_INFO("app", "game controls capture exclusion " << property << '=' << filtered);
+            return {window, handle};
+        };
+        const auto find = [room](const char* name) {
+            return room->findChild<QQuickWindow*>(QString::fromLatin1(name));
+        };
+        const std::array overlays{
+            protect(room, "overlayProtected"),
+            protect(find("spectateSpeakerDock"), "speakerProtected"),
+            protect(find("spectateChat"), "chatProtected"),
+            protect(find("spectateQuickChat"), "quickChatProtected"),
+            protect(find("spectateCopyToast"), "toastProtected"),
+        };
+        BOOL animations = TRUE;
+        if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
+            room->setProperty("motionEnabled", animations != FALSE);
         links.show_to(room);
         QTimer follow;
-        QObject::connect(&follow, &QTimer::timeout, room,
-                         [room, game, game_pid, overlay, speaker, closing = false, revision = -1,
-                          previous_game = RECT{}, topmost = false]() mutable {
+        QTimer place_after_resize;
+        place_after_resize.setSingleShot(true);
+        bool placement_dirty = true;
+        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, closing = false,
+                            revision = -1, previous_game = RECT{}, topmost = false]() mutable {
             DWORD owner = 0;
             if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
                 if (!std::exchange(closing, true)) {
@@ -306,46 +324,75 @@ int main(int argc, char* argv[]) {
             const bool minimized = IsIconic(game);
             bool on_top = false;
             for (HWND owner = focused; owner && !minimized; owner = GetWindow(owner, GW_OWNER)) {
-                if (owner != game && owner != overlay && owner != speaker) continue;
-                on_top = true;
-                break;
+                if (owner == game || std::ranges::any_of(overlays, [owner](const Overlay& surface) {
+                    return owner == surface.handle;
+                })) {
+                    on_top = true;
+                    break;
+                }
             }
             if (std::exchange(topmost, on_top) != on_top) {
                 room->setProperty("gameFocused", on_top);
-                SetWindowPos(overlay, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                if (speaker)
-                    SetWindowPos(speaker, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                for (const auto& surface : overlays)
+                    if (surface.handle)
+                        SetWindowPos(surface.handle, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
-            RECT game_rect{}, overlay_rect{};
-            if (minimized || !GetWindowRect(game, &game_rect) ||
-                !GetWindowRect(overlay, &overlay_rect)) return;
+            RECT game_rect{};
+            if (minimized || !GetWindowRect(game, &game_rect)) return;
             const int next = room->property("placementRevision").toInt();
-            if (next == revision && EqualRect(&previous_game, &game_rect)) return;
+            if (!std::exchange(placement_dirty, false) && next == revision &&
+                EqualRect(&previous_game, &game_rect)) return;
             previous_game = game_rect;
             revision = next;
-            const LONG width = overlay_rect.right - overlay_rect.left;
-            const LONG height = overlay_rect.bottom - overlay_rect.top;
             MONITORINFO monitor{sizeof(MONITORINFO)};
             RECT available = game_rect;
             if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor))
                 IntersectRect(&available, &game_rect, &monitor.rcWork);
             if (IsRectEmpty(&available)) return;
             const bool hosting = room->property("hosting").toBool();
-            const LONG x = (available.right + available.left - width) / 2;
-            const LONG y = hosting ? available.top
-                                   : (available.bottom + available.top - height) / 2;
-            SetWindowPos(overlay, nullptr, std::max(available.left, x), std::max(available.top, y),
-                         0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
-            RECT speaker_rect{};
-            if (speaker && GetWindowRect(speaker, &speaker_rect)) {
-                const LONG speaker_width = speaker_rect.right - speaker_rect.left;
-                const LONG inset = (available.bottom - available.top) / 5;
-                SetWindowPos(speaker, nullptr, std::max(available.left, available.right - speaker_width),
-                             available.top + inset, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-        });
+            const LONG height = available.bottom - available.top;
+            const LONG inset = std::max(8L, height / 100);
+            const auto place = [&](const Overlay& surface, const auto& anchor) {
+                RECT bounds{};
+                if (!surface.handle || !GetWindowRect(surface.handle, &bounds)) return;
+                const LONG width = bounds.right - bounds.left;
+                const LONG window_height = bounds.bottom - bounds.top;
+                const auto [x, y] = anchor(width, window_height);
+                SetWindowPos(surface.handle, nullptr, std::max(available.left, x),
+                             std::max(available.top, y), 0, 0,
+                             SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+            };
+            const auto center = [&](LONG width, LONG window_height) {
+                return POINT{(available.right + available.left - width) / 2,
+                             (available.bottom + available.top - window_height) / 2};
+            };
+            place(overlays[0], [&](LONG width, LONG window_height) {
+                POINT point = center(width, window_height);
+                if (hosting) point.y = available.top + inset;
+                return point;
+            });
+            place(overlays[1], [&](LONG width, LONG) {
+                return POINT{available.right - width, available.top + height / 5};
+            });
+            place(overlays[2], center);
+            place(overlays[3], [&](LONG, LONG window_height) {
+                return POINT{available.left + inset, available.bottom - height / 6 - window_height};
+            });
+            place(overlays[4], center);
+        };
+        QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
+        QObject::connect(&place_after_resize, &QTimer::timeout, room, [&] { synchronize(); });
+        const auto schedule_placement = [&] {
+            placement_dirty = true;
+            if (!place_after_resize.isActive()) place_after_resize.start(0);
+        };
+        for (const auto& surface : overlays) {
+            if (!surface.window) continue;
+            QObject::connect(surface.window, &QWindow::widthChanged, &place_after_resize, schedule_placement);
+            QObject::connect(surface.window, &QWindow::heightChanged, &place_after_resize, schedule_placement);
+            QObject::connect(surface.window, &QWindow::visibleChanged, &place_after_resize, schedule_placement);
+        }
         follow.start(150);
         const int result = QGuiApplication::exec();
         if (embedded) QDir(channel_path).removeRecursively();

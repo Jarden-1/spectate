@@ -227,6 +227,7 @@ qt_add_qml_module(ratcast_app
         qml/icons/video-off.svg
         qml/icons/video.svg
         qml/icons/volume-2.svg
+        qml/icons/volume-x.svg
         qml/icons/x.svg
 )
 

@@ -108,6 +108,7 @@ public:
 Q_SIGNALS:
     void unreadChanged();
     void readingChanged();
+    void remoteMessage(const QString& name, const QString& text);
 
 private:
     struct Row {
