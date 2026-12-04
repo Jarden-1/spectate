@@ -10,6 +10,7 @@
 
 #include <QtQml/qqmlextensionplugin.h>
 #include <QColor>
+#include <QClipboard>
 #include <QCommandLineParser>
 #include <QDateTime>
 #include <QDir>
@@ -19,6 +20,8 @@
 #include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickItemGrabResult>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QString>
@@ -311,7 +314,8 @@ int main(int argc, char* argv[]) {
         place_after_resize.setSingleShot(true);
         bool placement_dirty = true;
         auto synchronize = [room, game, game_pid, overlays, &placement_dirty, closing = false,
-                            revision = -1, previous_game = RECT{}, topmost = false]() mutable {
+                            revision = -1, previous_game = RECT{}, topmost = false,
+                            capture_revision = 0, pointer_inside = false]() mutable {
             DWORD owner = 0;
             if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
                 if (!std::exchange(closing, true)) {
@@ -339,6 +343,30 @@ int main(int argc, char* argv[]) {
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             RECT game_rect{};
+            POINT cursor{};
+            RECT toolbar{};
+            const bool have_cursor = GetCursorPos(&cursor);
+            const auto under_cursor = have_cursor ? GetAncestor(WindowFromPoint(cursor), GA_ROOT) : nullptr;
+            const bool pointer = on_top && IsWindowVisible(overlays[0].handle) &&
+                have_cursor && GetWindowRect(overlays[0].handle, &toolbar) &&
+                PtInRect(&toolbar, cursor) && under_cursor == overlays[0].handle;
+            if (std::exchange(pointer_inside, pointer) != pointer)
+                room->setProperty("toolbarPointerInside", pointer);
+            const int capture = room->property("panelCaptureRevision").toInt();
+            if (std::exchange(capture_revision, capture) != capture && on_top) {
+                const auto surface = std::ranges::find_if(overlays, [under_cursor](const Overlay& entry) {
+                    return entry.handle && entry.handle == under_cursor;
+                });
+                if (surface != overlays.end() && surface->window->isVisible()) {
+                    const auto snapshot = surface->window->contentItem()->grabToImage();
+                    if (snapshot) QObject::connect(snapshot.get(), &QQuickItemGrabResult::ready, room,
+                        [room, snapshot] {
+                            if (snapshot->image().isNull()) return;
+                            QGuiApplication::clipboard()->setImage(snapshot->image());
+                            QMetaObject::invokeMethod(room, "panelCopied");
+                        }, Qt::SingleShotConnection);
+                }
+            }
             if (minimized || !GetWindowRect(game, &game_rect)) return;
             const int next = room->property("placementRevision").toInt();
             if (!std::exchange(placement_dirty, false) && next == revision &&
@@ -350,6 +378,10 @@ int main(int argc, char* argv[]) {
             if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor))
                 IntersectRect(&available, &game_rect, &monitor.rcWork);
             if (IsRectEmpty(&available)) return;
+            const auto pixels = static_cast<qreal>(available.right - available.left);
+            const int game_width = std::max(1, static_cast<int>(pixels / room->devicePixelRatio()) - 16);
+            if (room->property("gameWidth").toInt() != game_width)
+                room->setProperty("gameWidth", game_width);
             const bool hosting = room->property("hosting").toBool();
             const LONG height = available.bottom - available.top;
             const LONG inset = std::max(8L, height / 100);
@@ -359,8 +391,9 @@ int main(int argc, char* argv[]) {
                 const LONG width = bounds.right - bounds.left;
                 const LONG window_height = bounds.bottom - bounds.top;
                 const auto [x, y] = anchor(width, window_height);
-                SetWindowPos(surface.handle, nullptr, std::max(available.left, x),
-                             std::max(available.top, y), 0, 0,
+                SetWindowPos(surface.handle, nullptr,
+                             std::clamp(x, available.left, std::max(available.left, available.right - width)),
+                             std::clamp(y, available.top, std::max(available.top, available.bottom - window_height)), 0, 0,
                              SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
             };
             const auto center = [&](LONG width, LONG window_height) {
@@ -377,9 +410,14 @@ int main(int argc, char* argv[]) {
             });
             place(overlays[2], center);
             place(overlays[3], [&](LONG, LONG window_height) {
-                return POINT{available.left + inset, available.bottom - height / 6 - window_height};
+                return POINT{available.left, available.bottom - 2 * inset - window_height};
             });
-            place(overlays[4], center);
+            place(overlays[4], [&](LONG width, LONG window_height) {
+                POINT point = center(width, window_height);
+                if (room->property("chatVisible").toBool())
+                    point.y = available.top + height / 10;
+                return point;
+            });
         };
         QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
         QObject::connect(&place_after_resize, &QTimer::timeout, room, [&] { synchronize(); });

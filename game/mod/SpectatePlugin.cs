@@ -11,25 +11,41 @@ namespace BazzarSpectate
     public sealed class SpectatePlugin : BaseUnityPlugin
     {
         private const string DefaultApi = "https://api.zhanghaoyang.cn/spectate";
+        private const string RoomAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+        private const string RoomInput = "SpectateRoomCode";
         private GameMenu menu;
         private Process companion;
         private string directory;
         private FrameReader video, own, remote;
         private State state = new State();
         private string snapshot = "", invite = "", nickname = "", message = "", notice = "", viewedPeer = "";
-        private string deviceMenu = "", updateStatusPath, updateNotice = "";
-        private bool open, settings, members, chat, selfHidden;
+        private string pendingMessage = "", messageError = "", inviteValidation = "";
+        private string headerHint = "";
+        private string deviceMenu = "", layoutDeviceMenu = "", updateStatusPath, updateNotice = "";
+        private readonly DateTime pluginStartedAt = DateTime.UtcNow;
+        private Rect deviceAnchor, deviceViewport;
+        private Rect lastStage;
+        private Device[] menuDevices;
+        private string selectedDevice;
+        private Vector2 deviceScroll;
+        private bool open, settings, members, chat, selfHidden, chatFollowing = true, gameFocused = true;
         private int commandNumber, paintedFrames, fps, lastPaint = -1, hostLaunchFrame = -1;
         private int selfCorner = 3, remoteCorner = 2;
-        private bool hostPending;
+        private bool hostPending, focusInvite, inviteError, joinPending;
+        private float operationAt;
+        private float cameraRequestedAt, chatSentAt;
+        private bool cameraRequested;
+        private float chatContentHeight;
         private uint displayedSequence;
         private float pollAt, lastNewFrame, fpsAt, reportAt;
         private Vector2 chatScroll, memberScroll, settingsScroll;
         private float requestedVolume = -1, volumeSentAt;
-        private GUIStyle heading, button, primaryButton, panel, body, inputStyle, textButton, slider, thumb;
+        private GUIStyle heading, button, primaryButton, panel, body, inputStyle, textButton, slider, thumb, errorText;
+        private GUIStyle rowLabel, sectionLabel, deviceButton, deviceOption, videoLabel, headerButton;
         private Font panelFont;
         private Texture2D panelBackground, backdrop, control, hover, primary, primaryHover, field;
-        private Texture2D rail, knob;
+        private Texture2D rail, knob, stageBadge;
+        private Texture2D[] toolbarIcons;
 
         [Serializable]
         private sealed class Command
@@ -40,11 +56,12 @@ namespace BazzarSpectate
         [Serializable]
         private sealed class State
         {
-            public bool hosting, joining, joined, muted = true, camera, mirror = true, showFps = true, recording, recordSound;
+            public bool hosting, hostReady, joining, joined, muted = true, camera, mirror = true, showFps = true, recording, recordSound, devicesListed;
             public string status = "", name = "", version = "", roomCode = "", micId = "", speakerId = "", cameraId = "";
             public string recordingFolder = "", recorded = "";
             public float volume = 1;
-            public int unread;
+            public int unread, chatReply, deviceFailures;
+            public bool chatSent;
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
             public Device[] mics = new Device[0], speakers = new Device[0], cameras = new Device[0];
@@ -60,7 +77,7 @@ namespace BazzarSpectate
         [Serializable]
         private sealed class Message
         {
-            public string name, text;
+            public string name, text, time;
             public bool mine;
         }
 
@@ -68,6 +85,7 @@ namespace BazzarSpectate
         private sealed class Device
         {
             public string id, name;
+            public bool missing;
         }
 
         private void Awake()
@@ -90,7 +108,8 @@ namespace BazzarSpectate
 
         private void Open()
         {
-            if (state.hosting || hostPending) return;
+            if (state.hosting) return;
+            if (!open && !state.joined) focusInvite = true;
             open = true;
             if (companion != null && !companion.HasExited) return;
             StopLocal();
@@ -145,7 +164,7 @@ namespace BazzarSpectate
             if (hostLaunchFrame >= 0 && Time.frameCount >= hostLaunchFrame)
             {
                 hostLaunchFrame = -1;
-                Send("host");
+                if (hostPending) Send("startShare");
             }
             if (now >= pollAt)
             {
@@ -153,11 +172,24 @@ namespace BazzarSpectate
                 ReadState();
                 if (settings) ReadUpdateStatus();
             }
-            if (open && !GameMenu.AtMainMenu() && !state.hosting)
+            if ((hostPending || joinPending) && now - operationAt >= 18)
+            {
+                Send("leave");
+                hostPending = joinPending = false;
+                open = true;
+                notice = "连接超时，请重试。";
+            }
+            if (pendingMessage.Length != 0 && now - chatSentAt > 5)
+            {
+                pendingMessage = "";
+                messageError = "发送未确认，请检查连接后重试。";
+            }
+            if (open && !GameMenu.AtMainMenu() && !state.joined && !state.hosting && !hostPending)
                 CloseView();
             if (!open || !state.joined || state.hosting) return;
             if (video.Update() && video.Texture != null) lastNewFrame = now;
-            if (state.camera && !selfHidden) own.Update();
+            if (state.camera && !selfHidden && own.Update() && own.Texture != null)
+                cameraRequested = false;
             if (viewedPeer.Length != 0) remote.Update();
             if (now - fpsAt >= 1f)
             {
@@ -180,7 +212,10 @@ namespace BazzarSpectate
                 using (var file = new FileStream(updateStatusPath, FileMode.Open, FileAccess.Read,
                                                  FileShare.ReadWrite | FileShare.Delete))
                 using (var reader = new StreamReader(file))
-                    updateNotice = reader.ReadToEnd();
+                {
+                    string result = reader.ReadToEnd().Trim();
+                    updateNotice = File.GetLastWriteTimeUtc(updateStatusPath) <= pluginStartedAt ? "" : result;
+                }
             }
             catch (IOException) { }
         }
@@ -201,18 +236,41 @@ namespace BazzarSpectate
                 if (next == null) return;
                 if (snapshot.Length == 0) nickname = next.name ?? "";
                 if (!state.joined && next.joined) fpsAt = Time.unscaledTime;
-                if (!state.camera && next.camera) selfHidden = false;
+                if (!state.camera && next.camera)
+                {
+                    selfHidden = false;
+                    if (viewedPeer.Length != 0 && selfCorner == remoteCorner) selfCorner = NextCorner(selfCorner, remoteCorner);
+                }
+                if (next.chatReply != state.chatReply && pendingMessage.Length != 0)
+                {
+                    if (next.chatSent && message.Trim() == pendingMessage) message = "";
+                    messageError = next.chatSent ? "" : "消息未发送，请重试。";
+                    pendingMessage = "";
+                }
                 if (state.joined && !next.joined)
                 {
                     viewedPeer = "";
                     selfHidden = false;
                     chat = members = false;
+                    pendingMessage = message = messageError = "";
+                    video.ClearTexture();
+                    own.ClearTexture();
+                }
+                if (next.hostReady && hostPending && open)
+                {
+                    open = false;
+                    hostLaunchFrame = Time.frameCount + 2;
                 }
                 if (next.hosting) open = false;
                 if (hostPending && (next.hosting || (!next.joining && next.status.Length > 0)))
                 {
                     hostPending = false;
                     if (!next.hosting) open = true;
+                }
+                if (joinPending && (next.joined || (!next.joining && next.status.Length != 0)))
+                {
+                    joinPending = false;
+                    inviteError = !next.joined;
                 }
                 if (viewedPeer.Length != 0 && !Array.Exists(next.members, member => member.id == viewedPeer && member.camera))
                     SelectCamera("");
@@ -239,24 +297,62 @@ namespace BazzarSpectate
 
         private void CloseView()
         {
-            if (state.joined || state.joining) Send("leave");
+            if (state.joined || state.joining || hostPending || joinPending) Send("leave");
+            hostPending = joinPending = false;
+            hostLaunchFrame = -1;
             open = settings = false;
+        }
+
+        private void OnApplicationFocus(bool focused)
+        {
+            gameFocused = focused;
+            UpdateChatReading();
+        }
+
+        private void UpdateChatReading()
+        {
+            if (state.joined && !state.hosting)
+                Send("reading", chat && !settings && gameFocused && chatFollowing ? "true" : "false");
         }
 
         private void SelectCamera(string id)
         {
             viewedPeer = id;
+            if (id.Length != 0 && state.camera && !selfHidden && selfCorner == remoteCorner)
+                remoteCorner = NextCorner(remoteCorner, selfCorner);
             remote?.ClearTexture();
             Send("cameraPeer", id);
         }
 
         private void OnGUI()
         {
-            if (!open || state.hosting || !GameMenu.AtMainMenu()) return;
+            if (state.hosting && Event.current.type == EventType.KeyDown &&
+                Event.current.alt && Event.current.shift)
+            {
+                if (Event.current.keyCode == KeyCode.S)
+                {
+                    Send("focusToolbar");
+                    Event.current.Use();
+                }
+                else if (Event.current.keyCode == KeyCode.D)
+                {
+                    Send("focusSpeaker");
+                    Event.current.Use();
+                }
+                else if (Event.current.keyCode == KeyCode.P)
+                {
+                    Send("copyPanel");
+                    Event.current.Use();
+                }
+            }
+            if (!open || state.hosting || (!state.joined && !GameMenu.AtMainMenu())) return;
             InitStyles();
+            headerHint = "";
+            if (Event.current.type == EventType.Layout) layoutDeviceMenu = deviceMenu;
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
             {
-                if (settings) CloseSettings();
+                if (settings && deviceMenu.Length != 0) deviceMenu = "";
+                else if (settings) CloseSettings();
                 else CloseView();
                 Event.current.Use();
                 return;
@@ -268,7 +364,7 @@ namespace BazzarSpectate
             float h = Screen.height / scale;
             bool viewing = state.joined && !settings;
             float width = Mathf.Min(w - 42, viewing ? 1320 : 560);
-            float height = Mathf.Min(h - 46, settings ? 640 : viewing ? 804 : 243);
+            float height = Mathf.Min(h - 46, settings ? 640 : viewing ? 804 : 308);
             var area = new Rect((w - width) / 2, (h - height) / 2, width, height);
             GUI.DrawTexture(new Rect(0, 0, w, h), backdrop);
             GUI.Box(area, GUIContent.none, panel);
@@ -276,14 +372,16 @@ namespace BazzarSpectate
             GUILayout.BeginHorizontal();
             GUILayout.Label(settings ? "观战设置" : viewing ? "观战  " + state.roomCode : "观战", heading);
             GUILayout.FlexibleSpace();
-            if (!settings && GUILayout.Button("设置", textButton, GUILayout.Width(56), GUILayout.Height(44)))
+            if (!settings && HeaderControl(new GUIContent(toolbarIcons[7], "观战设置"), 39))
             {
                 settings = true;
+                UpdateChatReading();
                 settingsScroll = Vector2.zero;
                 Send("devices");
             }
-            if (GUILayout.Button(settings ? "返回" : state.joined ? "离开" : "关闭",
-                textButton, GUILayout.Width(56), GUILayout.Height(44)))
+            string closeLabel = settings ? "返回" : state.joined ? "离开" : hostPending || joinPending ? "取消" : "";
+            var closeControl = closeLabel.Length > 0 ? new GUIContent(closeLabel) : new GUIContent(toolbarIcons[8], "关闭");
+            if (HeaderControl(closeControl, closeLabel.Length > 0 ? 54 : 39))
             {
                 if (settings) CloseSettings();
                 else CloseView();
@@ -292,68 +390,161 @@ namespace BazzarSpectate
             GUILayout.Space(8);
             if (settings)
             {
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && deviceMenu.Length == 0;
                 settingsScroll = GUILayout.BeginScrollView(settingsScroll);
                 DrawSettings();
                 GUILayout.EndScrollView();
+                if (Event.current.type == EventType.Repaint) deviceViewport = GUILayoutUtility.GetLastRect();
+                GUI.enabled = enabled;
             }
             else if (viewing) DrawRoom(width - 44, height - 102);
             else DrawEntry();
             GUILayout.EndArea();
+            if (settings && deviceMenu.Length != 0 && deviceMenu == layoutDeviceMenu) DrawDeviceMenu(area);
+            if (Event.current.type == EventType.Repaint && headerHint.Length != 0)
+            {
+                Vector2 pointer = Event.current.mousePosition;
+                GUI.Label(new Rect(pointer.x - 95, pointer.y + 17, 95, 25), headerHint, videoLabel);
+            }
             GUI.matrix = old;
+        }
+
+        private bool HeaderControl(GUIContent label, float width)
+        {
+            var rect = GUILayoutUtility.GetRect(width, 36, GUILayout.Width(width), GUILayout.Height(36));
+            if (Event.current.type == EventType.Repaint && rect.Contains(Event.current.mousePosition))
+                headerHint = label.tooltip;
+            return GUI.Button(rect, label, headerButton);
         }
 
         private void DrawEntry()
         {
+            bool busy = state.joining || hostPending || joinPending;
+            bool ready = snapshot.Length > 0;
+            var enabled = GUI.enabled;
             GUILayout.Label("朋友的房间号", body);
             GUILayout.BeginHorizontal();
-            invite = GUILayout.TextField(invite, 8, inputStyle, GUILayout.Height(44));
-            var enabled = GUI.enabled;
-            GUI.enabled = enabled && !state.joining && snapshot.Length > 0;
-            if (GUILayout.Button("加入", primaryButton, GUILayout.Width(94), GUILayout.Height(44)))
+            GUI.enabled = enabled && !busy;
+            bool submit = Event.current.type == EventType.KeyDown &&
+                (Event.current.keyCode == KeyCode.Return || Event.current.keyCode == KeyCode.KeypadEnter);
+            if (submit) Event.current.Use();
+            GUI.SetNextControlName(RoomInput);
+            string entered = GUILayout.TextField(invite, inputStyle, GUILayout.Height(44));
+            if (entered != invite)
             {
-                Send("name", nickname);
-                Send("join", invite);
+                invite = entered.Length > 32 ? entered.Substring(0, 32) : entered;
+                inviteError = false;
+                inviteValidation = "";
             }
+            if (focusInvite && Event.current.type == EventType.Repaint)
+            {
+                focusInvite = false;
+                GUI.FocusControl(RoomInput);
+            }
+            GUI.enabled = enabled && !busy && ready;
+            if (GUILayout.Button(joinPending ? "加入中…" : "加入房间", primaryButton, GUILayout.Width(112), GUILayout.Height(44)) ||
+                (submit && GUI.enabled))
+                JoinRoom();
             GUILayout.EndHorizontal();
-            GUILayout.Space(6);
-            if (GUILayout.Button("创建房间", textButton, GUILayout.Width(112), GUILayout.Height(42)))
+            GUI.enabled = enabled;
+            var hint = inviteError ? (inviteValidation.Length != 0 ? inviteValidation : state.status) : "输入朋友分享的 8 位房间号";
+            GUILayout.Label(hint, inviteError ? errorText : body);
+            GUILayout.Space(12);
+            var divider = GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true));
+            if (Event.current.type == EventType.Repaint) GUI.DrawTexture(divider, rail);
+            GUILayout.Space(8);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("自动共享当前游戏窗口", body);
+            GUILayout.FlexibleSpace();
+            GUI.enabled = enabled && !busy && ready;
+            if (GUILayout.Button(hostPending ? "开房中…" : "创建房间", button, GUILayout.Width(112), GUILayout.Height(44)))
             {
                 Send("name", nickname);
                 hostPending = true;
-                hostLaunchFrame = Time.frameCount + 2;
-                open = false;
+                inviteError = false;
+                inviteValidation = "";
+                notice = "";
+                operationAt = Time.unscaledTime;
+                Send("host");
             }
             GUI.enabled = enabled;
-            string hint = notice.Length != 0 ? notice : state.status;
-            if (hint.Length != 0) GUILayout.Label(hint, body);
+            GUILayout.EndHorizontal();
+            var feedback = notice.Length != 0 ? notice : state.status;
+            if (!inviteError && (busy || !ready || feedback.Length != 0))
+                GUILayout.Label(feedback.Length != 0 ? feedback : "正在连接房间…", body);
+        }
+
+        private void JoinRoom()
+        {
+            string code = invite.Trim().ToUpperInvariant();
+            if (code.Length != 8 || Array.Exists(code.ToCharArray(), letter => RoomAlphabet.IndexOf(letter) < 0))
+            {
+                inviteError = true;
+                inviteValidation = code.Length != 8 ? "房间号应为 8 位。" : "房间号不含 0、1、I、O 或其他符号。";
+                GUI.FocusControl(RoomInput);
+                return;
+            }
+            inviteError = false;
+            inviteValidation = "";
+            notice = "";
+            joinPending = true;
+            operationAt = Time.unscaledTime;
+            Send("name", nickname);
+            Send("join", code);
         }
 
         private void DrawRoom(float width, float height)
         {
             GUILayout.BeginHorizontal();
-            if (GUILayout.Button(state.muted ? "♩  开麦" : "♩  闭麦", button, GUILayout.Height(46))) Send("mic");
-            if (GUILayout.Button(state.camera ? "▣  关摄像头" : "▣  开摄像头", button, GUILayout.Height(46))) Send("camera");
-            if (GUILayout.Button("♙  成员 " + state.members.Length, button, GUILayout.Height(46))) members = !members;
-            if (GUILayout.Button("▤  聊天" + (state.unread > 0 ? " " + state.unread : ""), button, GUILayout.Height(46)))
+            if (RoomButton(state.muted ? 1 : 0, state.muted ? "开麦" : "静音", !state.muted)) Send("mic");
+            if (RoomButton(state.camera ? 2 : 3, state.camera ? "关摄像头" : "开摄像头", state.camera))
+            {
+                cameraRequested = !state.camera;
+                cameraRequestedAt = Time.unscaledTime;
+                if (!state.camera) own.ClearTexture();
+                Send("camera");
+            }
+            if (RoomButton(4, "成员 " + state.members.Length, members)) members = !members;
+            if (RoomButton(5, "聊天" + (state.unread > 0 ? " " + state.unread : ""), chat))
             {
                 chat = !chat;
-                Send("reading", chat ? "true" : "false");
-                if (chat) chatScroll.y = float.MaxValue;
+                if (chat)
+                {
+                    chatFollowing = true;
+                    chatScroll.y = float.MaxValue;
+                }
+                UpdateChatReading();
             }
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && (video.Texture != null || state.recording);
-            if (GUILayout.Button(state.recording ? "■  停止录制" : "●  录制", button, GUILayout.Height(46))) Send("record");
+            if (RoomButton(6, state.recording ? "停止录制" : "录制", state.recording)) Send("record");
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
 
-            GUILayout.BeginHorizontal();
-            float side = chat || members ? Mathf.Min(250, width / 3) : 0;
-            float videoWidth = width - side - (side > 0 ? 6 : 0);
-            var stage = GUILayoutUtility.GetRect(videoWidth, Mathf.Max(80, height - 61),
-                GUILayout.Width(videoWidth), GUILayout.Height(Mathf.Max(80, height - 61)));
-            DrawVideo(stage);
-            if (side > 0) DrawSidebar(side, height - 61);
-            GUILayout.EndHorizontal();
+            var stage = GUILayoutUtility.GetRect(width, Mathf.Max(80, height - 61),
+                GUILayout.Width(width), GUILayout.Height(Mathf.Max(80, height - 61)));
+            if (Event.current.type == EventType.Repaint) lastStage = stage;
+            float side = Mathf.Min(290, width * .48f);
+            var sidebar = new Rect(lastStage.xMax - side - 8, lastStage.y + 38, side,
+                Mathf.Max(60, height - 110));
+            enabled = GUI.enabled;
+            if ((chat || members) && sidebar.Contains(Event.current.mousePosition)) GUI.enabled = false;
+            DrawVideo(lastStage);
+            GUI.enabled = enabled;
+            if (chat || members)
+            {
+                GUI.Box(sidebar, GUIContent.none, panel);
+                GUILayout.BeginArea(new Rect(sidebar.x + 9, sidebar.y + 9, sidebar.width - 18, sidebar.height - 18));
+                DrawSidebar(sidebar.width - 18, sidebar.height - 18);
+                GUILayout.EndArea();
+            }
+        }
+
+        private bool RoomButton(int icon, string label, bool selected)
+        {
+            return GUILayout.Button(new GUIContent(label, toolbarIcons[icon]), selected ? primaryButton : button,
+                GUILayout.MinWidth(47), GUILayout.Height(46));
         }
 
         private void DrawVideo(Rect stage)
@@ -376,33 +567,50 @@ namespace BazzarSpectate
             string playback = Array.Exists(state.members, member => member.sharing && member.reconnecting) ? "正在重连…"
                 : picture == null ? "等待房主画面…" : Time.unscaledTime - lastNewFrame > 2.5f ? "画面停滞"
                 : state.showFps ? fps + " FPS" : "";
-            if (playback.Length != 0) GUI.Label(new Rect(stage.xMax - 130, stage.y + 7, 124, 28), playback, body);
+            if (playback.Length != 0) GUI.Label(new Rect(stage.xMax - 137, stage.y + 7, 130, 28), playback, videoLabel);
 
             var speakers = Array.FindAll(state.members, member => member.speaking);
             if (speakers.Length > 0)
                 GUI.Label(new Rect(stage.x + 12, stage.y + 7, stage.width - 160, 28),
-                    "正在说话 · " + string.Join("、", Array.ConvertAll(speakers, member => member.name)), body);
-            if (state.camera && !selfHidden)
+                    "正在说话 · " + string.Join("、", Array.ConvertAll(speakers, member => member.name)), videoLabel);
+            if ((state.camera || cameraRequested) && !selfHidden)
             {
                 Rect self = CameraCorner(stage, selfCorner);
                 GUI.Box(self, GUIContent.none, panel);
                 if (own.Texture != null) DrawPicture(self, own.Texture, state.mirror);
-                GUI.Label(new Rect(self.x + 6, self.yMax - 25, 65, 25), "自己", body);
-                if (GUI.Button(new Rect(self.xMax - 38, self.y, 38, 38), "−", button)) selfHidden = true;
-                if (GUI.Button(new Rect(self.x, self.y, 38, 38), "↗", button)) selfCorner = (selfCorner + 1) % 4;
+                string cameraLabel = own.Texture != null ? "自己" : Time.unscaledTime - cameraRequestedAt > 6
+                    ? "摄像头暂无画面" : "正在开启…";
+                GUI.Label(new Rect(self.x + 6, self.yMax - 30, self.width - 12, 24), cameraLabel, videoLabel);
+                if (GUI.Button(new Rect(self.xMax - 38, self.y, 38, 38), "−", button))
+                {
+                    selfHidden = true;
+                    cameraRequested = false;
+                }
+                if (GUI.Button(new Rect(self.x, self.y, 38, 38), "↗", button))
+                    selfCorner = NextCorner(selfCorner, viewedPeer.Length == 0 ? -1 : remoteCorner);
             }
             else if (state.camera && GUI.Button(new Rect(stage.xMax - 94, stage.yMax - 48, 84, 44), "看自己", button))
+            {
+                if (viewedPeer.Length != 0 && selfCorner == remoteCorner) selfCorner = NextCorner(selfCorner, remoteCorner);
                 selfHidden = false;
+            }
             if (viewedPeer.Length != 0)
             {
                 Rect face = CameraCorner(stage, remoteCorner);
                 GUI.Box(face, GUIContent.none, panel);
                 if (remote.Texture != null) DrawPicture(face, remote.Texture, false);
                 var member = Array.Find(state.members, entry => entry.id == viewedPeer);
-                GUI.Label(new Rect(face.x + 6, face.yMax - 25, face.width - 32, 25), member?.name ?? "摄像头", body);
+                GUI.Label(new Rect(face.x + 6, face.yMax - 30, face.width - 12, 24), member?.name ?? "摄像头", videoLabel);
                 if (GUI.Button(new Rect(face.xMax - 38, face.y, 38, 38), "×", button)) SelectCamera("");
-                if (GUI.Button(new Rect(face.x, face.y, 38, 38), "↗", button)) remoteCorner = (remoteCorner + 1) % 4;
+                if (GUI.Button(new Rect(face.x, face.y, 38, 38), "↗", button))
+                    remoteCorner = NextCorner(remoteCorner, state.camera && !selfHidden ? selfCorner : -1);
             }
+        }
+
+        private static int NextCorner(int corner, int occupied)
+        {
+            int next = (corner + 1) % 4;
+            return next == occupied ? (next + 1) % 4 : next;
         }
 
         private static Rect CameraCorner(Rect stage, int corner)
@@ -442,18 +650,50 @@ namespace BazzarSpectate
             if (chat)
             {
                 GUILayout.Label("房间聊天", body);
-                chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(Mathf.Max(56, height - (members ? 231 : 86))));
+                float scrollHeight = Mathf.Max(56, height - (members ? 235 : 100));
+                if (chatFollowing && Event.current.type == EventType.Layout) chatScroll.y = float.MaxValue;
+                float previousScroll = chatScroll.y;
+                chatScroll = GUILayout.BeginScrollView(chatScroll, GUILayout.Height(scrollHeight));
+                GUILayout.BeginVertical();
                 foreach (var line in state.messages)
-                    GUILayout.Label((line.mine ? "自己" : line.name) + "  " + line.text, body);
-                GUILayout.EndScrollView();
-                GUILayout.BeginHorizontal();
-                message = GUILayout.TextField(message, 500, inputStyle, GUILayout.Height(44));
-                if (GUILayout.Button("发送", button, GUILayout.Width(67), GUILayout.Height(44)) && message.Trim().Length != 0)
                 {
-                    Send("chat", message);
-                    message = "";
-                    chatScroll.y = float.MaxValue;
+                    GUILayout.Label((line.mine ? "自己" : line.name) + "  " + line.time, sectionLabel);
+                    GUILayout.Label(line.text, body);
+                    GUILayout.Space(6);
                 }
+                GUILayout.EndVertical();
+                if (Event.current.type == EventType.Repaint)
+                    chatContentHeight = GUILayoutUtility.GetLastRect().height;
+                GUILayout.EndScrollView();
+                if (previousScroll != float.MaxValue && Mathf.Abs(chatScroll.y - previousScroll) > 1)
+                {
+                    bool atEnd = chatScroll.y + scrollHeight >= chatContentHeight - 10;
+                    if (atEnd != chatFollowing)
+                    {
+                        chatFollowing = atEnd;
+                        UpdateChatReading();
+                    }
+                }
+                if (messageError.Length != 0 || message.Length >= 450)
+                    GUILayout.Label(messageError.Length != 0 ? messageError : message.Length + " / 500 字",
+                        messageError.Length != 0 || message.Length > 500 ? errorText : body);
+                GUILayout.BeginHorizontal();
+                string updated = GUILayout.TextField(message, inputStyle, GUILayout.Height(44));
+                if (updated != message)
+                {
+                    message = updated;
+                    messageError = "";
+                }
+                bool enabled = GUI.enabled;
+                GUI.enabled = enabled && message.Length <= 500 && message.Trim().Length != 0 && pendingMessage.Length == 0;
+                if (GUILayout.Button(pendingMessage.Length != 0 ? "发送中" : "发送", button,
+                    GUILayout.Width(67), GUILayout.Height(44)))
+                {
+                    pendingMessage = message.Trim();
+                    chatSentAt = Time.unscaledTime;
+                    Send("chat", pendingMessage);
+                }
+                GUI.enabled = enabled;
                 GUILayout.EndHorizontal();
             }
             GUILayout.EndVertical();
@@ -461,19 +701,34 @@ namespace BazzarSpectate
 
         private void DrawSettings()
         {
+            GUILayout.Label("个人与设备", sectionLabel);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("你的昵称", body, GUILayout.Width(125));
-            nickname = GUILayout.TextField(nickname, 32, inputStyle, GUILayout.Height(39));
+            GUILayout.Label("你的昵称", rowLabel, GUILayout.Width(125), GUILayout.Height(36));
+            nickname = GUILayout.TextField(nickname, 32, inputStyle, GUILayout.Height(36));
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && nickname.Trim() != (state.name ?? "");
+            if (GUILayout.Button("保存", button, GUILayout.Width(68), GUILayout.Height(36))) Send("name", nickname.Trim());
+            GUI.enabled = enabled;
             GUILayout.EndHorizontal();
             DeviceRow("麦克风", state.mics, state.micId, "micDevice");
             DeviceRow("耳机／扬声器", state.speakers, state.speakerId, "speakerDevice");
             DeviceRow("摄像头", state.cameras, state.cameraId, "cameraDevice");
+            GUILayout.Space(8);
+            GUILayout.Label("观看", sectionLabel);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("游戏声音", body, GUILayout.Width(125));
+            GUILayout.Label("游戏播放音量", rowLabel, GUILayout.Width(125), GUILayout.Height(30));
             if (requestedVolume >= 0 && (Mathf.Abs(state.volume - requestedVolume) < .012f ||
                     Time.unscaledTime > volumeSentAt + 1)) requestedVolume = -1;
             float shown = requestedVolume < 0 ? Mathf.Clamp01(state.volume) : requestedVolume;
-            float requested = GUILayout.HorizontalSlider(shown, 0, 1, slider, thumb, GUILayout.Height(30));
+            var track = GUILayoutUtility.GetRect(90, 30, GUILayout.ExpandWidth(true));
+            float requested = GUI.HorizontalSlider(track, shown, 0, 1, slider, thumb);
+            if (Event.current.type == EventType.Repaint)
+            {
+                const float diameter = 16;
+                GUI.DrawTexture(new Rect(track.x + 2, track.center.y - 2, track.width - 4, 4), rail);
+                GUI.DrawTexture(new Rect(track.x + (track.width - diameter) * shown,
+                    track.center.y - diameter / 2, diameter, diameter), knob);
+            }
             if (Mathf.Abs(requested - shown) > .001f)
             {
                 float snapped = Mathf.Round(requested * 20) / 20;
@@ -484,36 +739,47 @@ namespace BazzarSpectate
                     Send("gameVolume", snapped.ToString(CultureInfo.InvariantCulture));
                 }
             }
-            GUILayout.Label(Mathf.RoundToInt(shown * 100) + "%", body, GUILayout.Width(64));
+            GUILayout.Label(Mathf.RoundToInt(shown * 100) + "%", rowLabel, GUILayout.Width(50), GUILayout.Height(30));
             GUILayout.EndHorizontal();
             SettingSwitch("显示播放帧率", state.showFps, "fps");
             SettingSwitch("镜像本地摄像头", state.mirror, "mirror");
+            GUILayout.Space(8);
+            GUILayout.Label("录制", sectionLabel);
             SettingSwitch("录制包含游戏声音", state.recordSound, "recordSound");
-            GUILayout.Label(state.recordingFolder.Length == 0 ? "录制目录：Windows 视频" : state.recordingFolder, body);
             GUILayout.BeginHorizontal();
+            GUILayout.Label(state.recordingFolder.Length == 0 ? "Windows 视频" : state.recordingFolder, rowLabel, GUILayout.Height(36));
+            GUILayout.FlexibleSpace();
             if (GUILayout.Button("更改目录", textButton, GUILayout.Width(86), GUILayout.Height(36))) Send("folder");
             if (state.recorded.Length > 0 && GUILayout.Button("打开录像目录", textButton, GUILayout.Width(115), GUILayout.Height(36))) Send("recordFolder");
             GUILayout.EndHorizontal();
+            GUILayout.Space(8);
+            GUILayout.Label("更新", sectionLabel);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(state.version, body);
-            if (GUILayout.Button("检查更新", textButton, GUILayout.Width(94), GUILayout.Height(38))) Send("update");
+            GUILayout.Label(state.version, rowLabel, GUILayout.Height(38));
+            GUILayout.FlexibleSpace();
+            if (GUILayout.Button("检查更新", textButton, GUILayout.Width(94), GUILayout.Height(38)))
+            {
+                Send("update");
+            }
             GUILayout.EndHorizontal();
             if (updateNotice.Length != 0) GUILayout.Label(updateNotice, body);
         }
 
         private void CloseSettings()
         {
-            Send("name", nickname);
+            nickname = state.name ?? "";
             settings = false;
             deviceMenu = "";
+            if (!state.joined) focusInvite = true;
+            UpdateChatReading();
         }
 
         private void SettingSwitch(string caption, bool on, string action)
         {
             GUILayout.BeginHorizontal();
-            GUILayout.Label(caption, body);
+            GUILayout.Label(caption, rowLabel, GUILayout.Height(34));
             GUILayout.FlexibleSpace();
-            if (GUILayout.Button(on ? "● 开" : "○ 关", on ? primaryButton : textButton,
+            if (GUILayout.Button(on ? "开" : "关", on ? primaryButton : button,
                 GUILayout.Width(68), GUILayout.Height(34))) Send(action);
             GUILayout.EndHorizontal();
         }
@@ -522,25 +788,66 @@ namespace BazzarSpectate
         {
             int index = Array.FindIndex(devices, item => item.id == current);
             GUILayout.BeginHorizontal();
-            GUILayout.Label(caption, body, GUILayout.Width(125));
-            string name = index < 0 ? "系统默认" : devices[index].name;
-            if (GUILayout.Button(name + (deviceMenu == action ? "  ▴" : "  ▾"), textButton, GUILayout.Height(40)))
+            GUILayout.Label(caption, rowLabel, GUILayout.Width(125), GUILayout.Height(36));
+            string name = index < 0 ? (current.Length == 0 ? "系统默认" : "所选设备不可用")
+                : devices[index].name + (devices[index].missing ? "（不可用）" : "");
+            var rect = GUILayoutUtility.GetRect(100, 36, GUILayout.ExpandWidth(true));
+            if (GUI.Button(rect, name + (deviceMenu == action ? "  ▴" : "  ▾"), deviceButton))
             {
                 deviceMenu = deviceMenu == action ? "" : action;
+                deviceScroll = Vector2.zero;
+            }
+            if (deviceMenu == action)
+            {
+                menuDevices = devices;
+                selectedDevice = current;
+                if (Event.current.type != EventType.Layout)
+                {
+                    deviceAnchor = rect;
+                }
             }
             GUILayout.EndHorizontal();
-            if (deviceMenu != action) return;
-            if (GUILayout.Button("系统默认", textButton, GUILayout.Height(36)))
+        }
+
+        private void DrawDeviceMenu(Rect area)
+        {
+            if (menuDevices == null || deviceAnchor.width <= 0) return;
+            Vector2 anchor = new Vector2(area.x + 22, area.y + 16) + deviceViewport.position +
+                deviceAnchor.position - settingsScroll;
+            int failure = deviceMenu == "micDevice" ? 1 : deviceMenu == "speakerDevice" ? 2 : 4;
+            bool failed = (state.deviceFailures & failure) != 0;
+            float height = Mathf.Min(224, 15 + 40 * (menuDevices.Length + 1) + (failed || menuDevices.Length == 0 ? 31 : 0));
+            float below = anchor.y + deviceAnchor.height + 3;
+            var popup = new Rect(anchor.x, below + height <= area.yMax ? below : anchor.y - height - 3,
+                deviceAnchor.width, height);
+            if (Event.current.type == EventType.MouseDown && !popup.Contains(Event.current.mousePosition))
             {
-                Send(action, "");
+                deviceMenu = "";
+                Event.current.Use();
+                return;
+            }
+            GUI.Box(popup, GUIContent.none, panel);
+            GUILayout.BeginArea(new Rect(popup.x + 7, popup.y + 5, popup.width - 14, popup.height - 10));
+            deviceScroll = GUILayout.BeginScrollView(deviceScroll);
+            ChooseDevice("", "系统默认");
+            foreach (var device in menuDevices) ChooseDevice(device.id, device.name + (device.missing ? "（不可用）" : ""));
+            if (failed && GUILayout.Button("设备检测失败，重新检测", textButton, GUILayout.Height(29))) Send("devices");
+            else if (!failed && menuDevices.Length == 0)
+                GUILayout.Label(state.devicesListed ? "未发现其他设备" : "正在检测设备…", body);
+            GUILayout.EndScrollView();
+            GUILayout.EndArea();
+        }
+
+        private void ChooseDevice(string id, string name)
+        {
+            var rect = GUILayoutUtility.GetRect(100, 36, GUILayout.ExpandWidth(true));
+            if (GUI.Button(rect, name, deviceOption))
+            {
+                if (id != selectedDevice) Send(deviceMenu, id);
                 deviceMenu = "";
             }
-            foreach (var device in devices)
-                if (GUILayout.Button(device.name, device.id == current ? primaryButton : textButton, GUILayout.Height(36)))
-                {
-                    Send(action, device.id);
-                    deviceMenu = "";
-                }
+            if (id == selectedDevice && Event.current.type == EventType.Repaint)
+                GUI.Label(new Rect(rect.xMax - 27, rect.y, 20, rect.height), "✓", sectionLabel);
         }
 
         private void InitStyles()
@@ -570,6 +877,10 @@ namespace BazzarSpectate
             textButton.active.background = null;
             textButton.focused.background = null;
             textButton.hover.textColor = Color.white;
+            headerButton = new GUIStyle(textButton) { imagePosition = ImagePosition.ImageLeft, border = button.border };
+            headerButton.hover.background = hover;
+            headerButton.active.background = control;
+            headerButton.focused.background = hover;
             primaryButton = new GUIStyle(button);
             primaryButton.normal.background = primary;
             primaryButton.active.background = primary;
@@ -577,6 +888,19 @@ namespace BazzarSpectate
             primaryButton.focused.background = primaryHover;
             body = new GUIStyle(GUI.skin.label) { font = panelFont, fontSize = 16, wordWrap = true };
             body.normal.textColor = new Color(.93f, .85f, .73f);
+            errorText = new GUIStyle(body);
+            errorText.normal.textColor = new Color(1f, .66f, .48f);
+            stageBadge = Solid(new Color(.10f, .065f, .045f, .94f));
+            videoLabel = new GUIStyle(body) { alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip,
+                wordWrap = false, padding = new RectOffset(7, 6, 0, 0) };
+            videoLabel.normal.background = stageBadge;
+            toolbarIcons = PanelArt.ToolbarIcons(gold);
+            rowLabel = new GUIStyle(body) { alignment = TextAnchor.MiddleLeft, wordWrap = false, clipping = TextClipping.Clip };
+            sectionLabel = new GUIStyle(rowLabel) { fontStyle = FontStyle.Bold };
+            sectionLabel.normal.textColor = gold;
+            deviceButton = new GUIStyle(button) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(14, 10, 0, 0),
+                clipping = TextClipping.Clip };
+            deviceOption = new GUIStyle(deviceButton) { padding = new RectOffset(7, 27, 0, 0) };
             field = PanelArt.Plate(new Color(.18f, .12f, .08f), new Color(.075f, .047f, .032f), false, 5);
             inputStyle = new GUIStyle(GUI.skin.textField)
                 { font = panelFont, fontSize = 18, alignment = TextAnchor.MiddleLeft, border = new RectOffset(10, 10, 10, 10),
@@ -590,13 +914,9 @@ namespace BazzarSpectate
             inputStyle.hover.textColor = gold;
             inputStyle.active.textColor = gold;
             rail = Solid(new Color(.31f, .21f, .12f));
-            knob = Solid(new Color(.82f, .57f, .27f));
-            slider = new GUIStyle { fixedHeight = 5 };
-            slider.normal.background = rail;
-            thumb = new GUIStyle { fixedWidth = 16, fixedHeight = 20 };
-            thumb.normal.background = knob;
-            thumb.hover.background = knob;
-            thumb.active.background = knob;
+            knob = PanelArt.Disc(new Color(.82f, .57f, .27f));
+            slider = new GUIStyle { fixedHeight = 16 };
+            thumb = new GUIStyle { fixedWidth = 16, fixedHeight = 16 };
             panelBackground = PanelArt.Plate(new Color(.24f, .15f, .10f), new Color(.10f, .063f, .044f), false, 13);
             backdrop = Solid(new Color(.035f, .023f, .018f, .55f));
             panel = new GUIStyle(GUI.skin.box);
@@ -628,7 +948,7 @@ namespace BazzarSpectate
                 directory = null;
             }
             snapshot = "";
-            hostPending = false;
+            hostPending = joinPending = false;
             hostLaunchFrame = -1;
             state = new State();
         }
@@ -647,6 +967,8 @@ namespace BazzarSpectate
             menu?.Dispose();
             foreach (var texture in new[] { panelBackground, backdrop, control, hover, primary, primaryHover, field, rail, knob })
                 if (texture != null) Destroy(texture);
+            if (stageBadge != null) Destroy(stageBadge);
+            if (toolbarIcons != null) foreach (var icon in toolbarIcons) Destroy(icon);
             if (panelFont != null) Destroy(panelFont);
         }
     }

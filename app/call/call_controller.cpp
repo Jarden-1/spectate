@@ -225,9 +225,9 @@ CallController::Environment CallController::Environment::system() {
         return sound ? std::move(*sound) : nullptr;
     };
     // None listed is no reason to say so: the defaults are there all the same.
-    environment.list_microphones = [] { return or_none(list_audio_inputs()); };
-    environment.list_speakers = [] { return or_none(list_audio_outputs()); };
-    environment.list_cameras = [] { return or_none(ratcast::list_cameras()); };
+    environment.list_microphones = list_audio_inputs;
+    environment.list_speakers = list_audio_outputs;
+    environment.list_cameras = ratcast::list_cameras;
     environment.keep_screen_awake = [] { return ratcast::keep_screen_awake("Watching a share"); };
     environment.enter_call = [] { return ratcast::enter_call(); };
 #ifdef Q_OS_ANDROID
@@ -1033,6 +1033,8 @@ QVariantList CallController::embeddedMessages() const {
         rows.push_back(QVariantMap{
             {"name", chat_.data(index, ChatModel::NameRole)},
             {"text", chat_.data(index, ChatModel::TextRole)},
+            {"time", chat_.data(index, ChatModel::TimeRole)},
+            {"key", chat_.data(index, ChatModel::KeyRole)},
             {"mine", chat_.data(index, ChatModel::MineRole)},
         });
     }
@@ -1374,9 +1376,17 @@ std::string CallController::chosen_id(Device device) const {
 }
 
 void CallController::listDevices() {
-    const auto listed = [](const auto& list) { return list ? to_variant(list()) : QVariantList{}; };
-    listed_ = {listed(environment_.list_microphones), listed(environment_.list_speakers),
-               listed(environment_.list_cameras)};
+    device_failures_ = 0;
+    const auto listed = [this](const auto& list, int bit) -> QVariantList {
+        if (list) {
+            const auto result = list();
+            if (result) return to_variant(*result);
+        }
+        device_failures_ |= bit;
+        return {};
+    };
+    listed_ = {listed(environment_.list_microphones, 1), listed(environment_.list_speakers, 2),
+               listed(environment_.list_cameras, 4)};
     // The one chosen, while it is not there: shown all the same, as it was.
     for (int device = 0; device < kDevices; ++device) {
         const Chosen& chosen = chosen_[device];
@@ -1506,7 +1516,7 @@ void CallController::start_camera() {
 void CallController::open_camera() {
     // The one opened: the one chosen, or the first there is.
     if (environment_.list_cameras) {
-        const std::vector<CameraInfo> cameras = environment_.list_cameras();
+        const auto cameras = or_none(environment_.list_cameras());
         const std::string chosen = chosen_id(Camera);
         const auto found = std::ranges::find(cameras, chosen, &CameraInfo::id);
         const auto opened = found != cameras.end() ? found : cameras.begin();

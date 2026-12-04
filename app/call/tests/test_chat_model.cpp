@@ -122,6 +122,23 @@ TEST(ChatModel, CountsWhatOthersSayWhileNobodyReads) {
     EXPECT_EQ(unread, 5);
 }
 
+TEST(ChatModel, PreviewStillFindsItsMessageAfterAnEarlierOneArrives) {
+    ChatModel chat;
+    QString preview;
+    QObject::connect(&chat, &ChatModel::remoteMessage,
+                     [&](const QString&, const QString& text, const QString& key) {
+                         if (text == "selected") preview = key;
+                     });
+    chat.add(said("selected", kNoon + 1s), false);
+    ASSERT_FALSE(preview.isEmpty());
+    EXPECT_EQ(chat.rowForKey(preview), 0);
+    chat.add(said("older message", kNoon), false);
+    EXPECT_EQ(chat.rowForKey(preview), 1);
+    EXPECT_EQ(chat.data(chat.index(1), ChatModel::KeyRole), preview);
+    chat.clear();
+    EXPECT_EQ(chat.rowForKey(preview), -1);
+}
+
 TEST(ChatModel, ShowsEachAuthorAsWhoseItIs) {
     ChatModel chat;
     chat.add(said("hi", kNoon, 1), false);

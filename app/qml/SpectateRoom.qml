@@ -22,14 +22,27 @@ ApplicationWindow {
     property bool toastProtected: false
     property bool motionEnabled: true
     property bool gameFocused: false
+    property bool toolbarPointerInside: false
+    property bool toolbarKeyboard: false
+    property int gameWidth: 640
     readonly property bool embedded: embeddedKey.length !== 0
     property int placementRevision: 0
+    property int panelCaptureRevision: 0
     property string roomCode: ""
     property string ownerToken: ""
+    property string pendingHostLink: ""
     property string status: ""
+    property string chatDraft: ""
+    property string chatError: ""
+    property int chatReply: 0
+    property bool chatSent: false
+    property string chatJump: ""
     property string arrivalNotice: ""
     property bool opening: false
+    property bool discardOpening: false
     property bool hosting: false
+    property bool hostReady: false
+    property bool devicesListed: false
     property bool collapsed: false
     property bool chatVisible: false
     property bool membersVisible: false
@@ -51,6 +64,7 @@ ApplicationWindow {
     readonly property string toolbarNotice: (!toastProtected && copied ? "房间号已复制" : "")
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
+    readonly property bool toolbarEngaged: toolbarPointerInside || (toolbarKeyboard && active)
     property int fps: 0
     property real lastFrames: 0
     property real lastSample: 0
@@ -61,7 +75,7 @@ ApplicationWindow {
 
     width: panelWidth
     height: panelHeight
-    minimumWidth: hosting ? 200 : 420
+    minimumWidth: hosting ? Math.min(200, gameWidth) : 420
     minimumHeight: 44
     flags: Qt.Window | Qt.FramelessWindowHint
     visible: !embedded || (hostControlsVisible && overlayProtected)
@@ -92,7 +106,7 @@ ApplicationWindow {
     }
 
     function requestRoom(asHost, requestedCode) {
-        if (opening || call.state !== CallController.Idle)
+        if (opening || hostReady || call.state !== CallController.Idle)
             return
         if (asHost && !overlayProtected) {
             status = "无法隔离房主控件，未开始共享。"
@@ -104,6 +118,7 @@ ApplicationWindow {
             return
         }
         opening = true
+        discardOpening = false
         status = "正在连接房间…"
         const request = new XMLHttpRequest()
         request.open(asHost ? "POST" : "GET", roomApi + "/rooms" + (asHost ? "" : "/" + number))
@@ -113,8 +128,10 @@ ApplicationWindow {
             requestTimer.stop()
             requestTimer.request = null
             opening = false
+            const discard = root.discardOpening
+            root.discardOpening = false
             if (request.status !== (asHost ? 201 : 200)) {
-                status = request.status === 404 ? "房间不存在或已结束" : "房间服务连接失败"
+                status = discard ? "" : request.status === 404 ? "房间不存在或已结束" : "房间服务连接失败"
                 return
             }
             try {
@@ -124,32 +141,19 @@ ApplicationWindow {
                     throw new Error("invalid room response")
                 roomCode = asHost ? reply.code : number
                 ownerToken = asHost ? reply.ownerToken : ""
+                if (discard) {
+                    closeRoom()
+                    return
+                }
                 hosting = asHost
                 status = ""
-                call.muted = true
-                call.camera = false
-                if (root.embedded) call.setEmbeddedOutputEnabled(!asHost)
-                call.openSpectateRoom(reply.link, asHost)
-                if (call.state === CallController.Idle) {
-                    closeRoom()
-                    hosting = false
-                    status = call.notice || "加入房间失败"
-                } else if (asHost) {
-                    call.shareGameWindow(gameWindow)
-                    if (!call.sharing) {
-                        const reason = call.notice
-                        call.leave()
-                        status = reason || "无法共享游戏窗口"
-                    } else {
-                        collapsed = false
-                        positionRoom()
-                        copyRoomCode()
-                        toolbarTimer.restart()
-                    }
-                } else {
-                    status = "正在等待房主连接…"
-                    positionRoom()
+                if (asHost && embedded) {
+                    hostReady = true
+                    status = "正在启动游戏共享…"
+                    pendingHostLink = reply.link
+                    return
                 }
+                enterRoom(reply.link, asHost)
             } catch (error) {
                 status = "房间服务返回了无效数据"
             }
@@ -157,6 +161,34 @@ ApplicationWindow {
         requestTimer.request = request
         requestTimer.restart()
         request.send()
+    }
+
+    function enterRoom(link, asHost) {
+        status = ""
+        call.muted = true
+        call.camera = false
+        if (embedded) call.setEmbeddedOutputEnabled(!asHost)
+        call.openSpectateRoom(link, asHost)
+        if (call.state === CallController.Idle) {
+            closeRoom()
+            hosting = false
+            status = call.notice || "加入房间失败"
+        } else if (asHost) {
+            call.shareGameWindow(gameWindow)
+            if (!call.sharing) {
+                const reason = call.notice
+                call.leave()
+                status = reason || "无法共享游戏窗口"
+            } else {
+                collapsed = false
+                positionRoom()
+                copyRoomCode()
+                toolbarTimer.restart()
+            }
+        } else {
+            status = "正在等待房主连接…"
+            positionRoom()
+        }
     }
 
     function validRoomCode(code) {
@@ -174,21 +206,47 @@ ApplicationWindow {
     function command(request) {
         switch (request.action) {
         case "host": requestRoom(true); break
+        case "focusToolbar": focusToolbar(); break
+        case "focusSpeaker": focusSpeaker(); break
+        case "copyPanel":
+            if (root.hostControlsVisible) ++root.panelCaptureRevision
+            break
+        case "startShare":
+            if (hostReady) {
+                const link = pendingHostLink
+                pendingHostLink = ""
+                hostReady = false
+                enterRoom(link, true)
+            }
+            break
         case "join": requestRoom(false, request.value); break
         case "leave":
-            if (opening && requestTimer.request) requestTimer.request.abort()
+            if (opening) discardOpening = true
+            if (hostReady) {
+                hostReady = false
+                hosting = false
+                pendingHostLink = ""
+                closeRoom()
+            }
             if (call.state !== CallController.Idle) call.leave()
+            status = ""
             break
         case "name": call.name = request.value; break
         case "mic": call.muted = !call.muted; break
         case "camera": call.camera = !call.camera; break
         case "cameraPeer": call.setEmbeddedCamera(request.value); break
-        case "chat": if (request.value.trim()) call.say(request.value); break
+        case "chat":
+            chatSent = request.value.trim().length > 0 && request.value.length <= 500 && call.say(request.value)
+            ++chatReply
+            break
         case "reading": call.chat.reading = request.value === "true"; break
         case "micDevice": call.microphoneDevice = request.value; break
         case "speakerDevice": call.speakerDevice = request.value; break
         case "cameraDevice": call.cameraDevice = request.value; break
-        case "devices": call.listDevices(); break
+        case "devices":
+            call.listDevices()
+            devicesListed = true
+            break
         case "mirror": preferences.mirrorSelf = !preferences.mirrorSelf; break
         case "fps": preferences.showFps = !preferences.showFps; break
         case "gameVolume": call.shareVolume = Number(request.value); break
@@ -202,7 +260,7 @@ ApplicationWindow {
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
         case "close":
             gameShutdown = true
-            if (!opening && !pendingRoomClose && call.state === CallController.Idle) Qt.quit()
+            if (!opening && !hostReady && !pendingRoomClose && call.state === CallController.Idle) Qt.quit()
             else root.close()
             break
         }
@@ -217,11 +275,15 @@ ApplicationWindow {
             for (const request of gameChannel.commands()) root.command(request)
             gameChannel.publish(JSON.stringify({
                 status: root.status || call.notice, hosting: root.hosting && call.sharing,
-                joining: root.opening || call.state === CallController.Joining, joined: root.joined,
+                hostReady: root.hostReady,
+                joining: root.opening || root.hostReady || call.state === CallController.Joining, joined: root.joined,
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, camera: call.camera, volume: call.shareVolume,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
+                chatReply: root.chatReply, chatSent: root.chatSent,
                 mics: call.microphoneDevices, speakers: call.speakerDevices, cameras: call.cameraDevices,
+                devicesListed: root.devicesListed,
+                deviceFailures: call.deviceFailures,
                 micId: call.microphoneDevice, speakerId: call.speakerDevice, cameraId: call.cameraDevice,
                 mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
                 recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
@@ -251,12 +313,11 @@ ApplicationWindow {
 
     function positionRoom() {
         if (settingsOpen && hosting) {
-            panelWidth = 515
+            panelWidth = Math.min(515, gameWidth)
             panelHeight = 495
         } else if (hosting) {
-            panelWidth = collapsed ? compactWidth : 564
-            panelHeight = collapsed ? (toolbarNotice ? 72 : 44)
-                : membersVisible ? 260 : toolbarNotice ? 150 : 123
+            panelWidth = Math.min(gameWidth, collapsed ? compactWidth : 555)
+            panelHeight = collapsed ? 44 : 68 + controlsFlow.implicitHeight + (membersVisible ? 113 : 0)
         } else if (settingsOpen) {
             panelHeight = Math.max(panelHeight, 495)
         } else if (call.state !== CallController.Idle) {
@@ -270,17 +331,28 @@ ApplicationWindow {
     }
 
     onChatVisibleChanged: {
-        call.chat.reading = chatVisible
+        ++placementRevision
         if (chatVisible && hosting)
             Qt.callLater(function() { if (root.chatVisible) chatWindow.requestActivate() })
     }
     onMembersVisibleChanged: updateToolbar()
     onSettingsOpenChanged: updateToolbar()
-    onToolbarNoticeChanged: if (hosting && !settingsOpen) positionRoom()
+    onHostControlsVisibleChanged: if (hostControlsVisible) updateToolbar()
+    onGameWidthChanged: if (hosting) positionRoom()
+    onCollapsedChanged: if (hosting) console.info("Spectate sharing toolbar collapsed", collapsed)
+    onToolbarPointerInsideChanged: {
+        if (toolbarPointerInside && collapsed && hostControlsVisible && !settingsOpen)
+            collapsed = false
+        updateToolbar()
+    }
+    onActiveChanged: if (hosting) {
+        if (!active) toolbarKeyboard = false
+        updateToolbar()
+    }
 
     function updateToolbar() {
         positionRoom()
-        if (hosting && joined && !collapsed && !settingsOpen && !membersVisible && !toolbarHover.hovered)
+        if (hosting && joined && !collapsed && !settingsOpen && !membersVisible && !toolbarEngaged)
             toolbarTimer.restart()
         else
             toolbarTimer.stop()
@@ -289,6 +361,27 @@ ApplicationWindow {
     function togglePanel() {
         collapsed = !collapsed
         updateToolbar()
+    }
+
+    function focusToolbar() {
+        if (!hostControlsVisible) return
+        toolbarKeyboard = true
+        collapsed = false
+        updateToolbar()
+        requestActivate()
+        Qt.callLater(function() { shareEnd.forceActiveFocus(Qt.ShortcutFocusReason) })
+    }
+
+    function focusSpeaker() {
+        if (!speakerDock.visible) return
+        if (speakerDock.mode === "tab") speakerDock.mode = "summary"
+        speakerDock.requestActivate()
+        Qt.callLater(function() { dockMic.forceActiveFocus(Qt.ShortcutFocusReason) })
+    }
+
+    function panelCopied() {
+        arrivalNotice = "面板截图已复制"
+        noticeTimer.restart()
     }
 
     function refreshMembers() {
@@ -324,10 +417,22 @@ ApplicationWindow {
         }
     }
 
-    function send(field) {
-        const text = field.text.trim()
-        if (text.length && call.say(text))
-            field.clear()
+    function sendChat() {
+        const text = chatDraft.trim()
+        if (!text.length || chatDraft.length > 500) return
+        if (call.say(text)) {
+            chatDraft = ""
+            chatError = ""
+        } else {
+            chatError = "消息未发送，请重试。"
+        }
+    }
+
+    Binding {
+        when: root.hosting || !root.embedded
+        target: call.chat
+        property: "reading"
+        value: root.chatVisible && (root.hosting ? chatWindow.visible : root.active)
     }
 
     function openLink(link) {
@@ -345,7 +450,7 @@ ApplicationWindow {
     }
 
     onClosing: event => {
-        if (mayClose || (!quitting && !opening && !pendingRoomClose &&
+        if (mayClose || (!quitting && !opening && !hostReady && !pendingRoomClose &&
                         call.state === CallController.Idle))
             return
         event.accepted = false
@@ -354,6 +459,11 @@ ApplicationWindow {
         quitting = true
         if (opening && requestTimer.request)
             requestTimer.request.abort()
+        if (hostReady) {
+            hostReady = false
+            pendingHostLink = ""
+            closeRoom()
+        }
         if (call.state !== CallController.Idle)
             call.leave()
         if (pendingRoomClose)
@@ -375,7 +485,7 @@ ApplicationWindow {
         id: toolbarTimer
         interval: 3200
         onTriggered: if (root.hosting && root.joined && !root.settingsOpen &&
-                         !root.membersVisible && !toolbarHover.hovered)
+                         !root.membersVisible && !root.toolbarEngaged)
             root.togglePanel()
     }
     Timer {
@@ -438,7 +548,7 @@ ApplicationWindow {
         muted: true
         video: root.embedded ? null : picture
         preview: camera && root.joined
-            ? (root.hosting ? (speakerDock.showingCamera && !speakerDock.cameraPeer ? dockSelf : null)
+            ? (root.hosting ? (speakerDock.showingCamera && speakerDock.showingSelf ? dockSelf : null)
                             : (!root.embedded ? selfPicture : null))
             : null
         onCameraChanged: {
@@ -459,11 +569,16 @@ ApplicationWindow {
             root.membersVisible = false
             root.cameraPeer = ""
             quickChat.reset()
-            hostChat.clearDraft()
+            root.chatDraft = ""
+            root.chatError = ""
+            root.chatJump = ""
             root.settingsOpen = false
             speakerDock.mode = "summary"
             speakerDock.cameraPeer = ""
             speakerDock.cameraName = ""
+            speakerDock.selfPinned = false
+            selfPreviewTimer.stop()
+            speakerDock.namesExpanded = false
             root.speakerNames = []
             cameraSwitch.stop()
             toolbarTimer.stop()
@@ -524,10 +639,31 @@ ApplicationWindow {
             else if (root.hosting && root.membersVisible)
                 root.membersVisible = false
             else if (root.hosting && root.joined && !root.collapsed)
+            {
+                root.toolbarKeyboard = false
                 root.togglePanel()
+            }
             else if (call.state === CallController.Idle)
                 root.close()
         }
+    }
+    Shortcut {
+        sequence: "Alt+Shift+S"
+        context: Qt.ApplicationShortcut
+        enabled: root.hostControlsVisible
+        onActivated: root.focusToolbar()
+    }
+    Shortcut {
+        sequence: "Alt+Shift+D"
+        context: Qt.ApplicationShortcut
+        enabled: root.hostControlsVisible
+        onActivated: root.focusSpeaker()
+    }
+    Shortcut {
+        sequence: "Alt+Shift+P"
+        context: Qt.ApplicationShortcut
+        enabled: root.hostControlsVisible
+        onActivated: ++root.panelCaptureRevision
     }
 
     component SpectateButton: Button {
@@ -572,10 +708,12 @@ ApplicationWindow {
         property bool compactIcon: false
         property bool toolbarAction: false
         property bool voiceActive: false
+        property int unread: 0
         highlighted: selected
         implicitWidth: compactIcon ? 40 : 56
         implicitHeight: compactIcon ? 40 : 48
         padding: compactIcon ? 4 : 5
+        focusPolicy: Qt.TabFocus
         Accessible.name: text
         Accessible.description: text
         ToolTip.visible: !toolbarAction && (hovered || visualFocus)
@@ -584,6 +722,10 @@ ApplicationWindow {
         onHoveredChanged: if (toolbarAction) {
             if (hovered) root.hoveredCommand = shortcut
             else if (root.hoveredCommand === shortcut) root.hoveredCommand = null
+        }
+        onVisualFocusChanged: if (toolbarAction) {
+            if (visualFocus) root.hoveredCommand = shortcut
+            else if (!hovered && root.hoveredCommand === shortcut) root.hoveredCommand = null
         }
         background: Rectangle {
             radius: 8
@@ -600,7 +742,7 @@ ApplicationWindow {
                     anchors.left: parent.left
                     anchors.verticalCenter: parent.verticalCenter
                     source: Qt.resolvedUrl("icons/" + shortcut.glyph + ".svg")
-                    color: shortcut.selected ? "#ffe8b8" : "#e7c497"
+                    color: !shortcut.enabled ? "#907c68" : shortcut.selected ? "#ffe8b8" : "#e7c497"
                     sourceSize.width: shortcut.compactIcon ? 20 : 24
                     sourceSize.height: shortcut.compactIcon ? 20 : 24
                     rotation: shortcut.glyphRotation
@@ -610,6 +752,25 @@ ApplicationWindow {
                     anchors.verticalCenter: parent.verticalCenter
                     active: shortcut.voiceActive && shortcut.visible
                     sourceComponent: VoiceBars {}
+                }
+                Rectangle {
+                    visible: shortcut.unread > 0
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.rightMargin: -8
+                    anchors.topMargin: -7
+                    radius: height / 2
+                    height: 14
+                    width: Math.max(14, unreadCount.implicitWidth + 6)
+                    color: "#edd2a9"
+                    Text {
+                        id: unreadCount
+                        anchors.centerIn: parent
+                        text: shortcut.unread > 9 ? "9+" : shortcut.unread
+                        color: "#332419"
+                        font.pixelSize: 10
+                        font.bold: true
+                    }
                 }
             }
             Label {
@@ -678,34 +839,14 @@ ApplicationWindow {
         }
     }
 
-    HoverHandler {
-        id: toolbarHover
-        parent: root.contentItem.parent
-        onHoveredChanged: {
-            if (!root.hosting || !root.joined || root.settingsOpen)
-                return
-            if (hovered && root.collapsed)
-                root.togglePanel()
-            else if (root.collapsed === false)
-                root.updateToolbar()
-        }
-    }
-
     header: ToolBar {
         implicitHeight: 44
         background: Item {}
         RowLayout {
             anchors.centerIn: parent
-            width: root.hosting && !root.settingsOpen ? root.compactWidth - 18 : parent.width - 24
+            width: parent.width - (root.collapsed ? 14 : 24)
             height: parent.height
             spacing: 7
-            Rectangle {
-                Layout.preferredWidth: 8
-                Layout.preferredHeight: 8
-                Layout.rightMargin: 3
-                rotation: 45
-                color: root.hosting && root.joined ? "#e4ab58" : "#81572e"
-            }
             Label {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
@@ -713,7 +854,8 @@ ApplicationWindow {
                 font.pixelSize: root.hosting && !root.settingsOpen ? 13 : 17
                 font.bold: true
                 text: root.settingsOpen ? "观战设置" : root.hosting && root.joined
-                    ? "正在共享 · " + roster.count + " 人"
+                    ? "正在共享 · " + roster.count + " 人" +
+                        (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
                     : root.joined ? "观战 · " + root.roomCode : "观战"
                 DragHandler {
                     target: null
@@ -722,8 +864,8 @@ ApplicationWindow {
                 }
             }
             Label {
-                visible: !root.hosting && !root.settingsOpen && call.recording.length > 0
-                text: "录制中"
+                visible: !root.collapsed && !root.settingsOpen && call.recording.length > 0
+                text: "录制 " + call.recordingTime + " 秒"
                 color: "#ff8d76"
             }
             RoomIcon {
@@ -737,10 +879,10 @@ ApplicationWindow {
                 }
             }
             SpectateButton {
+                id: shareEnd
                 visible: !root.settingsOpen && call.state !== CallController.Idle
                 text: root.hosting ? "结束共享" : "离开"
                 destructive: true
-                onVisualFocusChanged: if (visualFocus && root.hosting && root.collapsed) root.togglePanel()
                 onClicked: call.leave()
             }
             RoomIcon {
@@ -772,7 +914,7 @@ ApplicationWindow {
         spacing: 7
 
         Label {
-            visible: root.toolbarNotice.length > 0
+            visible: !root.hosting && root.toolbarNotice.length > 0
             Layout.fillWidth: true
             elide: Text.ElideRight
             textFormat: Text.PlainText
@@ -818,7 +960,7 @@ ApplicationWindow {
         }
 
         RowLayout {
-            visible: root.joined && !root.collapsed
+            visible: root.joined && !root.collapsed && !root.hosting
             Layout.fillWidth: true
             spacing: 3
             Label {
@@ -836,7 +978,6 @@ ApplicationWindow {
                 onClicked: root.copyRoomCode()
             }
             Item { Layout.fillWidth: true }
-            RoomActions { visible: root.hosting }
             RoomIcon {
                 glyph: "users"
                 text: "成员 · " + roster.count
@@ -855,26 +996,60 @@ ApplicationWindow {
                 selected: root.chatVisible
                 onClicked: root.chatVisible = !root.chatVisible
             }
+        }
+
+        Flow {
+            id: controlsFlow
+            visible: root.hosting && root.joined && !root.collapsed
+            Layout.fillWidth: true
+            spacing: 4
+            onImplicitHeightChanged: if (root.hosting && !root.settingsOpen) root.positionRoom()
+            Row {
+                spacing: 4
+                Label {
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: root.roomCode
+                    color: "#f6d4a1"
+                    font.bold: true
+                }
+                RoomIcon {
+                    glyph: root.copied ? "check" : "copy"
+                    text: root.copied ? "已复制" : "复制房间号"
+                    compactIcon: true
+                    toolbarAction: true
+                    onClicked: root.copyRoomCode()
+                }
+            }
+            RoomActions { }
             RoomIcon {
-                visible: root.hosting
+                glyph: "users"
+                text: "成员 " + roster.count
+                compactIcon: true
+                toolbarAction: true
+                selected: root.membersVisible
+                onClicked: root.membersVisible = !root.membersVisible
+            }
+            RoomIcon {
+                glyph: "message-square"
+                text: "聊天"
+                unread: call.chat.unread
+                compactIcon: true
+                toolbarAction: true
+                selected: root.chatVisible
+                enabled: root.chatProtected
+                onClicked: root.chatVisible = !root.chatVisible
+            }
+            RoomIcon {
                 glyph: "settings"
                 text: "设置"
                 compactIcon: true
                 toolbarAction: true
                 onClicked: {
                     call.listDevices()
+                    root.devicesListed = true
                     root.settingsOpen = true
                 }
             }
-        }
-
-        Label {
-            visible: root.hosting && root.joined && !root.collapsed
-            Layout.alignment: Qt.AlignHCenter
-            Layout.preferredHeight: 14
-            color: "#ddbd95"
-            font.pixelSize: 11
-            text: root.hoveredCommand && root.hoveredCommand.visible ? root.hoveredCommand.text : ""
         }
         RowLayout {
             visible: root.joined && !root.collapsed && (!root.hosting || root.membersVisible)
@@ -995,6 +1170,20 @@ ApplicationWindow {
         }
     }
 
+    Label {
+        parent: root.contentItem.parent
+        z: 10
+        visible: root.hosting && !root.collapsed && !root.settingsOpen && root.hoveredCommand &&
+            root.hoveredCommand.visible && root.hoveredCommand.enabled
+        text: visible ? root.hoveredCommand.text : ""
+        color: "#ffebcc"
+        padding: 5
+        x: visible ? Math.max(3, Math.min(parent.width - width - 3,
+            root.hoveredCommand.mapToItem(parent, root.hoveredCommand.width / 2, 0).x - width / 2)) : 0
+        y: visible ? root.hoveredCommand.mapToItem(parent, 0, 0).y - height - 2 : 0
+        background: Rectangle { color: "#39271d"; radius: 5; border.color: "#aa8258" }
+    }
+
     component RoomActions: RowLayout {
         spacing: 2
         RoomIcon {
@@ -1015,8 +1204,21 @@ ApplicationWindow {
             onClicked: {
                 call.camera = !call.camera
                 if (root.hosting && call.camera)
+                {
+                    speakerDock.selfPinned = true
                     speakerDock.mode = "camera"
+                    selfPreviewTimer.restart()
+                }
+                else if (root.hosting) speakerDock.selfPinned = false
             }
+        }
+        Rectangle {
+            visible: root.hosting
+            Layout.preferredWidth: 1
+            Layout.preferredHeight: 22
+            Layout.leftMargin: 4
+            Layout.rightMargin: 4
+            color: "#805a38"
         }
         RoomIcon {
             glyph: call.recording.length ? "square" : "circle-dot"
@@ -1031,7 +1233,7 @@ ApplicationWindow {
         RoomIcon {
             visible: root.hosting
             glyph: call.gameSound ? "volume-2" : "volume-x"
-            text: call.gameSound ? "关闭游戏声" : "开启游戏声"
+            text: call.gameSound ? "关闭游戏声音共享" : "共享游戏声音"
             compactIcon: true
             toolbarAction: true
             selected: call.gameSound
@@ -1050,8 +1252,15 @@ ApplicationWindow {
     component ChatBody: ColumnLayout {
         id: chatBody
         spacing: 8
-        function clearDraft() { message.clear() }
         function focusMessage() { message.forceActiveFocus() }
+        function showMessage() {
+            const target = root.chatJump ? call.chat.rowForKey(root.chatJump) : -1
+            if (target >= 0) {
+                history.positionViewAtIndex(target, ListView.Center)
+            } else {
+                history.positionViewAtEnd()
+            }
+        }
 
         ListView {
             id: history
@@ -1060,14 +1269,18 @@ ApplicationWindow {
             clip: true
             model: call.chat
             spacing: 8
-            onCountChanged: Qt.callLater(positionViewAtEnd)
-            onVisibleChanged: if (visible) positionViewAtEnd()
+            property bool follow: true
+            onContentYChanged: if (moving || historyScroll.pressed) follow = atYEnd
+            onMovementEnded: follow = atYEnd
+            onCountChanged: if (follow) Qt.callLater(positionViewAtEnd)
+            onVisibleChanged: if (visible) Qt.callLater(chatBody.showMessage)
             delegate: Column {
                 id: chatRow
                 required property var model
                 required property string name
                 required property string peer
                 required property bool mine
+                required property string messageKey
                 width: ListView.view.width - 6
                 spacing: 4
                 Label {
@@ -1076,7 +1289,7 @@ ApplicationWindow {
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
                     color: "#ddbd95"
-                    text: chatRow.mine ? "你" : chatRow.name || chatRow.peer
+                    text: (chatRow.mine ? "你" : chatRow.name || chatRow.peer) + "  " + chatRow.model.time
                 }
                 Label {
                     anchors.right: chatRow.mine ? chatRow.right : undefined
@@ -1087,11 +1300,11 @@ ApplicationWindow {
                     text: chatRow.model.text
                     background: Rectangle {
                         radius: 8
-                        color: chatRow.mine ? "#604125" : "#3b2a21"
+                        color: chatRow.messageKey === root.chatJump ? "#765130" : chatRow.mine ? "#604125" : "#3b2a21"
                     }
                 }
             }
-            ScrollBar.vertical: ScrollBar {}
+            ScrollBar.vertical: ScrollBar { id: historyScroll }
             Label {
                 anchors.centerIn: parent
                 visible: history.count === 0
@@ -1113,23 +1326,29 @@ ApplicationWindow {
                 color: "#c9a881"
             }
         }
+        Label {
+            visible: !!root.chatError || root.chatDraft.length >= 450
+            text: root.chatError || root.chatDraft.length + " / 500 字"
+            color: root.chatError || root.chatDraft.length > 500 ? "#ffc098" : "#ddbd95"
+        }
         RowLayout {
             Layout.fillWidth: true
             spacing: 8
             TextField {
                 id: message
                 Layout.fillWidth: true
-                maximumLength: 500
+                text: root.chatDraft
                 placeholderText: "输入房间消息"
                 Accessible.name: "房间消息"
-                onAccepted: root.send(message)
+                onTextEdited: { root.chatDraft = text; root.chatError = "" }
+                onAccepted: root.sendChat()
             }
             RoomIcon {
                 glyph: "send"
                 text: "发送消息"
                 compactIcon: true
-                enabled: !!message.text.trim()
-                onClicked: root.send(message)
+                enabled: !!root.chatDraft.trim() && root.chatDraft.length <= 500
+                onClicked: root.sendChat()
             }
         }
     }
@@ -1147,7 +1366,10 @@ ApplicationWindow {
         Material.accent: "#d5a355"
         Material.foreground: "#f4dec1"
         onActiveChanged: if (active) hostChat.focusMessage()
-        onClosing: root.chatVisible = false
+        onClosing: {
+            root.chatVisible = false
+            root.chatJump = ""
+        }
         Shortcut { sequence: "Esc"; onActivated: root.chatVisible = false }
 
         Rectangle {
@@ -1188,9 +1410,7 @@ ApplicationWindow {
         id: quickChat
         objectName: "spectateQuickChat"
         property bool expanded: false
-        property string incomingName: ""
-        property string incomingText: ""
-        readonly property bool showingMessage: !!incomingText && !root.chatVisible
+        readonly property bool showingMessage: previews.count > 0 && !chatWindow.visible
         flags: Qt.Tool | Qt.FramelessWindowHint
         visible: root.hostControlsVisible && root.quickChatProtected
         width: expanded || showingMessage ? 280 : quickHover.hovered || disclosure.visualFocus ? 113 : 40
@@ -1203,23 +1423,31 @@ ApplicationWindow {
 
         function reset() {
             expanded = false
-            incomingName = ""
-            incomingText = ""
-            draft.clear()
+            previews.clear()
             recentMessage.stop()
         }
 
         Connections {
             target: call.chat
-            function onRemoteMessage(name, text) {
-                if (!root.hosting || root.chatVisible)
+            function onRemoteMessage(name, text, key) {
+                if (!root.hosting || chatWindow.visible || !root.gameFocused)
                     return
-                quickChat.incomingName = name
-                quickChat.incomingText = text.replace(/\s+/g, " ").trim()
-                recentMessage.restart()
+                if (previews.count === 3) previews.remove(0)
+                previews.append({ sender: name, previewText: text.replace(/\s+/g, " ").trim(),
+                                  previewKey: key, until: Date.now() + 5000 })
+                recentMessage.start()
             }
         }
-        Timer { id: recentMessage; interval: 5000; onTriggered: quickChat.incomingText = "" }
+        ListModel { id: previews }
+        Timer {
+            id: recentMessage
+            interval: 250
+            repeat: true
+            onTriggered: {
+                while (previews.count && previews.get(0).until <= Date.now()) previews.remove(0)
+                if (!previews.count) stop()
+            }
+        }
         Shortcut {
             sequence: "Esc"
             enabled: quickChat.expanded
@@ -1230,19 +1458,43 @@ ApplicationWindow {
             id: quickContent
             anchors.fill: parent
             spacing: 5
-            Label {
-                visible: quickChat.showingMessage
-                Layout.fillWidth: true
-                padding: 9
-                elide: Text.ElideRight
-                textFormat: Text.PlainText
-                text: quickChat.incomingName + "  " + quickChat.incomingText
-                color: "#fff0d7"
-                background: Rectangle { radius: 9; color: "#f039291f" }
+            Repeater {
+                model: quickChat.showingMessage ? previews : null
+                delegate: Button {
+                    required property string sender
+                    required property string previewText
+                    required property string previewKey
+                    Layout.fillWidth: true
+                    padding: 8
+                    Accessible.name: sender + "：" + previewText
+                    background: Rectangle { radius: 9; color: "#f039291f"; border.color: parent.visualFocus ? "#e4b174" : "transparent" }
+                    contentItem: Column {
+                        Label {
+                            width: parent.width
+                            text: sender
+                            color: "#f9cc8a"
+                            font.pixelSize: 11
+                            textFormat: Text.PlainText
+                            elide: Text.ElideRight
+                        }
+                        Label {
+                            width: parent.width
+                            text: previewText
+                            textFormat: Text.PlainText
+                            maximumLineCount: 2
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideRight
+                        }
+                    }
+                    onClicked: {
+                        root.chatJump = previewKey
+                        root.chatVisible = true
+                    }
+                }
             }
             SpectateButton {
                 id: disclosure
-                Layout.preferredWidth: quickChat.expanded || quickHover.hovered || visualFocus ? 113 : 40
+                Layout.preferredWidth: quickHover.hovered || visualFocus ? 113 : 40
                 Layout.preferredHeight: 36
                 text: quickChat.expanded ? "收起弹幕" : "展开弹幕"
                 Accessible.name: text
@@ -1257,11 +1509,22 @@ ApplicationWindow {
                         color: "#eed0a2"
                     }
                     Label {
-                        visible: quickChat.expanded || quickHover.hovered || disclosure.visualFocus
+                        visible: quickHover.hovered || disclosure.visualFocus
                         text: disclosure.text
                     }
                 }
-                onClicked: quickChat.expanded = !quickChat.expanded
+                onClicked: {
+                    quickChat.expanded = !quickChat.expanded
+                    if (quickChat.expanded) {
+                        quickChat.requestActivate()
+                        draft.forceActiveFocus()
+                    }
+                }
+            }
+            Label {
+                visible: quickChat.expanded && (!!root.chatError || root.chatDraft.length >= 450)
+                text: root.chatError || root.chatDraft.length + " / 500 字"
+                color: root.chatError || root.chatDraft.length > 500 ? "#ffc098" : "#ddbd95"
             }
             RowLayout {
                 visible: quickChat.expanded
@@ -1270,29 +1533,38 @@ ApplicationWindow {
                 TextField {
                     id: draft
                     Layout.fillWidth: true
-                    maximumLength: 500
+                    text: root.chatDraft
                     placeholderText: "说点什么…"
                     Accessible.name: "快捷房间消息"
-                    onAccepted: root.send(draft)
-                    background: Rectangle { radius: 9; color: "#fc2d211b"; border.color: draft.activeFocus ? "#e4b174" : "#785536" }
+                    onTextEdited: { root.chatDraft = text; root.chatError = "" }
+                    onAccepted: root.sendChat()
+                    background: Rectangle {
+                        radius: 9
+                        color: draft.activeFocus ? "#fc2d211b" : draft.hovered ? "#ed39291f" : "#b53b2e25"
+                        border.color: draft.activeFocus ? "#e4b174" : "transparent"
+                    }
                 }
                 RoomIcon {
                     glyph: "send"
                     text: "发送消息"
                     compactIcon: true
-                    enabled: !!draft.text.trim()
+                    opacity: quickHover.hovered || draft.activeFocus || visualFocus ? 1 : 0
+                    enabled: opacity > 0 && !!root.chatDraft.trim() && root.chatDraft.length <= 500
                     background: Rectangle { radius: 9; color: "#f039291f" }
-                    onClicked: root.send(draft)
+                    onClicked: root.sendChat()
                 }
             }
         }
     }
 
     Window {
+        id: toastWindow
         objectName: "spectateCopyToast"
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-        visible: root.hostControlsVisible && root.toastProtected && (root.copied || toast.opacity > 0)
-        width: 154
+        property string note: root.copied ? "房间号已复制" : root.toolbarNotice
+        visible: root.hostControlsVisible && root.toastProtected && (note.length > 0 || toast.opacity > 0)
+        width: root.copied ? 154 : Math.min(root.gameWidth, Math.max(154, toastText.implicitWidth + 30))
+        onWidthChanged: ++root.placementRevision
         height: 42
         color: "transparent"
         title: "房间号已复制"
@@ -1302,7 +1574,7 @@ ApplicationWindow {
             radius: 10
             color: "#f52c211a"
             border.color: "#ac8451"
-            opacity: root.copied ? 1 : 0
+            opacity: toastWindow.note.length > 0 ? 1 : 0
             Behavior on opacity {
                 enabled: root.motionEnabled
                 NumberAnimation { duration: 125; easing.type: Easing.OutCubic }
@@ -1311,12 +1583,21 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 spacing: 8
                 IconImage {
+                    visible: root.copied
                     source: Qt.resolvedUrl("icons/check.svg")
                     sourceSize.width: 17
                     sourceSize.height: 17
                     color: "#a4deaf"
                 }
-                Text { text: "房间号已复制"; color: "#fff0d7"; font.pixelSize: 14 }
+                Text {
+                    id: toastText
+                    text: toastWindow.note
+                    width: Math.min(implicitWidth, root.gameWidth - 30)
+                    elide: Text.ElideRight
+                    textFormat: Text.PlainText
+                    color: "#fff0d7"
+                    font.pixelSize: 14
+                }
             }
         }
     }
@@ -1352,20 +1633,31 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        id: selfPreviewTimer
+        interval: 5000
+        onTriggered: speakerDock.selfPinned = false
+    }
+
     Window {
         id: speakerDock
         objectName: "spectateSpeakerDock"
         property string mode: "summary"
         property string cameraPeer: ""
         property string cameraName: ""
+        property bool selfPinned: false
+        property bool namesExpanded: false
+        property int remoteFrames: 0
+        property real remoteLastFrame: 0
         readonly property bool showingCamera: visible && mode === "camera"
-        readonly property bool toolsVisible: mode !== "tab" && (dockHover.hovered || showingCamera)
+        readonly property bool showingSelf: selfPinned || !cameraPeer
+        readonly property bool toolsVisible: mode !== "tab" && (dockHover.hovered || showingCamera || active)
         property var activeNames: call.speaking && !call.muted
             ? ["你"].concat(root.speakerNames) : root.speakerNames
-        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus
+        flags: Qt.Tool | Qt.FramelessWindowHint
         visible: root.hostControlsVisible && root.speakerProtected
-        width: mode === "tab" ? 32 : 264
-        height: mode === "tab" ? 48 : showingCamera ? 218 : toolsVisible ? 70 : 36
+        width: mode === "tab" ? 44 : Math.min(root.gameWidth, 264)
+        height: mode === "tab" ? 52 : (showingCamera ? 238 : toolsVisible ? 84 : 44) + (namesExpanded ? 96 : 0)
         onWidthChanged: ++root.placementRevision
         color: "transparent"
         Material.theme: Material.Dark
@@ -1380,6 +1672,19 @@ ApplicationWindow {
             border.color: "#785536"
         }
         HoverHandler { id: dockHover }
+        Timer {
+            interval: 500
+            repeat: true
+            running: speakerDock.showingCamera && !speakerDock.showingSelf
+            onTriggered: {
+                const frames = dockRemote.submittedFrames()
+                if (frames !== speakerDock.remoteFrames) {
+                    speakerDock.remoteFrames = frames
+                    speakerDock.remoteLastFrame = Date.now()
+                }
+                dockStatus.stale = Date.now() - speakerDock.remoteLastFrame > 5000
+            }
+        }
         RoomIcon {
             anchors.centerIn: parent
             visible: speakerDock.mode === "tab"
@@ -1413,6 +1718,17 @@ ApplicationWindow {
                     selected: speakerDock.mode === "camera"
                     onClicked: speakerDock.mode = "camera"
                 }
+                RoomIcon {
+                    visible: speakerDock.showingCamera && call.camera && !!speakerDock.cameraPeer
+                    glyph: "user"
+                    text: speakerDock.selfPinned ? "切回对方画面" : "看自己的摄像头"
+                    compactIcon: true
+                    selected: speakerDock.selfPinned
+                    onClicked: {
+                        selfPreviewTimer.stop()
+                        speakerDock.selfPinned = !speakerDock.selfPinned
+                    }
+                }
                 Item { Layout.fillWidth: true }
                 RoomIcon {
                     glyph: "chevron"
@@ -1427,11 +1743,12 @@ ApplicationWindow {
                 Layout.leftMargin: 3
                 Layout.rightMargin: 9
                 RoomIcon {
+                    id: dockMic
                     glyph: call.muted ? "mic-off" : "mic"
                     text: call.muted ? "打开麦克风" : "关闭麦克风"
                     compactIcon: true
                     selected: !call.muted && call.speaking
-                    voiceActive: speakerDock.activeNames.length > 0
+                    voiceActive: !call.muted && call.speaking
                     onClicked: call.muted = !call.muted
                 }
                 Label {
@@ -1440,8 +1757,32 @@ ApplicationWindow {
                     textFormat: Text.PlainText
                     color: speakerDock.activeNames.length ? "#ffe1a2" : "#d4b99c"
                     text: speakerDock.activeNames.length
-                        ? "正在说话 · " + speakerDock.activeNames.join("、") : "暂无发言"
+                        ? "正在说话 · " + speakerDock.activeNames[0] : "暂无发言"
                 }
+                RoomIcon {
+                    visible: speakerDock.activeNames.length > 1 || speakerDock.namesExpanded
+                    glyph: "users"
+                    text: "发言者（" + speakerDock.activeNames.length + "）"
+                    compactIcon: true
+                    selected: speakerDock.namesExpanded
+                    onClicked: speakerDock.namesExpanded = !speakerDock.namesExpanded
+                }
+            }
+            ListView {
+                visible: speakerDock.namesExpanded
+                Layout.fillWidth: true
+                Layout.preferredHeight: 96
+                Layout.leftMargin: 9
+                clip: true
+                model: speakerDock.activeNames
+                delegate: Label {
+                    required property string modelData
+                    width: ListView.view.width
+                    text: modelData
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
+                ScrollBar.vertical: ScrollBar {}
             }
             Rectangle {
                 visible: speakerDock.showingCamera
@@ -1452,7 +1793,7 @@ ApplicationWindow {
                 VideoView {
                     id: dockSelf
                     anchors.fill: parent
-                    visible: !speakerDock.cameraPeer && call.camera
+                    visible: speakerDock.showingSelf && call.camera
                     onVisibleChanged: if (!visible) clear()
                     transform: Scale {
                         origin.x: dockSelf.width / 2
@@ -1462,24 +1803,32 @@ ApplicationWindow {
                 VideoView {
                     id: dockRemote
                     anchors.fill: parent
-                    visible: !!speakerDock.cameraPeer
+                    visible: !speakerDock.showingSelf
                     property string attachedPeer: ""
-                    readonly property string targetPeer: speakerDock.showingCamera ? speakerDock.cameraPeer : ""
+                    readonly property string targetPeer: speakerDock.showingCamera && !speakerDock.showingSelf ? speakerDock.cameraPeer : ""
                     onTargetPeerChanged: {
                         if (attachedPeer)
                             call.setCameraView(attachedPeer, null)
                         clear()
+                        speakerDock.remoteLastFrame = Date.now()
+                        speakerDock.remoteFrames = submittedFrames()
+                        dockStatus.stale = false
                         attachedPeer = targetPeer
                         if (attachedPeer)
                             call.setCameraView(attachedPeer, dockRemote)
                     }
                 }
                 Label {
+                    id: dockStatus
+                    property bool stale: false
                     anchors.centerIn: parent
-                    visible: speakerDock.cameraPeer ? !dockRemote.pictureSize.width : !dockSelf.pictureSize.width
+                    visible: speakerDock.showingSelf ? !dockSelf.pictureSize.width : !dockRemote.pictureSize.width || stale
+                    padding: 6
                     color: "#d4b99c"
-                    text: speakerDock.cameraPeer ? "正在连接摄像头…"
-                        : call.camera ? "正在开启摄像头…" : "摄像头已关闭"
+                    background: Rectangle { radius: 5; color: "#e6271b14" }
+                    text: speakerDock.showingSelf ? (call.camera ? "正在开启摄像头…" : "摄像头已关闭")
+                        : stale ? (dockRemote.pictureSize.width ? "摄像头画面停滞" : "摄像头暂无画面")
+                        : "正在连接摄像头…"
                 }
                 Label {
                     anchors.left: parent.left
@@ -1490,7 +1839,7 @@ ApplicationWindow {
                     padding: 4
                     elide: Text.ElideRight
                     textFormat: Text.PlainText
-                    text: speakerDock.cameraPeer ? speakerDock.cameraName : "你"
+                    text: speakerDock.showingSelf ? "你" : speakerDock.cameraName
                     background: Rectangle { radius: 4; color: "#e6271b14" }
                 }
             }
@@ -1526,6 +1875,7 @@ ApplicationWindow {
             id: settingsContent
             width: parent.width
             spacing: 6
+            Label { text: "音视频设备"; font.bold: true }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
@@ -1553,14 +1903,21 @@ ApplicationWindow {
                     onChosen: id => call.cameraDevice = id
                 }
             }
-            RowLayout {
-                Label {
-                    Layout.fillWidth: true
-                    elide: Text.ElideMiddle
-                    text: preferences.recordingFolder.toString() || "录制目录 · Windows 视频"
-                }
-                SpectateButton { text: "更改目录"; onClicked: recordingFolder.open() }
+            Label {
+                visible: root.devicesListed && !call.microphoneDevices.length &&
+                    !call.speakerDevices.length && !call.cameraDevices.length && !call.deviceFailures
+                text: "未发现可另选的设备"
             }
+            Label {
+                visible: !!call.deviceFailures
+                text: "部分设备检测失败。可使用系统默认，或重新检测。"
+            }
+            SpectateButton {
+                visible: !!call.deviceFailures
+                text: "重新检测"
+                onClicked: call.listDevices()
+            }
+            Label { text: "观看"; font.bold: true; Layout.topMargin: 9 }
             CheckBox {
                 text: "观看时显示播放帧率"
                 checked: preferences.showFps
@@ -1571,19 +1928,35 @@ ApplicationWindow {
                 checked: preferences.mirrorSelf
                 onToggled: preferences.mirrorSelf = checked
             }
+            Label { text: "录制"; font.bold: true; Layout.topMargin: 9 }
+            RowLayout {
+                Label {
+                    Layout.fillWidth: true
+                    elide: Text.ElideMiddle
+                    text: preferences.recordingFolder.toString() || "Windows 视频"
+                }
+                SpectateButton { text: "更改目录"; onClicked: recordingFolder.open() }
+            }
             CheckBox {
                 text: "录制时保存游戏声音"
                 checked: preferences.recordGameSound
                 onToggled: preferences.recordGameSound = checked
             }
             CheckBox {
-                text: "观众离开时播放提示音"
+                text: "观众离开提示音"
                 checked: preferences.leaveSound
                 onToggled: preferences.leaveSound = checked
             }
+            Label { text: "更新"; font.bold: true; Layout.topMargin: 9 }
             RowLayout {
                 Label { Layout.fillWidth: true; text: root.testVersion }
                 SpectateButton { text: "检查测试版更新"; onClicked: call.launchTestUpdater() }
+            }
+            Label {
+                visible: root.hosting
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "Alt+Shift+S 聚焦共享条，Alt+Shift+D 聚焦通话面板。将指针放在本机面板上按 Alt+Shift+P 可复制面板截图。"
             }
         }
     }

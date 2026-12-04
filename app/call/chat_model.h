@@ -64,6 +64,7 @@ public:
         /// ("none", "fetching", "here", "failed" or "unavailable"), `url` (a
         /// file's, where it is here) and `progress` (0 to 1, as it comes).
         AttachmentsRole,
+        KeyRole,
     };
 
     /// A file of what was said, as it is here.
@@ -100,6 +101,7 @@ public:
     int unread() const { return unread_; }
     bool reading() const { return reading_; }
     void setReading(bool reading);
+    Q_INVOKABLE int rowForKey(const QString& key) const;
 
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
@@ -108,7 +110,7 @@ public:
 Q_SIGNALS:
     void unreadChanged();
     void readingChanged();
-    void remoteMessage(const QString& name, const QString& text);
+    void remoteMessage(const QString& name, const QString& text, const QString& key);
 
 private:
     struct Row {
