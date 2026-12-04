@@ -275,16 +275,24 @@ int main(int argc, char* argv[]) {
         if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
         auto* room = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
         if (!room) return EXIT_FAILURE;
+        auto* speaker_window = room->findChild<QQuickWindow*>(QStringLiteral("spectateSpeakerDock"));
         const auto overlay = reinterpret_cast<HWND>(room->winId());
-        if (IsWindow(overlay))
-            SetWindowLongPtrW(overlay, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
-        const bool filtered = SetWindowDisplayAffinity(overlay, 0x11) != FALSE;
+        const auto speaker = speaker_window ? reinterpret_cast<HWND>(speaker_window->winId()) : nullptr;
+        const auto protect = [game](HWND window) {
+            if (!IsWindow(window)) return false;
+            SetWindowLongPtrW(window, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
+            return SetWindowDisplayAffinity(window, 0x11) != FALSE;
+        };
+        const bool filtered = protect(overlay);
+        const bool speaker_filtered = protect(speaker);
         room->setProperty("overlayProtected", filtered);
-        LOG_INFO("app", "game controls capture exclusion requested: " << filtered);
+        room->setProperty("speakerProtected", speaker_filtered);
+        LOG_INFO("app", "game controls capture exclusion requested: toolbar=" << filtered
+                        << " speaker=" << speaker_filtered);
         links.show_to(room);
         QTimer follow;
         QObject::connect(&follow, &QTimer::timeout, room,
-                         [room, game, game_pid, overlay, closing = false, revision = -1,
+                         [room, game, game_pid, overlay, speaker, closing = false, revision = -1,
                           previous_game = RECT{}, topmost = false]() mutable {
             DWORD owner = 0;
             if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
@@ -294,15 +302,24 @@ int main(int argc, char* argv[]) {
                 }
                 return;
             }
-            const bool collapsed = room->property("collapsed").toBool();
             const HWND focused = GetForegroundWindow();
-            const bool on_top = !IsIconic(game) &&
-                (focused == game || focused == overlay);
-            if (std::exchange(topmost, on_top) != on_top)
+            const bool minimized = IsIconic(game);
+            bool on_top = false;
+            for (HWND owner = focused; owner && !minimized; owner = GetWindow(owner, GW_OWNER)) {
+                if (owner != game && owner != overlay && owner != speaker) continue;
+                on_top = true;
+                break;
+            }
+            if (std::exchange(topmost, on_top) != on_top) {
+                room->setProperty("gameFocused", on_top);
                 SetWindowPos(overlay, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                if (speaker)
+                    SetWindowPos(speaker, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
             RECT game_rect{}, overlay_rect{};
-            if (IsIconic(game) || !GetWindowRect(game, &game_rect) ||
+            if (minimized || !GetWindowRect(game, &game_rect) ||
                 !GetWindowRect(overlay, &overlay_rect)) return;
             const int next = room->property("placementRevision").toInt();
             if (next == revision && EqualRect(&previous_game, &game_rect)) return;
@@ -315,12 +332,19 @@ int main(int argc, char* argv[]) {
             if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor))
                 IntersectRect(&available, &game_rect, &monitor.rcWork);
             if (IsRectEmpty(&available)) return;
-            const LONG x = collapsed ? available.right - width - 18
-                                     : (available.right + available.left - width) / 2;
-            const LONG y = collapsed ? available.top + 32
-                                     : (available.bottom + available.top - height) / 2;
+            const bool hosting = room->property("hosting").toBool();
+            const LONG x = (available.right + available.left - width) / 2;
+            const LONG y = hosting ? available.top
+                                   : (available.bottom + available.top - height) / 2;
             SetWindowPos(overlay, nullptr, std::max(available.left, x), std::max(available.top, y),
                          0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+            RECT speaker_rect{};
+            if (speaker && GetWindowRect(speaker, &speaker_rect)) {
+                const LONG speaker_width = speaker_rect.right - speaker_rect.left;
+                const LONG inset = (available.bottom - available.top) / 5;
+                SetWindowPos(speaker, nullptr, std::max(available.left, available.right - speaker_width),
+                             available.top + inset, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         });
         follow.start(150);
         const int result = QGuiApplication::exec();
