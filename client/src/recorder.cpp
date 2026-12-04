@@ -479,7 +479,7 @@ void Recorder::picture(const PeerId& peer, const StreamDescription& description,
 }
 
 void Recorder::heard(std::span<const float> samples, const AudioFormat& format, Timestamp at) {
-    if (impl_->config.video_only) return;
+    if (impl_->config.video_only || impl_->config.game_audio_only) return;
     if (format.sample_rate != kRate || format.channels < 1 || format.channels > 2) {
         if (!impl_->told_rate.exchange(true)) {
             LOG_WARN("client", "recording: sound heard at " << format.sample_rate << " Hz in "
@@ -493,6 +493,8 @@ void Recorder::heard(std::span<const float> samples, const AudioFormat& format, 
     if (impl_->stopping) return;
     impl_->blocks.push_back(std::move(block));
 }
+
+bool Recorder::game_audio_only() const noexcept { return impl_->config.game_audio_only; }
 
 void Recorder::sound(const StreamDescription& description, const FrameInfo& info, Buffer payload) {
     if (impl_->config.video_only) return;

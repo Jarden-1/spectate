@@ -10,6 +10,8 @@
 #include <QImage>
 #include <QMetaObject>
 #include <QMimeData>
+#include <QProcess>
+#include <QRegularExpression>
 #include <QStandardPaths>
 #include <QVariantMap>
 #ifdef Q_OS_ANDROID
@@ -31,6 +33,10 @@
 #include "librats/util/logger.h"
 #ifdef Q_OS_WIN
 #include "../../engine/src/windows/graphics_capture.h"
+#include <tlhelp32.h>
+#endif
+#ifdef SPECTATE_FRAME_EXPORT
+#include "../../game/bridge/shared_frames.h"
 #endif
 
 namespace ratcast::app {
@@ -125,6 +131,7 @@ QVariantList to_variant(const std::vector<ReportSection>& sections) {
 struct CallController::Pictures {
     std::mutex mutex;
     VideoView::Sink sink;
+    VideoView::Sink tap;
 
     void set(VideoView::Sink to) {
         std::lock_guard lock(mutex);
@@ -132,7 +139,12 @@ struct CallController::Pictures {
     }
     void operator()(VideoFrame picture) {
         std::lock_guard lock(mutex);
+        if (tap) tap(picture);
         if (sink) sink(std::move(picture));
+    }
+    void set_tap(VideoView::Sink next) {
+        std::lock_guard lock(mutex);
+        tap = std::move(next);
     }
 };
 
@@ -648,7 +660,10 @@ void CallController::end(QString notice) {
     voice_.reset();
     in_call_.reset();
     heard_ = false;
+    game_process_ = 0;
+    if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
     cameras_->clear();
+    clearEmbeddedFrames();
     for (const QPointer<VideoView>& view : std::as_const(camera_views_)) {
         if (view) view->clear();
     }
@@ -886,7 +901,8 @@ void CallController::shareGameWindow(const QString& window) {
 #ifdef Q_OS_WIN
     bool valid = false;
     const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
-    if (valid && IsWindow(hwnd)) {
+    DWORD process = 0;
+    if (valid && GetWindowThreadProcessId(hwnd, &process)) {
         ScreenShareConfig config;
         config.window = true;
         config.sound = false;
@@ -895,6 +911,7 @@ void CallController::shareGameWindow(const QString& window) {
         auto source = wgc::capture_window(hwnd, {.monitors = false, .gpu = true});
         if (source) {
             share_opened(generation_, config, false, ScreenShareSources{.pictures = std::move(*source)});
+            if (sharing_) game_process_ = process;
             return;
         }
     }
@@ -902,10 +919,136 @@ void CallController::shareGameWindow(const QString& window) {
     set_notice(QStringLiteral("无法采集游戏窗口。"));
 }
 
+void CallController::setGameSound(bool enabled) {
+    if (!call_ || !sharing_ || !game_companion_ || enabled == game_sound_) return;
+#ifdef Q_OS_WIN
+    if (enabled) {
+        if (game_process_ == 0) return;
+        // Process loopback includes descendants. A fallback launcher running
+        // under the game must never feed the room's playback back into it.
+        const HANDLE processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        bool safe = false;
+        if (processes != INVALID_HANDLE_VALUE) {
+            PROCESSENTRY32W process{sizeof(PROCESSENTRY32W)};
+            std::map<DWORD, DWORD> parents;
+            if (Process32FirstW(processes, &process)) {
+                do { parents.emplace(process.th32ProcessID, process.th32ParentProcessID); }
+                while (Process32NextW(processes, &process));
+                DWORD pid = GetCurrentProcessId();
+                for (size_t hops = 0; hops <= parents.size() && pid != game_process_; ++hops) {
+                    const auto entry = parents.find(pid);
+                    if (entry == parents.end() || entry->second == 0) { safe = true; break; }
+                    pid = entry->second;
+                }
+            }
+            CloseHandle(processes);
+        }
+        if (!safe) {
+            set_notice(QStringLiteral("无法隔离房间语音，已保持游戏声音关闭。"));
+            return;
+        }
+        auto sound = open_audio_capture({.format = {48'000, 2},
+                                         .node = uint32_t(game_process_),
+                                         .source = AudioCaptureSource::Applications});
+        if (!sound || !publish_screen_sound(*call_, std::move(*sound))) {
+            set_notice(QStringLiteral("此设备无法采集游戏声音。"));
+            return;
+        }
+    } else {
+        call_->unpublish(kScreenSoundStream);
+    }
+    game_sound_ = enabled;
+    Q_EMIT gameSoundChanged();
+#endif
+}
+
+void CallController::setEmbeddedFrames(const QString& key) {
+#ifdef SPECTATE_FRAME_EXPORT
+    if (!game_companion_ || !QRegularExpression(QStringLiteral("\\A[a-f0-9]{32}\\z"))
+                                .match(key).hasMatch()) return;
+    const auto create = [&](const char* suffix) {
+        return std::make_shared<spectate::Frames>(key.toStdString() + suffix);
+    };
+    const auto video = create("");
+    const auto own = create("-own");
+    const auto camera = create("-camera");
+    pictures_->set_tap([this, video](const VideoFrame& picture) {
+        if (embedded_output_) video->write(picture);
+    });
+    preview_pictures_->set_tap([this, own](const VideoFrame& picture) {
+        if (embedded_output_) own->write(picture);
+    });
+    clear_embedded_ = [video, own, camera] { video->clear(); own->clear(); camera->clear(); };
+    clear_embedded_video_ = [video] { video->clear(); };
+    embedded_camera_ = [this, camera, current = QString{}](const QString& peer) mutable {
+        if (peer == current) return;
+        if (!current.isEmpty()) cameras_->of(current)->set_tap({});
+        camera->clear();
+        current = peer;
+        if (!peer.isEmpty())
+            cameras_->of(peer)->set_tap([camera](const VideoFrame& picture) { camera->write(picture); });
+    };
+#else
+    Q_UNUSED(key);
+#endif
+}
+
+void CallController::setEmbeddedOutputEnabled(bool enabled) {
+    embedded_output_ = enabled;
+}
+
+void CallController::setEmbeddedCamera(const QString& peer) {
+    if (embedded_camera_) embedded_camera_(peer);
+}
+
+void CallController::clearEmbeddedFrames() {
+    setEmbeddedCamera({});
+    if (clear_embedded_) clear_embedded_();
+}
+
+void CallController::clearEmbeddedVideo() {
+    if (clear_embedded_video_) clear_embedded_video_();
+}
+
+QVariantList CallController::embeddedMembers() const {
+    QVariantList rows;
+    for (const Member& member : members_.members()) {
+        rows.push_back(QVariantMap{
+            {"id", member.id}, {"name", member.name.isEmpty() ? member.peer : member.name},
+            {"muted", member.muted}, {"speaking", member.speaking && !member.reconnecting},
+            {"camera", member.camera && member.camera_shown}, {"reconnecting", member.reconnecting},
+            {"sharing", member.sharing},
+        });
+    }
+    return rows;
+}
+
+QVariantList CallController::embeddedMessages() const {
+    QVariantList rows;
+    for (int row = std::max(0, chat_.rowCount() - 30); row < chat_.rowCount(); ++row) {
+        const QModelIndex index = chat_.index(row);
+        rows.push_back(QVariantMap{
+            {"name", chat_.data(index, ChatModel::NameRole)},
+            {"text", chat_.data(index, ChatModel::TextRole)},
+            {"mine", chat_.data(index, ChatModel::MineRole)},
+        });
+    }
+    return rows;
+}
+
 void CallController::roomChime() {
 #ifdef Q_OS_WIN
     MessageBeep(MB_OK);
 #endif
+}
+
+void CallController::launchTestUpdater() {
+    const QFileInfo updater(QDir(QCoreApplication::applicationDirPath())
+        .filePath("../../../BazzarSpectateUpdater.exe"));
+    if (!updater.isFile() || !QProcess::startDetached(updater.absoluteFilePath(), {},
+                                                      updater.absolutePath())) {
+        set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
+    }
 }
 
 void CallController::share(bool window, bool sound) {
@@ -1017,6 +1160,8 @@ void CallController::stop_share() {
     share_preview_.reset();
     if (share_preview_view_) share_preview_view_->clear();
     set_sharing(false);
+    game_process_ = 0;
+    if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
 }
 
 // ── How a share is sent ─────────────────────────────────────────────────────
@@ -1674,13 +1819,17 @@ void CallController::startRecording(bool video) {
 }
 
 void CallController::recordGame(const QUrl& folder) {
+    recordGameWithSound(folder, false);
+}
+
+void CallController::recordGameWithSound(const QUrl& folder, bool sound) {
     const QString path = folder.isEmpty()
         ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
         : folder.toLocalFile();
-    start_recording(true, path, true);
+    start_recording(true, path, true, sound);
 }
 
-void CallController::start_recording(bool video, const QString& folder, bool gameOnly) {
+void CallController::start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound) {
     if (!call_ || !recording_.isEmpty()) return;
     if (folder.isEmpty() || !QDir().mkpath(folder)) {
         set_notice(tr("There is no folder to keep a recording in."));
@@ -1693,7 +1842,8 @@ void CallController::start_recording(bool video, const QString& folder, bool gam
     const QString path = free_path(folder, name);
     if (Result<void> started =
             call_->record({.kind = video ? RecordingKind::Video : RecordingKind::Sound,
-                           .path = path.toStdString(), .video_only = gameOnly});
+                           .path = path.toStdString(), .video_only = gameOnly && !gameSound,
+                           .game_audio_only = gameOnly && gameSound});
         !started) {
         set_notice(tr("The recording cannot begin: %1 cannot be written.")
                        .arg(QDir::toNativeSeparators(path)));
@@ -1876,6 +2026,11 @@ CallHandlers CallController::handlers(uint64_t generation) {
                     }
                     if (stream != kScreenStream && stream != kScreenSoundStream) return;
                     if (!sharing_) return;
+                    if (game_companion_ && stream == kScreenSoundStream) {
+                        if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
+                        set_notice(QStringLiteral("游戏声音已停止，画面仍在共享。"));
+                        return;
+                    }
                     // Either half gone is the share over: the desktop stopped it.
                     stop_share();
                     set_notice(outcome ? tr("Sharing stopped.")

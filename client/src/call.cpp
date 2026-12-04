@@ -1,4 +1,5 @@
 #include "ratcast/client/call.h"
+#include "ratcast/client/screen_share.h"
 
 #include <algorithm>
 #include <chrono>
@@ -738,6 +739,7 @@ std::vector<SentStreamStats> Call::sent_stats() const {
 Result<void> Call::record(RecorderConfig config) {
     std::lock_guard lifecycle(recording_lifecycle_);
     if (recorder()) return fail(Errc::InvalidArgument);
+    const bool mixed_audio = !config.video_only && !config.game_audio_only;
     config.keyframe_needed = [this](const PeerId& peer, StreamId stream) {
         ask_keyframe(peer, stream);
     };
@@ -751,7 +753,7 @@ Result<void> Call::record(RecorderConfig config) {
         std::lock_guard lock(recording_);
         recorder_ = recording;
     }
-    if (mixer_) {
+    if (mixer_ && mixed_audio) {
         mixer_->set_tap([recording, format = config_.playback.sound->format()](
                             std::span<const float> out, Timestamp play_time) {
             recording->heard(out, format, play_time);
@@ -798,7 +800,8 @@ void Call::sent(const StreamDescription& description, const FrameInfo& info,
     if (!recording) return;
     if (description.kind() == MediaKind::Video && description.label != kCameraLabel) {
         recording->picture(id(), description, info, Buffer::copy_of(payload), info.capture_time);
-    } else if (description.kind() == MediaKind::Audio) {
+    } else if (description.kind() == MediaKind::Audio &&
+               (!recording->game_audio_only() || description.id == kScreenSoundStream)) {
         recording->sound(description, info, Buffer::copy_of(payload));
     }
 }
@@ -1101,6 +1104,14 @@ void Call::received(const PeerId& peer, EncodedFrame frame) {
         video_.player->push(std::move(frame));
         keep_together(peer);
     } else if (plays(sound_, peer, stream)) {
+        if (const auto recording = recorder();
+            recording && recording->game_audio_only() && screens_ == 0 &&
+            stream == kScreenSoundStream) {
+            const auto shown = sync_.shown_after();
+            FrameInfo info = frame.info;
+            info.capture_time = shown ? info.capture_time + *shown : SteadyClock::instance().now();
+            recording->sound(sound_.description, info, frame.payload);
+        }
         sound_.player->push(std::move(frame));
         keep_together(peer);
     } else if (plays(feed_, peer, stream)) {

@@ -117,6 +117,7 @@ class CallController : public QObject {
     QML_ELEMENT
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
     Q_PROPERTY(bool gameCompanion MEMBER game_companion_)
+    Q_PROPERTY(bool gameSound READ gameSound NOTIFY gameSoundChanged)
     /// Links to the room, for the user to send, as web links
     /// (https://ratcast.app/r/#…, to_web_link()): its secret for the
     /// internet — a group's room by the group's link — then the addresses of
@@ -349,6 +350,15 @@ public:
     Q_INVOKABLE void openSpectateRoom(const QString& link, bool host);
     Q_INVOKABLE void shareGameWindow(const QString& window);
     Q_INVOKABLE void roomChime();
+    Q_INVOKABLE void launchTestUpdater();
+    Q_INVOKABLE void setGameSound(bool enabled);
+    Q_INVOKABLE void setEmbeddedFrames(const QString& key);
+    Q_INVOKABLE void setEmbeddedOutputEnabled(bool enabled);
+    Q_INVOKABLE void setEmbeddedCamera(const QString& peer);
+    Q_INVOKABLE void clearEmbeddedFrames();
+    Q_INVOKABLE void clearEmbeddedVideo();
+    Q_INVOKABLE QVariantList embeddedMessages() const;
+    Q_INVOKABLE QVariantList embeddedMembers() const;
     /// Whether `link` is a room's or a group's.
     Q_INVOKABLE bool isRoomLink(const QString& link) const;
     /// Whether `link` leads to the room this side is in (or is joining).
@@ -428,6 +438,7 @@ public:
     /// cannot begin.
     Q_INVOKABLE void startRecording(bool video);
     Q_INVOKABLE void recordGame(const QUrl& folder);
+    Q_INVOKABLE void recordGameWithSound(const QUrl& folder, bool sound);
     Q_INVOKABLE void stopRecording();
     /// The folder of the last recording, in the file manager.
     Q_INVOKABLE void showRecorded();
@@ -531,6 +542,7 @@ Q_SIGNALS:
     void recordingTimeChanged();
     void recordedChanged();
     void memberDeparted(const QString& peerId, const QString& name);
+    void gameSoundChanged();
 
 private:
     struct Pictures;
@@ -549,7 +561,7 @@ private:
     void load_share_settings();
     /// How the recording goes, each second: its time, its size, a failure.
     void update_recording();
-    void start_recording(bool video, const QString& folder, bool gameOnly);
+    void start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound = false);
     /// The recording stopped, the file kept as `recorded`; `notice` says
     /// why, if it was not the user.
     void finish_recording(QString notice = {});
@@ -695,6 +707,13 @@ private:
     bool speaking_ = false;
     bool heard_ = false;  ///< the microphone allowed in this room
     bool game_companion_ = false;
+    unsigned long game_process_ = 0;
+    bool gameSound() const { return game_sound_; }
+    bool game_sound_ = false;
+    std::function<void()> clear_embedded_;
+    std::function<void()> clear_embedded_video_;
+    std::function<void(const QString&)> embedded_camera_;
+    std::atomic_bool embedded_output_{false};
     bool camera_ = false;
     int camera_turn_ = 0;  ///< which turning on an answer to ask_camera is for
     bool camera_mirrored_ = true;

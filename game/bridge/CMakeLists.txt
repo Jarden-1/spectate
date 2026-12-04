@@ -1,5 +1,5 @@
 add_executable(spectate-game-bridge main.cpp)
 target_include_directories(spectate-game-bridge PRIVATE "${PROJECT_SOURCE_DIR}/engine/src")
-target_link_libraries(spectate-game-bridge PRIVATE ratcast::client ratcast::ffmpeg)
+target_link_libraries(spectate-game-bridge PRIVATE ratcast::client ratcast::ffmpeg shell32)
 target_compile_definitions(spectate-game-bridge PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
 ratcast_install_programs(spectate-game-bridge)

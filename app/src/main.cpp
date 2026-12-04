@@ -1,4 +1,5 @@
 #include "call_controller.h"
+#include "game_channel.h"
 #include "install.h"
 #include "language.h"
 #include "librats/util/logger.h"
@@ -12,10 +13,12 @@
 #include <QCommandLineParser>
 #include <QDateTime>
 #include <QDir>
+#include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QPalette>
 #include <QQmlApplicationEngine>
+#include <QQmlContext>
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QString>
@@ -173,13 +176,16 @@ int main(int argc, char* argv[]) {
         QStringLiteral("name"));
     const QCommandLineOption game_window_option(QStringLiteral("game-window"),
         QStringLiteral("Open the game companion for a window."), QStringLiteral("handle"));
-    options.addOptions({stats, stats_every, profile_option, game_window_option});
+    const QCommandLineOption game_session_option(QStringLiteral("game-session"),
+        QStringLiteral("An in-game session channel."), QStringLiteral("key"));
+    options.addOptions({stats, stats_every, profile_option, game_window_option, game_session_option});
     options.addPositionalArgument(QStringLiteral("link"),
                                   QStringLiteral("A link to a room, to join at once."),
                                   QStringLiteral("[link]"));
     options.process(app);
     const QString link = options.positionalArguments().value(0);
     const QString game_window = options.value(game_window_option);
+    const QString game_session = options.value(game_session_option);
     const bool separate_profile = options.isSet(profile_option);
     if (separate_profile) {
         const QString profile = options.value(profile_option);
@@ -247,8 +253,21 @@ int main(int argc, char* argv[]) {
         const auto game = reinterpret_cast<HWND>(quintptr(game_window.toULongLong(&numeric)));
         DWORD game_pid = 0;
         if (!numeric || !GetWindowThreadProcessId(game, &game_pid)) return EXIT_FAILURE;
+        const bool embedded = !game_session.isEmpty();
+        const QString channel_path = QDir(QDir::tempPath()).filePath("BazzarSpectate-" + game_session);
+        if (embedded && (!QRegularExpression(QStringLiteral("\\A[a-f0-9]{32}\\z"))
+                               .match(game_session).hasMatch() || !QDir(channel_path).exists()))
+            return EXIT_FAILURE;
+        if (embedded) app.setQuitOnLastWindowClosed(false);
+        engine.rootContext()->setContextProperty(QStringLiteral("gameChannel"),
+                                               embedded ? new GameChannel(channel_path, &engine) : nullptr);
+        QFile version(QDir(QCoreApplication::applicationDirPath()).filePath("../test-version.txt"));
+        const QString test_version = version.open(QIODevice::ReadOnly)
+            ? QString::fromUtf8(version.readLine()).trimmed() : QStringLiteral("本地测试版");
         engine.setInitialProperties({
             {QStringLiteral("gameWindow"), game_window},
+            {QStringLiteral("embeddedKey"), game_session},
+            {QStringLiteral("testVersion"), test_version},
             {QStringLiteral("roomApi"), qEnvironmentVariable("SPECTATE_ROOM_API",
                                  "https://api.zhanghaoyang.cn/spectate")},
         });
@@ -257,37 +276,56 @@ int main(int argc, char* argv[]) {
         auto* room = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
         if (!room) return EXIT_FAILURE;
         const auto overlay = reinterpret_cast<HWND>(room->winId());
+        if (IsWindow(overlay))
+            SetWindowLongPtrW(overlay, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
         const bool filtered = SetWindowDisplayAffinity(overlay, 0x11) != FALSE;
+        room->setProperty("overlayProtected", filtered);
         LOG_INFO("app", "game controls capture exclusion requested: " << filtered);
         links.show_to(room);
         QTimer follow;
         QObject::connect(&follow, &QTimer::timeout, room,
-                         [room, game, game_pid, overlay, closing = false, was_collapsed = false,
-                          topmost = false]() mutable {
+                         [room, game, game_pid, overlay, closing = false, revision = -1,
+                          previous_game = RECT{}, topmost = false]() mutable {
             DWORD owner = 0;
             if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
-                if (!std::exchange(closing, true)) room->close();
+                if (!std::exchange(closing, true)) {
+                    room->close();
+                    QTimer::singleShot(5600, qApp, &QCoreApplication::quit);
+                }
                 return;
             }
             const bool collapsed = room->property("collapsed").toBool();
             const HWND focused = GetForegroundWindow();
-            const bool on_top = room->property("hosting").toBool() &&
+            const bool on_top = !IsIconic(game) &&
                 (focused == game || focused == overlay);
             if (std::exchange(topmost, on_top) != on_top)
                 SetWindowPos(overlay, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                              SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-            if (!std::exchange(was_collapsed, collapsed) && collapsed) {
-                RECT game_rect{}, overlay_rect{};
-                if (GetWindowRect(game, &game_rect) && GetWindowRect(overlay, &overlay_rect)) {
-                    const int x = game_rect.right - (overlay_rect.right - overlay_rect.left) - 18;
-                    SetWindowPos(overlay, nullptr, std::max(int(game_rect.left), x),
-                                 game_rect.top + 32, 0, 0,
-                                 SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
-                }
-            }
+            RECT game_rect{}, overlay_rect{};
+            if (IsIconic(game) || !GetWindowRect(game, &game_rect) ||
+                !GetWindowRect(overlay, &overlay_rect)) return;
+            const int next = room->property("placementRevision").toInt();
+            if (next == revision && EqualRect(&previous_game, &game_rect)) return;
+            previous_game = game_rect;
+            revision = next;
+            const LONG width = overlay_rect.right - overlay_rect.left;
+            const LONG height = overlay_rect.bottom - overlay_rect.top;
+            MONITORINFO monitor{sizeof(MONITORINFO)};
+            RECT available = game_rect;
+            if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor))
+                IntersectRect(&available, &game_rect, &monitor.rcWork);
+            if (IsRectEmpty(&available)) return;
+            const LONG x = collapsed ? available.right - width - 18
+                                     : (available.right + available.left - width) / 2;
+            const LONG y = collapsed ? available.top + 32
+                                     : (available.bottom + available.top - height) / 2;
+            SetWindowPos(overlay, nullptr, std::max(available.left, x), std::max(available.top, y),
+                         0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
         });
         follow.start(150);
-        return QGuiApplication::exec();
+        const int result = QGuiApplication::exec();
+        if (embedded) QDir(channel_path).removeRecursively();
+        return result;
 #else
         return EXIT_FAILURE;
 #endif

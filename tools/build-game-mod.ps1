@@ -2,6 +2,8 @@ param(
     [Parameter(Mandatory)] [string] $GamePath,
     [Parameter(Mandatory)] [string] $Csc,
     [string] $CMake = 'cmake',
+    [ValidatePattern('^\d+\.\d+\.\d+-dev\.\d+$')] [string] $TestVersion = '0.2.0-dev.1',
+    [switch] $SkipArchive,
     [switch] $Install
 )
 
@@ -49,6 +51,7 @@ if (!($libraries.Name -match '^avcodec-') -or !($libraries.Name -match '^swscale
 }
 $libraries | Copy-Item -Destination $media
 Copy-Item -LiteralPath "$repo/LICENSE" -Destination $stage
+Set-Content -LiteralPath (Join-Path $stage 'test-version.txt') -Value $TestVersion -Encoding ASCII
 $notices = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force $notices | Out-Null
 $dependencyShare = Join-Path $build 'dependencies/vcpkg_installed/x64-windows-release/share'
@@ -59,35 +62,44 @@ foreach ($name in 'ffmpeg','svt-av1','aom','dav1d','fastfeat','libvpl','openh264
     }
 }
 $package = Split-Path -Parent $stage
-& $Csc /nologo /target:winexe /platform:x64 "/out:$package/Install Bazzar spectate.exe" `
-    /reference:System.Windows.Forms.dll /reference:System.IO.Compression.FileSystem.dll `
-    "$repo/game/installer/Installer.cs"
-if ($LASTEXITCODE) { throw 'Game installer compilation failed.' }
+$updater = Join-Path $package 'BazzarSpectateUpdater.exe'
+& $Csc /nologo /target:winexe /platform:x64 "/out:$updater" `
+    /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+    "$repo/game/installer/TestUpdater.cs"
+if ($LASTEXITCODE) { throw 'Spectate test updater compilation failed.' }
 
-$loaderName = 'BepInEx_win_x64_5.4.23.5.zip'
-$loaderPath = Join-Path $package $loaderName
-$loaderHash = '82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4'
-if (!(Test-Path -LiteralPath $loaderPath)) {
-    $download = "$loaderPath.download"
-    & curl.exe -fsSL --retry 2 --connect-timeout 12 --max-time 120 `
-        "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.5/$loaderName" -o $download
-    if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $loaderHash) {
-        throw 'Could not download and verify the Windows x64 BepInEx loader.'
+if (!$SkipArchive) {
+    & $Csc /nologo /target:winexe /platform:x64 "/out:$package/Install Bazzar spectate.exe" `
+        /reference:System.Windows.Forms.dll /reference:System.IO.Compression.FileSystem.dll `
+        "$repo/game/installer/Installer.cs"
+    if ($LASTEXITCODE) { throw 'Game installer compilation failed.' }
+
+    $loaderName = 'BepInEx_win_x64_5.4.23.5.zip'
+    $loaderPath = Join-Path $package $loaderName
+    $loaderHash = '82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4'
+    if (!(Test-Path -LiteralPath $loaderPath)) {
+        $download = "$loaderPath.download"
+        & curl.exe -fsSL --retry 2 --connect-timeout 12 --max-time 120 `
+            "https://github.com/BepInEx/BepInEx/releases/download/v5.4.23.5/$loaderName" -o $download
+        if ($LASTEXITCODE -or (Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $loaderHash) {
+            throw 'Could not download and verify the Windows x64 BepInEx loader.'
+        }
+        Move-Item -LiteralPath $download -Destination $loaderPath
     }
-    Move-Item -LiteralPath $download -Destination $loaderPath
-}
-if ((Get-FileHash -LiteralPath $loaderPath -Algorithm SHA256).Hash -ne $loaderHash) {
-    throw 'The bundled BepInEx loader did not pass its SHA256 check.'
-}
+    if ((Get-FileHash -LiteralPath $loaderPath -Algorithm SHA256).Hash -ne $loaderHash) {
+        throw 'The bundled BepInEx loader did not pass its SHA256 check.'
+    }
 
-$archive = Join-Path $repo 'out/Bazzar-spectate-Windows-x64.zip'
-Compress-Archive -LiteralPath @($stage, (Join-Path $package 'Install Bazzar spectate.exe'), $loaderPath) `
-    -DestinationPath $archive -Force
+    $archive = Join-Path $repo 'out/Bazzar-spectate-Windows-x64.zip'
+    Compress-Archive -LiteralPath @($stage, (Join-Path $package 'Install Bazzar spectate.exe'), $loaderPath, $updater) `
+        -DestinationPath $archive -Force
+}
 
 if ($Install) {
     $plugins = Join-Path $game 'BepInEx/plugins'
     $destination = Join-Path $plugins 'BazzarSpectate'
     New-Item -ItemType Directory -Force $destination | Out-Null
     Get-ChildItem -LiteralPath $stage | Copy-Item -Destination $destination -Recurse -Force
+    Copy-Item -LiteralPath $updater -Destination (Join-Path $game 'BepInEx') -Force
 }
-Write-Output $archive
+if ($SkipArchive) { Write-Output $stage } else { Write-Output $archive }

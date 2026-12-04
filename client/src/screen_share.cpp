@@ -65,7 +65,13 @@ Result<void> publish_screen_share(Call& call, ScreenShareSources sources,
         return fail(published.error());
     }
     if (!sources.sound) return {};
+    auto published = publish_screen_sound(call, std::move(sources.sound), config);
+    if (!published) call.unpublish(kScreenStream);
+    return published;
+}
 
+Result<void> publish_screen_sound(Call& call, std::unique_ptr<AudioSource> source,
+                                  const ScreenShareConfig& config) {
     // Music: Opus codes it in CELT, which has no FEC, and silence is rare.
     AudioPublisherConfig sound;
     sound.stream = kScreenSoundStream;
@@ -75,9 +81,8 @@ Result<void> publish_screen_share(Call& call, ScreenShareSources sources,
     sound.encoder.bitrate = config.audio_bitrate;
     sound.encoder.dtx = false;
     sound.encoder.expected_loss = 0;
-    if (Result<AudioPublisher*> published = call.publish(std::move(sources.sound), sound);
+    if (Result<AudioPublisher*> published = call.publish(std::move(source), sound);
         !published) {
-        call.unpublish(kScreenStream);
         return fail(published.error());
     }
     return {};

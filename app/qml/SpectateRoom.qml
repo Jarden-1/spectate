@@ -3,6 +3,7 @@ import QtQml.Models
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Controls.Material
+import QtQuick.Controls.impl
 import QtQuick.Dialogs
 import QtQuick.Layouts
 import Ratcast.Call
@@ -12,6 +13,11 @@ ApplicationWindow {
     id: root
     required property string gameWindow
     required property string roomApi
+    required property string testVersion
+    property string embeddedKey: ""
+    property bool overlayProtected: false
+    readonly property bool embedded: embeddedKey.length !== 0
+    property int placementRevision: 0
     property string roomCode: ""
     property string ownerToken: ""
     property string status: ""
@@ -22,6 +28,7 @@ ApplicationWindow {
     property bool chatVisible: false
     property bool membersVisible: false
     property bool quitting: false
+    property bool gameShutdown: false
     property bool mayClose: false
     property var pendingRoomClose: null
     property bool copied: false
@@ -38,12 +45,13 @@ ApplicationWindow {
     property int fpsSamples: 0
 
     width: 520
-    height: 295
-    minimumWidth: 480
-    minimumHeight: 102
-    visible: true
+    height: 230
+    minimumWidth: 420
+    minimumHeight: 72
+    flags: Qt.Window | Qt.FramelessWindowHint
+    visible: !embedded || (overlayProtected && hosting && joined && call.sharing)
     title: "Bazzar Spectate · 观战"
-    color: "#211710"
+    color: "#20150f"
     Material.theme: Material.Dark
     Material.accent: "#d5a355"
     Material.background: "#211710"
@@ -55,12 +63,18 @@ ApplicationWindow {
         property url recordingFolder
         property bool showFps: true
         property bool leaveSound: false
+        property bool mirrorSelf: true
+        property bool recordGameSound: false
     }
 
-    function requestRoom(asHost) {
+    function requestRoom(asHost, requestedCode) {
         if (opening || call.state !== CallController.Idle)
             return
-        const number = invite.text.trim().toUpperCase()
+        if (asHost && embedded && !overlayProtected) {
+            status = "无法隔离房主控件，未开始共享。"
+            return
+        }
+        const number = (requestedCode || invite.text).trim().toUpperCase()
         if (!asHost && !/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(number)) {
             status = "请输入八位房间号"
             return
@@ -90,6 +104,7 @@ ApplicationWindow {
                 status = ""
                 call.muted = true
                 call.camera = false
+                if (root.embedded) call.setEmbeddedOutputEnabled(!asHost)
                 call.openSpectateRoom(reply.link, asHost)
                 if (call.state === CallController.Idle) {
                     closeRoom()
@@ -118,6 +133,65 @@ ApplicationWindow {
         request.send()
     }
 
+    function command(request) {
+        switch (request.action) {
+        case "host": requestRoom(true); break
+        case "join": requestRoom(false, request.value); break
+        case "leave":
+            if (opening && requestTimer.request) requestTimer.request.abort()
+            if (call.state !== CallController.Idle) call.leave()
+            break
+        case "name": call.name = request.value; break
+        case "mic": call.muted = !call.muted; break
+        case "camera": call.camera = !call.camera; break
+        case "cameraPeer": call.setEmbeddedCamera(request.value); break
+        case "chat": if (request.value.trim()) call.say(request.value); break
+        case "reading": call.chat.reading = request.value === "true"; break
+        case "micDevice": call.microphoneDevice = request.value; break
+        case "speakerDevice": call.speakerDevice = request.value; break
+        case "cameraDevice": call.cameraDevice = request.value; break
+        case "devices": call.listDevices(); break
+        case "mirror": preferences.mirrorSelf = !preferences.mirrorSelf; break
+        case "fps": preferences.showFps = !preferences.showFps; break
+        case "gameVolume": call.shareVolume = Number(request.value); break
+        case "folder": recordingFolder.open(); break
+        case "update": call.launchTestUpdater(); break
+        case "recordFolder": call.showRecorded(); break
+        case "record":
+            if (call.recording.length) call.stopRecording()
+            else if (root.watching) call.recordGameWithSound(preferences.recordingFolder, preferences.recordGameSound)
+            break
+        case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
+        case "close":
+            gameShutdown = true
+            if (!opening && !pendingRoomClose && call.state === CallController.Idle) Qt.quit()
+            else root.close()
+            break
+        }
+    }
+
+    Component.onCompleted: if (embedded) call.setEmbeddedFrames(embeddedKey)
+    Timer {
+        running: root.embedded
+        interval: 100
+        repeat: true
+        onTriggered: {
+            for (const request of gameChannel.commands()) root.command(request)
+            gameChannel.publish(JSON.stringify({
+                status: root.status || call.notice, hosting: root.hosting && call.sharing,
+                joining: root.opening || call.state === CallController.Joining, joined: root.joined,
+                name: call.name, roomCode: root.hosting ? "" : root.roomCode,
+                muted: call.muted, camera: call.camera, volume: call.shareVolume,
+                members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
+                mics: call.microphoneDevices, speakers: call.speakerDevices, cameras: call.cameraDevices,
+                micId: call.microphoneDevice, speakerId: call.speakerDevice, cameraId: call.cameraDevice,
+                mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
+                recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
+                recordSound: preferences.recordGameSound, version: root.testVersion
+            }))
+        }
+    }
+
     function closeRoom() {
         if (ownerToken !== "") {
             const request = new XMLHttpRequest()
@@ -139,16 +213,22 @@ ApplicationWindow {
 
     function positionRoom() {
         if (hosting) {
-            width = collapsed ? 520 : 590
-            height = collapsed ? 104 : 550
+            width = collapsed ? 420 : 590
+            height = collapsed ? (call.camera ? 197 : 76)
+                : chatVisible || membersVisible || call.camera || cameraPeer.length ? 410 : 174
         } else if (call.state !== CallController.Idle) {
             width = Math.min(1140, Screen.desktopAvailableWidth - 60)
             height = Math.min(770, Screen.desktopAvailableHeight - 60)
         } else {
             width = 520
-            height = 295
+            height = 230
         }
+        ++placementRevision
     }
+
+    onChatVisibleChanged: if (hosting && joined && !collapsed) positionRoom()
+    onMembersVisibleChanged: if (hosting && joined && !collapsed) positionRoom()
+    onCameraPeerChanged: if (hosting && joined && !collapsed) positionRoom()
 
     function togglePanel() {
         collapsed = !collapsed
@@ -181,7 +261,8 @@ ApplicationWindow {
     function finishClose() {
         exitTimer.stop()
         mayClose = true
-        Qt.callLater(root.close)
+        if (gameShutdown) Qt.callLater(Qt.quit)
+        else Qt.callLater(root.close)
     }
 
     onClosing: event => {
@@ -220,7 +301,7 @@ ApplicationWindow {
         }
     }
     Timer {
-        running: root.watching
+        running: root.watching && !root.embedded
         interval: 1000
         repeat: true
         onRunningChanged: {
@@ -258,10 +339,17 @@ ApplicationWindow {
         id: call
         gameCompanion: true
         muted: true
-        video: picture
+        video: root.embedded ? null : picture
+        preview: camera && root.joined && (!root.embedded || root.hosting) ? selfPicture : null
+        onCameraChanged: {
+            if (root.hosting && root.joined)
+                root.positionRoom()
+            if (!camera)
+                selfPicture.clear()
+        }
         onStateChanged: {
             if (state === CallController.InRoom && !root.hosting)
-                root.status = "等待房主画面…"
+                root.status = root.embedded ? "" : "等待房主画面…"
             if (state !== CallController.Idle)
                 return
             root.closeRoom()
@@ -270,13 +358,18 @@ ApplicationWindow {
             root.chatVisible = false
             root.membersVisible = false
             root.cameraPeer = ""
+            call.setEmbeddedOutputEnabled(false)
+            call.clearEmbeddedFrames()
             root.watchedPeer = ""
             root.arrivalNotice = ""
             events.clear()
             root.status = notice
             root.positionRoom()
         }
-        onWatchingChanged: if (watching.length) root.watchedPeer = watching
+        onWatchingChanged: {
+            if (watching.length) root.watchedPeer = watching
+            else if (root.embedded) call.clearEmbeddedVideo()
+        }
         onSharingChanged: {
             Qt.callLater(function() {
                 if (!call.sharing && root.hosting && root.joined && !root.quitting) {
@@ -308,6 +401,87 @@ ApplicationWindow {
     }
 
     ListModel { id: events }
+
+    Shortcut {
+        sequence: "Esc"
+        enabled: !settings.opened && !root.opening
+        onActivated: {
+            if (root.hosting && root.joined && !root.collapsed)
+                root.togglePanel()
+            else if (call.state === CallController.Idle)
+                root.close()
+        }
+    }
+
+    component SpectateButton: Button {
+        id: control
+        property bool destructive: false
+        implicitHeight: 33
+        padding: 8
+        leftPadding: 12
+        rightPadding: 12
+        font.bold: true
+        contentItem: Text {
+            text: control.text
+            font: control.font
+            color: control.enabled ? (control.highlighted ? "#ffebbe" : "#f4d4a0") : "#8c7b6b"
+            horizontalAlignment: Text.AlignHCenter
+            verticalAlignment: Text.AlignVCenter
+            elide: Text.ElideRight
+        }
+        background: Rectangle {
+            radius: 4
+            border.width: 1
+            border.color: control.activeFocus ? "#ffe2a1" : control.hovered ? "#e4b174" : "#936130"
+            gradient: Gradient {
+                GradientStop {
+                    position: 0
+                    color: control.destructive ? "#733a29" : control.highlighted ? "#754f28" : "#523821"
+                }
+                GradientStop {
+                    position: 1
+                    color: control.down ? "#422614" : control.destructive ? "#3c211a" : "#24180f"
+                }
+            }
+        }
+    }
+
+    component RoomIcon: SpectateButton {
+        id: shortcut
+        required property string glyph
+        property real glyphRotation: 0
+        property bool selected: false
+        highlighted: selected
+        implicitWidth: root.collapsed ? 36 : 62
+        implicitHeight: root.collapsed ? 36 : 54
+        padding: 7
+        Accessible.name: text
+        Accessible.description: text
+        ToolTip.visible: hovered || visualFocus
+        ToolTip.text: text
+        ToolTip.delay: 500
+        contentItem: ColumnLayout {
+            spacing: 1
+            IconImage {
+                Layout.alignment: Qt.AlignHCenter
+                source: Qt.resolvedUrl("icons/" + shortcut.glyph + ".svg")
+                color: shortcut.selected ? "#ffe8b8" : "#e7c497"
+                sourceSize.width: root.collapsed ? 20 : 24
+                sourceSize.height: root.collapsed ? 20 : 24
+                fillMode: Image.Pad
+                rotation: shortcut.glyphRotation
+            }
+            Label {
+                visible: !root.collapsed
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                elide: Text.ElideRight
+                font.pixelSize: 12
+                text: shortcut.text
+                color: "#f4d4a0"
+            }
+        }
+    }
     Instantiator {
         id: roster
         model: call.members
@@ -331,37 +505,76 @@ ApplicationWindow {
     }
 
     header: ToolBar {
-        background: Rectangle { color: "#342318" }
+        implicitHeight: root.collapsed ? 46 : 50
+        background: Rectangle {
+            border.color: "#a9743a"
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#4d3120" }
+                GradientStop { position: 1; color: "#2b1b13" }
+            }
+        }
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 16
             anchors.rightMargin: 12
+            Rectangle {
+                Layout.preferredWidth: 8
+                Layout.preferredHeight: 8
+                Layout.rightMargin: 3
+                rotation: 45
+                color: root.hosting && root.joined ? "#e4ab58" : "#81572e"
+            }
             Label {
                 Layout.fillWidth: true
+                elide: Text.ElideRight
+                color: "#ffda96"
                 font.pixelSize: 17
                 font.bold: true
                 text: root.hosting && root.joined
                     ? "正在共享 · " + (roster.count ? roster.count + " 人观看" : "暂无观众")
-                        + (call.recording.length ? " · 录制中" : "")
                     : root.joined ? "观战 · " + root.roomCode : "观战"
+                DragHandler {
+                    target: null
+                    onActiveChanged: if (active) root.startSystemMove()
+                }
             }
-            Button {
+            Label {
+                visible: call.recording.length > 0
+                text: "● 录制中"
+                color: "#ff8d76"
+            }
+            RoomIcon {
                 visible: root.hosting && root.joined
+                glyph: "chevron"
+                glyphRotation: root.collapsed ? 0 : 180
                 text: root.collapsed ? "展开" : "收起"
                 onClicked: root.togglePanel()
             }
-            Button {
+            RoomIcon {
                 visible: !root.collapsed
+                glyph: "settings"
                 text: "设置"
                 onClicked: settings.open()
             }
-            Button {
+            SpectateButton {
                 visible: call.state !== CallController.Idle
                 text: root.hosting ? "停止共享" : "离开"
-                Material.background: "#873e32"
+                destructive: true
                 onClicked: call.leave()
             }
+            RoomIcon {
+                visible: call.state === CallController.Idle
+                glyph: "x"
+                text: "关闭"
+                onClicked: root.close()
+            }
         }
+    }
+
+    background: Rectangle {
+        color: "#20150f"
+        border.color: "#a9743a"
+        border.width: 1
     }
 
     ColumnLayout {
@@ -389,6 +602,13 @@ ApplicationWindow {
             elide: Text.ElideRight
             text: root.status || call.notice
         }
+        Item {
+            id: miniCameraSlot
+            visible: root.collapsed && call.camera
+            Layout.alignment: Qt.AlignRight
+            Layout.preferredWidth: 164
+            Layout.preferredHeight: 104
+        }
 
         ColumnLayout {
             visible: call.state === CallController.Idle
@@ -410,8 +630,8 @@ ApplicationWindow {
                     placeholderText: "朋友的房间号"
                     onAccepted: root.requestRoom(false)
                 }
-                Button { text: "加入房间"; enabled: !root.opening; onClicked: root.requestRoom(false) }
-                Button {
+                SpectateButton { text: "加入房间"; enabled: !root.opening; onClicked: root.requestRoom(false) }
+                SpectateButton {
                     text: "创建房间"
                     highlighted: true
                     enabled: !root.opening
@@ -424,14 +644,34 @@ ApplicationWindow {
         RowLayout {
             visible: root.joined && !root.collapsed
             Layout.fillWidth: true
-            Label { text: root.roomCode; font.bold: true }
-            Button {
+            Label {
+                text: root.roomCode
+                font.bold: true
+                font.pixelSize: 19
+                font.letterSpacing: 1
+                color: "#ffda96"
+            }
+            RoomIcon {
+                glyph: root.copied ? "check" : "copy"
                 text: root.copied ? "已复制" : "复制房间号"
                 onClicked: { call.copy(root.roomCode); root.copied = true; copyTimer.restart() }
             }
             Item { Layout.fillWidth: true }
-            Button { text: "成员 " + roster.count; onClicked: root.membersVisible = !root.membersVisible }
-            Button { text: "聊天"; onClicked: root.chatVisible = !root.chatVisible }
+            RoomIcon {
+                glyph: "users"
+                text: "成员 · " + roster.count
+                selected: root.membersVisible
+                onClicked: root.membersVisible = !root.membersVisible
+            }
+            RoomIcon {
+                glyph: "message-square"
+                text: call.chat.unread > 0 ? "聊天 " + call.chat.unread : "聊天"
+                selected: root.chatVisible
+                onClicked: {
+                    root.chatVisible = !root.chatVisible
+                    call.chat.reading = root.chatVisible
+                }
+            }
         }
 
         RowLayout {
@@ -492,12 +732,17 @@ ApplicationWindow {
                             elide: Text.ElideRight
                             text: (name || peer) + (reconnecting ? " · 重连中" : speaking ? " · 说话中" : "")
                         }
-                        Button {
+                        SpectateButton {
                             visible: camera && cameraShown
                             text: root.cameraPeer === peerId ? "收起" : "看摄像头"
                             onClicked: root.cameraPeer = root.cameraPeer === peerId ? "" : peerId
                         }
                     }
+                }
+                Label {
+                    visible: root.membersVisible && roster.count === 0
+                    color: "#ceb08b"
+                    text: "暂无观众"
                 }
 
                 ListView {
@@ -520,6 +765,12 @@ ApplicationWindow {
                         wrapMode: Text.Wrap
                     }
                     ScrollBar.vertical: ScrollBar {}
+                    Label {
+                        anchors.centerIn: parent
+                        visible: chat.count === 0
+                        color: "#ceb08b"
+                        text: "还没有房间消息"
+                    }
                 }
                 ListView {
                     visible: root.chatVisible && events.count > 0
@@ -539,17 +790,29 @@ ApplicationWindow {
                         placeholderText: "发送消息"
                         onAccepted: root.send()
                     }
-                    Button { text: "发送"; onClicked: root.send() }
+                    RoomIcon { glyph: "send"; text: "发送"; onClicked: root.send() }
                 }
                 Item { visible: !root.chatVisible; Layout.fillHeight: true }
             }
 
             ColumnLayout {
-                visible: root.cameraPeer !== ""
+                visible: call.camera || root.cameraPeer !== ""
                 Layout.preferredWidth: 185
-                Button { text: "收起摄像头"; onClicked: root.cameraPeer = "" }
+                Item {
+                    id: cameraSlot
+                    visible: call.camera
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 120
+                }
+                RoomIcon {
+                    visible: root.cameraPeer !== ""
+                    glyph: "x"
+                    text: "收起对方摄像头"
+                    onClicked: root.cameraPeer = ""
+                }
                 VideoView {
                     id: face
+                    visible: root.cameraPeer !== ""
                     Layout.fillWidth: true
                     Layout.preferredHeight: 120
                     property string attachedPeer: ""
@@ -570,20 +833,70 @@ ApplicationWindow {
             visible: root.joined && !root.collapsed
             Layout.fillWidth: true
             spacing: 8
-            Button {
+            RoomIcon {
+                glyph: call.muted ? "mic-off" : "mic"
                 text: call.muted ? "打开麦克风" : "关闭麦克风"
+                selected: !call.muted
                 onClicked: call.muted = !call.muted
             }
-            Button {
+            RoomIcon {
+                glyph: call.camera ? "video" : "video-off"
                 text: call.camera ? "关闭摄像头" : "打开摄像头"
+                selected: call.camera
                 onClicked: call.camera = !call.camera
             }
-            Button {
+            RoomIcon {
+                glyph: call.recording.length ? "square" : "circle-dot"
                 text: call.recording.length ? "停止录制 · " + call.recordingTime + " 秒" : "开始录制"
+                selected: call.recording.length > 0
                 enabled: !!call.recording.length || call.sharing || !!picture.pictureSize.width
-                onClicked: call.recording.length ? call.stopRecording() : call.recordGame(preferences.recordingFolder)
+                onClicked: call.recording.length ? call.stopRecording()
+                    : call.recordGameWithSound(preferences.recordingFolder, preferences.recordGameSound)
             }
-            Button { visible: call.recorded.length > 0; text: "打开录制目录"; onClicked: call.showRecorded() }
+            RoomIcon {
+                visible: root.hosting
+                glyph: call.gameSound ? "volume-2" : "headphone-off"
+                text: call.gameSound ? "关闭游戏声" : "共享游戏声"
+                selected: call.gameSound
+                onClicked: call.setGameSound(!call.gameSound)
+            }
+            RoomIcon {
+                visible: call.recorded.length > 0
+                glyph: "folder-open"
+                text: "打开录制目录"
+                onClicked: call.showRecorded()
+            }
+        }
+    }
+
+    Rectangle {
+        parent: root.collapsed ? miniCameraSlot : cameraSlot
+        anchors.fill: parent
+        visible: root.joined && call.camera
+        color: "#120c08"
+        border.color: "#aa7745"
+        clip: true
+        VideoView {
+            id: selfPicture
+            anchors.fill: parent
+            anchors.margins: 1
+            transform: Scale {
+                origin.x: selfPicture.width / 2
+                xScale: preferences.mirrorSelf ? -1 : 1
+            }
+        }
+        Label {
+            anchors.centerIn: parent
+            visible: !selfPicture.pictureSize.width
+            text: "正在开启摄像头…"
+        }
+        Label {
+            anchors.left: parent.left
+            anchors.bottom: parent.bottom
+            anchors.margins: 5
+            padding: 4
+            text: "自己"
+            background: Rectangle { radius: 3; color: "#d9211710" }
         }
     }
 
@@ -645,7 +958,7 @@ ApplicationWindow {
                     elide: Text.ElideMiddle
                     text: preferences.recordingFolder.toString() || "录制目录 · Windows 视频"
                 }
-                Button { text: "更改目录"; onClicked: recordingFolder.open() }
+                SpectateButton { text: "更改目录"; onClicked: recordingFolder.open() }
             }
             CheckBox {
                 text: "观看时显示播放帧率"
@@ -653,9 +966,23 @@ ApplicationWindow {
                 onToggled: preferences.showFps = checked
             }
             CheckBox {
+                text: "镜像本地摄像头画面"
+                checked: preferences.mirrorSelf
+                onToggled: preferences.mirrorSelf = checked
+            }
+            CheckBox {
+                text: "录制时保存游戏声音"
+                checked: preferences.recordGameSound
+                onToggled: preferences.recordGameSound = checked
+            }
+            CheckBox {
                 text: "观众离开时播放提示音"
                 checked: preferences.leaveSound
                 onToggled: preferences.leaveSound = checked
+            }
+            RowLayout {
+                Label { Layout.fillWidth: true; text: root.testVersion }
+                SpectateButton { text: "检查测试版更新"; onClicked: call.launchTestUpdater() }
             }
         }
     }

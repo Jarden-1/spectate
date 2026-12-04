@@ -67,6 +67,7 @@ add_subdirectory(language)
 
 qt_add_executable(ratcast_app
     src/main.cpp
+    src/game_channel.h
     src/links.cpp
     src/links.h
     src/system_log.cpp
@@ -176,6 +177,7 @@ qt_add_qml_module(ratcast_app
         qml/icons/audio-lines.svg
         qml/icons/bug.svg
         qml/icons/check.svg
+        qml/icons/chevron.svg
         qml/icons/circle-dot.svg
         qml/icons/copy.svg
         qml/icons/download.svg

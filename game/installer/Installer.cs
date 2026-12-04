@@ -25,7 +25,8 @@ namespace BazzarSpectate.Installer
             {
                 var payload = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazzarSpectate");
                 if (!File.Exists(Path.Combine(payload, "BazzarSpectate.dll")) ||
-                    !File.Exists(Path.Combine(payload, "media", "spectate-game-bridge.exe")))
+                    !File.Exists(Path.Combine(payload, "media", "spectate-game-bridge.exe")) ||
+                    !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazzarSpectateUpdater.exe")))
                     throw new InvalidOperationException("请先完整解压安装包。");
 
                 var detected = SteamGames().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -41,6 +42,8 @@ namespace BazzarSpectate.Installer
                     InstallLoader(directory);
                 var destination = Path.Combine(directory, "BepInEx", "plugins", "BazzarSpectate");
                 CopyDirectory(payload, destination);
+                File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazzarSpectateUpdater.exe"),
+                    Path.Combine(directory, "BepInEx", "BazzarSpectateUpdater.exe"), true);
                 MessageBox.Show("安装完成。照常启动游戏，然后在主菜单打开「菜单 → 观战」。",
                                 Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }

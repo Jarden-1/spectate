@@ -89,6 +89,8 @@ Result<ScreenShareSources> open_screen_share(const ScreenShareConfig& config,
 /// then nothing is published.
 Result<void> publish_screen_share(Call& call, ScreenShareSources sources,
                                   const ScreenShareConfig& config);
+Result<void> publish_screen_sound(Call& call, std::unique_ptr<AudioSource> source,
+                                  const ScreenShareConfig& config = {});
 
 /// Share the pictures of `sources` on `call` in place of those shared, the
 /// share going on: its viewers kept, the sound shared as it was (what the
