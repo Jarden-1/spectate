@@ -4,6 +4,73 @@ namespace BazzarSpectate
 {
     internal static class PanelArt
     {
+        public static Texture2D[] ToolbarIcons(Color color)
+        {
+            var mic = new[] { 8,7, 8,3, 9,2, 11,2, 12,3, 12,8, 11,9, 9,9, 8,7 };
+            var baseMic = new[] { 5,7, 5,10, 8,13, 10,13, 10,17, 7,17, -1,-1, 10,17, 13,17,
+                -1,-1, 10,13, 12,13, 15,10, 15,7 };
+            var cam = new[] { 2,6, 12,6, 12,8, 17,5, 17,14, 12,11, 12,14, 2,14, 2,6 };
+            var slash = new[] { 3,3, 17,17 };
+            return new[]
+            {
+                Icon(color, mic, baseMic),
+                Icon(color, mic, baseMic, slash),
+                Icon(color, cam),
+                Icon(color, cam, slash),
+                Icon(color, new[] { 3,17, 3,14, 6,12, 10,12, 13,14, 13,17, -1,-1,
+                    13,11, 16,12, 18,14, 18,17, -1,-1, 6,7, 6,5, 8,3, 10,4, 11,6, 10,8, 8,9, 6,7,
+                    -1,-1, 14,4, 16,5, 16,8, 14,9 }),
+                Icon(color, new[] { 3,3, 17,3, 17,13, 8,13, 3,17, 3,3, -1,-1, 6,7, 14,7, -1,-1, 6,10, 11,10 }),
+                Icon(color, new[] { 6,3, 14,3, 17,6, 17,14, 14,17, 6,17, 3,14, 3,6, 6,3, -1,-1,
+                    8,8, 12,8, 12,12, 8,12, 8,8 }),
+                Icon(color, new[] { 7,3, 9,3, 10,1, 12,2, 13,5, 16,5, 18,8, 16,10, 17,13, 15,16,
+                    12,15, 10,18, 7,17, 6,14, 3,14, 2,11, 4,9, 3,6, 5,3, 7,3, -1,-1,
+                    10,7, 12,8, 12,11, 10,13, 7,11, 7,9, 10,7 }),
+                Icon(color, new[] { 5,5, 15,15, -1,-1, 15,5, 5,15 })
+            };
+        }
+
+        public static Texture2D Disc(Color color)
+        {
+            const int size = 16;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var pixels = new Color[size * size];
+            var center = Vector2.one * ((size - 1) / 2f);
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+                pixels[y * size + x] = new Color(color.r, color.g, color.b,
+                    Mathf.Clamp01(size / 2f - Vector2.Distance(center, new Vector2(x, y))));
+            texture.SetPixels(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
+        private static Texture2D Icon(Color color, params int[][] paths)
+        {
+            const int size = 20;
+            var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var pixels = new Color[size * size];
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
+            {
+                float distance = 5;
+                var point = new Vector2(x, y);
+                foreach (var path in paths)
+                for (int i = 2; i < path.Length; i += 2)
+                {
+                    if (path[i] < 0 || path[i - 2] < 0) continue;
+                    var start = new Vector2(path[i - 2], path[i - 1]);
+                    var delta = new Vector2(path[i], path[i + 1]) - start;
+                    float fraction = Mathf.Clamp01(Vector2.Dot(point - start, delta) / delta.sqrMagnitude);
+                    distance = Mathf.Min(distance, Vector2.Distance(point, start + delta * fraction));
+                }
+                pixels[(size - 1 - y) * size + x] = new Color(color.r, color.g, color.b, Mathf.Clamp01(1.45f - distance));
+            }
+            texture.SetPixels(pixels);
+            texture.Apply(false, true);
+            return texture;
+        }
+
         public static Texture2D Plate(Color top, Color bottom, bool highlighted, int cut)
         {
             const int size = 48;

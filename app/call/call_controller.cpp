@@ -12,6 +12,7 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QVariantMap>
 #ifdef Q_OS_ANDROID
@@ -225,9 +226,9 @@ CallController::Environment CallController::Environment::system() {
         return sound ? std::move(*sound) : nullptr;
     };
     // None listed is no reason to say so: the defaults are there all the same.
-    environment.list_microphones = [] { return or_none(list_audio_inputs()); };
-    environment.list_speakers = [] { return or_none(list_audio_outputs()); };
-    environment.list_cameras = [] { return or_none(ratcast::list_cameras()); };
+    environment.list_microphones = list_audio_inputs;
+    environment.list_speakers = list_audio_outputs;
+    environment.list_cameras = ratcast::list_cameras;
     environment.keep_screen_awake = [] { return ratcast::keep_screen_awake("Watching a share"); };
     environment.enter_call = [] { return ratcast::enter_call(); };
 #ifdef Q_OS_ANDROID
@@ -790,6 +791,11 @@ void CallController::tell_presence() {
 
 void CallController::update_levels() {
     const bool speaking = voice_ && voice_->speaking();
+    const float level = voice_ ? voice_->microphone_level() : 0.0f;
+    if (level != microphone_level_) {
+        microphone_level_ = level;
+        Q_EMIT microphoneLevelChanged();
+    }
     if (speaking == speaking_) return;
     speaking_ = speaking;
     Q_EMIT speakingChanged();
@@ -1033,6 +1039,8 @@ QVariantList CallController::embeddedMessages() const {
         rows.push_back(QVariantMap{
             {"name", chat_.data(index, ChatModel::NameRole)},
             {"text", chat_.data(index, ChatModel::TextRole)},
+            {"time", chat_.data(index, ChatModel::TimeRole)},
+            {"key", chat_.data(index, ChatModel::KeyRole)},
             {"mine", chat_.data(index, ChatModel::MineRole)},
         });
     }
@@ -1045,13 +1053,43 @@ void CallController::roomChime() {
 #endif
 }
 
-void CallController::launchTestUpdater() {
-    const QFileInfo updater(QDir(QCoreApplication::applicationDirPath())
-        .filePath("../../../BazzarSpectateUpdater.exe"));
-    if (!updater.isFile() || !QProcess::startDetached(updater.absoluteFilePath(), {"--from-game"},
+bool CallController::launchTestUpdater() {
+    const QDir companion(QCoreApplication::applicationDirPath());
+    const QFileInfo updater(companion.filePath("../../../BazzarSpectateUpdater.exe"));
+    QFile bundled(companion.filePath("../media/BazzarSpectateUpdater.exe"));
+    if (bundled.exists()) {
+        const auto refresh = [&] {
+            if (!bundled.open(QIODevice::ReadOnly)) return false;
+            const QByteArray bytes = bundled.readAll();
+            if (bytes.isEmpty() || bundled.error() != QFileDevice::NoError) return false;
+            QFile installed(updater.absoluteFilePath());
+            if (installed.open(QIODevice::ReadOnly) && installed.readAll() == bytes) return true;
+            installed.close();
+            QSaveFile replacement(updater.absoluteFilePath());
+            return replacement.open(QIODevice::WriteOnly) && replacement.write(bytes) == bytes.size() &&
+                   replacement.commit();
+        };
+        if (!refresh()) {
+            set_notice(QStringLiteral("更新器正在使用或无法写入，请稍后重试。"));
+            return false;
+        }
+    }
+    if (!QFileInfo::exists(updater.absoluteFilePath()) ||
+        !QProcess::startDetached(updater.absoluteFilePath(), {"--from-game"},
                                                       updater.absolutePath())) {
         set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
+        return false;
     }
+    return true;
+}
+
+QString CallController::testUpdateStatus(qint64 session_start) const {
+    QFile status(QDir(QCoreApplication::applicationDirPath())
+        .filePath("../../../BazzarSpectate.update-status.txt"));
+    if (!status.open(QIODevice::ReadOnly) ||
+        status.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch() <= session_start)
+        return {};
+    return QString::fromUtf8(status.read(4096)).trimmed();
 }
 
 void CallController::share(bool window, bool sound) {
@@ -1374,9 +1412,17 @@ std::string CallController::chosen_id(Device device) const {
 }
 
 void CallController::listDevices() {
-    const auto listed = [](const auto& list) { return list ? to_variant(list()) : QVariantList{}; };
-    listed_ = {listed(environment_.list_microphones), listed(environment_.list_speakers),
-               listed(environment_.list_cameras)};
+    device_failures_ = 0;
+    const auto listed = [this](const auto& list, int bit) -> QVariantList {
+        if (list) {
+            const auto result = list();
+            if (result) return to_variant(*result);
+        }
+        device_failures_ |= bit;
+        return {};
+    };
+    listed_ = {listed(environment_.list_microphones, 1), listed(environment_.list_speakers, 2),
+               listed(environment_.list_cameras, 4)};
     // The one chosen, while it is not there: shown all the same, as it was.
     for (int device = 0; device < kDevices; ++device) {
         const Chosen& chosen = chosen_[device];
@@ -1506,7 +1552,7 @@ void CallController::start_camera() {
 void CallController::open_camera() {
     // The one opened: the one chosen, or the first there is.
     if (environment_.list_cameras) {
-        const std::vector<CameraInfo> cameras = environment_.list_cameras();
+        const auto cameras = or_none(environment_.list_cameras());
         const std::string chosen = chosen_id(Camera);
         const auto found = std::ranges::find(cameras, chosen, &CameraInfo::id);
         const auto opened = found != cameras.end() ? found : cameras.begin();

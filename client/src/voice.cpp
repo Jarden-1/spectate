@@ -61,6 +61,7 @@ struct VoiceChannel::State {
     std::atomic<bool> muted{false};
     std::atomic<bool> deafened{false};
     std::atomic<int64_t> spoke_us{0};  ///< when a voice was last on the microphone
+    std::atomic<float> microphone_level{0.0f};
     std::atomic<int64_t> heard_us{0};  ///< when the speaker last played something
 };
 
@@ -96,7 +97,21 @@ public:
                 }
                 const bool muted = state_->muted.load(std::memory_order_relaxed);
                 const bool voice = processor_ ? processor_->voice() : audible(block.samples());
-                if (voice && !muted) state_->mark(state_->spoke_us);
+                float level = 0.0f;
+                if (voice && !muted) {
+                    state_->mark(state_->spoke_us);
+                    const auto samples = block.samples();
+                    if (!samples.empty()) {
+                        float energy = 0.0f;
+                        for (const float sample : samples) energy += sample * sample;
+                        const float rms = std::sqrt(energy / float(samples.size()));
+                        if (std::isfinite(rms)) {
+                            const float decibels = 20.0f * std::log10(std::max(rms, 0.001f));
+                            level = std::clamp((decibels + 60.0f) / 60.0f, 0.0f, 1.0f);
+                        }
+                    }
+                }
+                state_->microphone_level.store(level, std::memory_order_relaxed);
                 sink(muted ? silence(block) : std::move(block));
             },
             std::move(ended));
@@ -188,6 +203,7 @@ std::unique_ptr<AudioOutput> VoiceChannel::speaker(std::unique_ptr<AudioOutput> 
 
 void VoiceChannel::set_muted(bool muted) noexcept {
     state_->muted.store(muted, std::memory_order_relaxed);
+    if (muted) state_->microphone_level.store(0.0f, std::memory_order_relaxed);
 }
 bool VoiceChannel::muted() const noexcept { return state_->muted.load(std::memory_order_relaxed); }
 void VoiceChannel::set_deafened(bool deafened) noexcept {
@@ -198,6 +214,9 @@ bool VoiceChannel::deafened() const noexcept {
 }
 bool VoiceChannel::speaking() const noexcept {
     return !muted() && state_->recent(state_->spoke_us);
+}
+float VoiceChannel::microphone_level() const noexcept {
+    return speaking() ? state_->microphone_level.load(std::memory_order_relaxed) : 0.0f;
 }
 bool VoiceChannel::hearing() const noexcept { return state_->recent(state_->heard_us); }
 bool VoiceChannel::processed() const noexcept { return state_->processor != nullptr; }

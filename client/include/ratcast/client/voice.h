@@ -62,6 +62,8 @@ public:
     void set_deafened(bool deafened) noexcept;
     bool deafened() const noexcept;
     bool speaking() const noexcept;
+    /// Voice-gated local microphone level normalized for an input meter.
+    float microphone_level() const noexcept;
     bool hearing() const noexcept;
     /// Whether echo and noise are taken out: there is a processor.
     bool processed() const noexcept;

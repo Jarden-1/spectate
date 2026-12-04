@@ -170,12 +170,14 @@ class CallController : public QObject {
     Q_PROPERTY(double shareVolume READ shareVolume WRITE setShareVolume NOTIFY shareVolumeChanged)
     /// This side's voice on the microphone.
     Q_PROPERTY(bool speaking READ speaking NOTIFY speakingChanged)
+    Q_PROPERTY(float microphoneLevel READ microphoneLevel NOTIFY microphoneLevelChanged)
     /// The devices there are, as listDevices() last found them: lists of
     /// maps of `id` and `name`, and `missing` for the one chosen when it is
     /// not there now.
     Q_PROPERTY(QVariantList microphoneDevices READ microphoneDevices NOTIFY devicesChanged)
     Q_PROPERTY(QVariantList speakerDevices READ speakerDevices NOTIFY devicesChanged)
     Q_PROPERTY(QVariantList cameraDevices READ cameraDevices NOTIFY devicesChanged)
+    Q_PROPERTY(int deviceFailures READ deviceFailures NOTIFY devicesChanged)
     /// The devices used, by id: "" for the system's default (the camera: the
     /// first there is). Kept from one run to the next; in a room, used at once.
     Q_PROPERTY(QString microphoneDevice READ microphoneDevice WRITE setMicrophoneDevice NOTIFY
@@ -293,9 +295,9 @@ public:
         /// The camera; null: there is none.
         std::function<std::unique_ptr<VideoSource>(const std::string& device)> open_camera = {};
         /// The devices there are, for the user to choose from; null: none.
-        std::function<std::vector<AudioDeviceInfo>()> list_microphones = {};
-        std::function<std::vector<AudioDeviceInfo>()> list_speakers = {};
-        std::function<std::vector<CameraInfo>()> list_cameras = {};
+        std::function<Result<std::vector<AudioDeviceInfo>>()> list_microphones = {};
+        std::function<Result<std::vector<AudioDeviceInfo>>()> list_speakers = {};
+        std::function<Result<std::vector<CameraInfo>>()> list_cameras = {};
         /// How the voice is cleaned: its devices' formats and what is done.
         VoiceConfig voice = {};
         /// What the others call this side until the user says otherwise.
@@ -350,7 +352,8 @@ public:
     Q_INVOKABLE void openSpectateRoom(const QString& link, bool host);
     Q_INVOKABLE void shareGameWindow(const QString& window);
     Q_INVOKABLE void roomChime();
-    Q_INVOKABLE void launchTestUpdater();
+    Q_INVOKABLE bool launchTestUpdater();
+    Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
     Q_INVOKABLE void setEmbeddedFrames(const QString& key);
     Q_INVOKABLE void setEmbeddedOutputEnabled(bool enabled);
@@ -466,9 +469,11 @@ public:
     double shareVolume() const { return share_volume_; }
     void setShareVolume(double volume);
     bool speaking() const { return speaking_; }
+    float microphoneLevel() const { return microphone_level_; }
     QVariantList microphoneDevices() const { return listed_[Microphone]; }
     QVariantList speakerDevices() const { return listed_[Speaker]; }
     QVariantList cameraDevices() const { return listed_[Camera]; }
+    int deviceFailures() const { return device_failures_; }
     QString microphoneDevice() const { return chosen_[Microphone].id; }
     void setMicrophoneDevice(const QString& id) { choose(Microphone, id); }
     QString speakerDevice() const { return chosen_[Speaker].id; }
@@ -518,6 +523,7 @@ Q_SIGNALS:
     void deafenedChanged();
     void shareVolumeChanged();
     void speakingChanged();
+    void microphoneLevelChanged();
     void devicesChanged();
     void microphoneDeviceChanged();
     void speakerDeviceChanged();
@@ -699,12 +705,14 @@ private:
     std::map<PeerId, Hearing> told_hearing_;  ///< what the call was told of each peer
     QPointer<PeopleController> people_;
     std::array<QVariantList, kDevices> listed_;
+    int device_failures_ = 0;
     std::array<Chosen, kDevices> chosen_;
     int cameras_on_ = 0;
     bool muted_ = false;
     bool deafened_ = false;
     double share_volume_ = 1.0;
     bool speaking_ = false;
+    float microphone_level_ = 0.0f;
     bool heard_ = false;  ///< the microphone allowed in this room
     bool game_companion_ = false;
     unsigned long game_process_ = 0;

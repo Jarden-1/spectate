@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
+using System.Net.Cache;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
@@ -34,8 +35,6 @@ namespace BazzarSpectate.Installer
                     throw new InvalidOperationException("更新启动参数无效。");
 
                 string sourceFile = Path.Combine(loader, "BazzarSpectate.update-source.txt");
-                string current = File.Exists(Path.Combine(target, VersionFile))
-                    ? File.ReadAllText(Path.Combine(target, VersionFile)).Trim() : "旧版";
                 using (var operation = new System.Threading.Mutex(false, "Local\\BazzarSpectateUpdate"))
                 {
                     try
@@ -45,10 +44,11 @@ namespace BazzarSpectate.Installer
                     catch (System.Threading.AbandonedMutexException) { }
                     try
                     {
+                        string current = InstalledVersion(target);
                         string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
                         string source = automated ? args[1] : fromGame
                             ? (saved.Length == 0 ? DefaultSource : saved)
-                            : SelectSource(saved, current);
+                            : SelectSource(saved, current ?? "旧版");
                         if (string.IsNullOrWhiteSpace(source))
                         {
                             if (fromGame) Report("未设置测试渠道。");
@@ -57,8 +57,7 @@ namespace BazzarSpectate.Installer
                         var open = OpenSource(source);
                         if (!automated) File.WriteAllText(sourceFile, source.Trim());
                         Report("正在检查测试版…");
-                        bool changed = Update(target, open, current, automated);
-                        string result = changed ? "更新已完成，下次启动使用新版。" : "当前已经是此测试渠道的版本。";
+                        string result = Update(target, open, current, automated);
                         Report(result);
                         if (!automated && !fromGame)
                         {
@@ -152,6 +151,8 @@ namespace BazzarSpectate.Installer
             {
                 var request = (HttpWebRequest)WebRequest.Create(new Uri(address, relative));
                 request.AllowAutoRedirect = false;
+                if (relative == Manifest)
+                    request.CachePolicy = new HttpRequestCachePolicy(HttpRequestCacheLevel.Revalidate);
                 request.Timeout = 20000;
                 request.ReadWriteTimeout = 20000;
                 var response = (HttpWebResponse)request.GetResponse();
@@ -161,12 +162,41 @@ namespace BazzarSpectate.Installer
             };
         }
 
-        private static bool Update(string target, Func<string, Stream> open, string current, bool automated)
+        private static string InstalledVersion(string target)
+        {
+            string path = Path.Combine(target, VersionFile);
+            if (!File.Exists(path)) return null;
+            string version = File.ReadAllText(path).Trim();
+            ParseVersion(version, "已安装的版本号无效，请使用新版安装包修复。");
+            return version;
+        }
+
+        private static Version ParseVersion(string version, string error)
+        {
+            Version parsed;
+            if (version == null || !VersionPattern.IsMatch(version) ||
+                !Version.TryParse(version.Replace("-dev.", "."), out parsed))
+                throw new IOException(error);
+            return parsed;
+        }
+
+        private static string UpToDate(string current)
+        {
+            return "当前已安装 " + current + "，无需更新。";
+        }
+
+        private static string OlderChannel(string current, string offered)
+        {
+            return "当前已安装 " + current + "，测试渠道为 " + offered + "，已保留当前版本。";
+        }
+
+        private static string Update(string target, Func<string, Stream> open, string current, bool automated)
         {
             if (!File.Exists(Path.Combine(target, "BazzarSpectate.dll")))
                 throw new InvalidOperationException("请先运行一次完整安装包。");
 
             string version;
+            Version offered;
             var files = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             using (var input = open(Manifest))
             using (var buffer = new MemoryStream())
@@ -176,8 +206,13 @@ namespace BazzarSpectate.Installer
                 using (var reader = new StreamReader(buffer))
                 {
                     version = reader.ReadLine();
-                    if (version == null || !VersionPattern.IsMatch(version))
-                        throw new IOException("更新清单里的版本号无效。");
+                    offered = ParseVersion(version, "更新清单里的版本号无效。");
+                    if (current != null)
+                    {
+                        int order = offered.CompareTo(ParseVersion(current, "已安装的版本号无效。"));
+                        if (order < 0) return OlderChannel(current, version);
+                        if (order == 0 && !automated) return UpToDate(current);
+                    }
                     string line;
                     while ((line = reader.ReadLine()) != null)
                     {
@@ -201,7 +236,7 @@ namespace BazzarSpectate.Installer
             if (matches)
                 foreach (var file in files)
                     if (!HashMatches(Path.Combine(target, file.Key), file.Value)) { matches = false; break; }
-            if (matches) return false;
+            if (matches) return UpToDate(current);
 
             string work = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
                 ".spectate-update-" + Guid.NewGuid().ToString("N"));
@@ -233,6 +268,14 @@ namespace BazzarSpectate.Installer
                     Report(version + " 已下载，退出游戏后自动应用。");
                     while (InstallationInUse(target)) System.Threading.Thread.Sleep(250);
                 }
+                string installedVersion = InstalledVersion(target);
+                if (installedVersion != null)
+                {
+                    int order = offered.CompareTo(ParseVersion(installedVersion, "已安装的版本号无效。"));
+                    if (order < 0) return OlderChannel(installedVersion, version);
+                    if (order == 0 && (!automated || installedVersion != current))
+                        return UpToDate(installedVersion);
+                }
                 Directory.Move(target, previous);
                 try { Directory.Move(staged, target); }
                 catch
@@ -240,7 +283,7 @@ namespace BazzarSpectate.Installer
                     Directory.Move(previous, target);
                     throw;
                 }
-                return true;
+                return "已更新到 " + version + "，下次启动时生效。";
             }
             finally
             {

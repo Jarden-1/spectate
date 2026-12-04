@@ -19,6 +19,11 @@ namespace {
 /// What tells messages apart, and orders them.
 auto key(const ChatMessage& message) { return std::tie(message.sent, message.author); }
 
+QString message_key(const ChatMessage& message) {
+    return QString::fromStdString(message.author.to_hex()) + ':' +
+        QString::number(static_cast<qlonglong>(message.sent.time_since_epoch().count()));
+}
+
 QString escaped(const QString& text) {
     return text.toHtmlEscaped().replace(u'\n', QStringLiteral("<br>"));
 }
@@ -82,11 +87,11 @@ void ChatModel::add(const ChatMessage& message, bool mine) {
     // The one after may continue this one, where it continued another.
     if (row + 1 < rowCount()) Q_EMIT dataChanged(index(row + 1), index(row + 1), {ContinuedRole});
     if (!mine && !reading_) set_unread(unread_ + 1);
-    if (!mine && !message.text.empty()) {
+    if (!message.text.empty()) {
         const auto item = index(row);
         const QString name = data(item, NameRole).toString();
-        Q_EMIT remoteMessage(name.isEmpty() ? data(item, PeerRole).toString() : name,
-                             QString::fromStdString(message.text));
+        Q_EMIT messageAdded(name.isEmpty() ? data(item, PeerRole).toString() : name,
+                            QString::fromStdString(message.text), message_key(message), mine);
     }
 }
 
@@ -185,6 +190,12 @@ int ChatModel::rowCount(const QModelIndex& parent) const {
     return parent.isValid() ? 0 : int(rows_.size());
 }
 
+int ChatModel::rowForKey(const QString& key) const {
+    for (int row = rowCount() - 1; row >= 0; --row)
+        if (message_key(rows_[row].message) == key) return row;
+    return -1;
+}
+
 QVariant ChatModel::data(const QModelIndex& index, int role) const {
     if (!index.isValid() || index.row() >= rowCount()) return {};
     const auto row = size_t(index.row());
@@ -203,6 +214,7 @@ QVariant ChatModel::data(const QModelIndex& index, int role) const {
             return it != tags_.end() ? it->second : QString();
         }
         case AttachmentsRole: return attachments(rows_[row]);
+        case KeyRole: return message_key(message);
         default: return {};
     }
 }
@@ -214,6 +226,7 @@ QHash<int, QByteArray> ChatModel::roleNames() const {
         {HtmlRole, "html"},     {TimeRole, "time"},
         {MineRole, "mine"},     {ContinuedRole, "continued"},
         {TagRole, "tag"},       {AttachmentsRole, "attachments"},
+        {KeyRole, "messageKey"},
     };
 }
 

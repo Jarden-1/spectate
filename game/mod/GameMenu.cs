@@ -55,21 +55,30 @@ namespace BazzarSpectate
         public GameMenu(Action open)
         {
             this.open = open;
-            iconTexture = new Texture2D(32, 32, TextureFormat.RGBA32, false);
-            var pixels = new Color32[32 * 32];
-            var gold = new Color32(243, 201, 127, 255);
-            for (int y = 0; y < 32; y++)
-            for (int x = 0; x < 32; x++)
+            const int size = 64;
+            iconTexture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+            var pixels = new Color[size * size];
+            var gold = new Color(.95f, .72f, .37f);
+            var rim = new Color(.37f, .20f, .12f);
+            var iris = new Color(.25f, .56f, .56f);
+            for (int y = 0; y < size; y++)
+            for (int x = 0; x < size; x++)
             {
-                float dx = x - 15.5f;
-                float dy = y - 15.5f;
-                float edge = dx * dx / 196 + dy * dy / 56;
-                if ((edge >= .76f && edge <= 1f) || dx * dx + dy * dy <= 16)
-                    pixels[y * 32 + x] = gold;
+                float dx = x - (size - 1) / 2f;
+                float dy = y - (size - 1) / 2f;
+                float edge = Mathf.Abs(dx) / 30 + dy * dy / 716;
+                if (edge > 1) continue;
+                float circle = dx * dx + dy * dy;
+                Color shade = edge > .87f ? Color.Lerp(rim, gold, .48f + dy / 55)
+                    : edge > .73f ? Color.Lerp(gold, Color.white, Mathf.Max(0, dy / 54))
+                    : circle > 145 ? rim : circle > 38 ? Color.Lerp(iris, gold, Mathf.Clamp01(dy / 23 + .18f))
+                    : new Color(.12f, .12f, .10f);
+                if ((dx + 4) * (dx + 4) + (dy - 5) * (dy - 5) < 17) shade = new Color(1, .89f, .68f);
+                pixels[y * size + x] = shade;
             }
-            iconTexture.SetPixels32(pixels);
+            iconTexture.SetPixels(pixels);
             iconTexture.Apply();
-            icon = Sprite.Create(iconTexture, new Rect(0, 0, 32, 32), new Vector2(.5f, .5f));
+            icon = Sprite.Create(iconTexture, new Rect(0, 0, size, size), new Vector2(.5f, .5f));
         }
 
         public bool Install()
