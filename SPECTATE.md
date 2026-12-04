@@ -28,8 +28,8 @@
 
 1. 两边首次使用同一份完整安装包 `out/Bazzar-spectate-Windows-x64.zip`。测试版本号显示在「观战 → 设置」。
 2. 后续开发构建增大 `-TestVersion`，例如 `0.2.0-dev.3`，并加上 `-SkipArchive`。这会更新本机暂存文件，省去完整安装包压缩。
-3. 运行 `tools/publish-test-update.ps1 -ChannelPath out/test-update`。可先把这个目录填到本机更新器。两台设备联调时，把目录部署到两边都能访问的 HTTPS 下载位置。上传 `objects/` 再替换 `manifest.txt`。
-4. 小伙伴在游戏内打开「观战 → 设置 → 检查更新」。首次填渠道地址，以后会记住。游戏运行时就能检查、下载并校验新版，正常退出游戏和观战组件后会自动替换，下次启动加载新版。更新器复用哈希一致的本机文件，下载或校验失败时保留已装版本。
+3. 运行 `tools/publish-test-update.ps1 -ChannelPath out/test-update`。本机更新器可以使用这个目录。发布给其他设备时，把 `objects/` 和 `manifest.txt` 依次部署到 HTTPS 测试渠道。
+4. 小伙伴在游戏内打开「观战 → 设置 → 检查测试版更新」。新版安装包默认使用[官方测试渠道](https://bazzar.zhanghaoyang.cn/test-update/manifest.txt)。旧更新器首次使用时，可填入 `https://bazzar.zhanghaoyang.cn/test-update`。游戏运行时可以下载并校验新版，正常退出游戏和观战组件后自动替换，下次启动加载新版。更新器复用哈希一致的本机文件，下载或校验失败时保留已装版本。
 
 测试渠道只分发插件、客户端和运行库。更新器和游戏加载器有变化时，用一次新版完整安装包。
 

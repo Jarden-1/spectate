@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
@@ -34,7 +33,7 @@ namespace BazzarSpectate.Installer
                 if (directory == null) return;
                 if (!IsGame(directory))
                     throw new InvalidOperationException("所选目录须包含 TheBazaar.exe 和 TheBazaar_Data。");
-                if (Process.GetProcessesByName("TheBazaar").Length != 0)
+                if (GameProcess.IsRunning())
                     throw new InvalidOperationException("请先关闭《The Bazaar》，再运行安装程序。");
 
                 var loader = Path.Combine(directory, "BepInEx", "core", "BepInEx.dll");

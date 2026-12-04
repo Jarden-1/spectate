@@ -65,13 +65,13 @@ $package = Split-Path -Parent $stage
 $updater = Join-Path $package 'BazzarSpectateUpdater.exe'
 & $Csc /nologo /target:winexe /platform:x64 "/out:$updater" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
-    "$repo/game/installer/TestUpdater.cs"
+    "$repo/game/installer/TestUpdater.cs" "$repo/game/installer/GameProcess.cs"
 if ($LASTEXITCODE) { throw 'Spectate test updater compilation failed.' }
 
 if (!$SkipArchive) {
     & $Csc /nologo /target:winexe /platform:x64 "/out:$package/Install Bazzar spectate.exe" `
         /reference:System.Windows.Forms.dll /reference:System.IO.Compression.FileSystem.dll `
-        "$repo/game/installer/Installer.cs"
+        "$repo/game/installer/Installer.cs" "$repo/game/installer/GameProcess.cs"
     if ($LASTEXITCODE) { throw 'Game installer compilation failed.' }
 
     $loaderName = 'BepInEx_win_x64_5.4.23.5.zip'

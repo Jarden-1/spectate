@@ -12,6 +12,7 @@ namespace BazzarSpectate.Installer
     internal static class TestUpdater
     {
         private const string Product = "Bazzar Spectate 测试版更新";
+        private const string DefaultSource = "https://bazzar.zhanghaoyang.cn/test-update";
         private const string Manifest = "manifest.txt";
         private const string VersionFile = "test-version.txt";
         private const string StatusFile = "BazzarSpectate.update-status.txt";
@@ -45,8 +46,9 @@ namespace BazzarSpectate.Installer
                     try
                     {
                         string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
-                        string source = automated ? args[1] : fromGame && saved.Length != 0
-                            ? saved : SelectSource(sourceFile, current);
+                        string source = automated ? args[1] : fromGame
+                            ? (saved.Length == 0 ? DefaultSource : saved)
+                            : SelectSource(saved, current);
                         if (string.IsNullOrWhiteSpace(source))
                         {
                             if (fromGame) Report("未设置测试渠道。");
@@ -76,7 +78,7 @@ namespace BazzarSpectate.Installer
             }
         }
 
-        private static string SelectSource(string config, string current)
+        private static string SelectSource(string saved, string current)
         {
             using (var dialog = new Form
             {
@@ -85,7 +87,7 @@ namespace BazzarSpectate.Installer
             })
             {
                 var input = new TextBox { Left = 16, Top = 54, Width = 520,
-                    Text = File.Exists(config) ? File.ReadAllText(config).Trim() : "" };
+                    Text = saved.Length == 0 ? DefaultSource : saved };
                 var label = new Label { Left = 16, Top = 14, Width = 520, Height = 34,
                     Text = "当前版本  " + current + "\r\n测试渠道地址（HTTPS 或本地测试目录）" };
                 var apply = new Button { Left = 336, Top = 89, Width = 112, Height = 28,
@@ -115,9 +117,7 @@ namespace BazzarSpectate.Installer
 
         private static bool InstallationInUse(string target)
         {
-            var games = Process.GetProcessesByName("TheBazaar");
-            foreach (var game in games) game.Dispose();
-            if (games.Length != 0) return true;
+            if (GameProcess.IsRunning()) return true;
             foreach (string name in new[] { "ratcast", "spectate-game-bridge" })
                 foreach (var helper in Process.GetProcessesByName(name))
                     using (helper)
