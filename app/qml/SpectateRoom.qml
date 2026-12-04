@@ -111,6 +111,8 @@ ApplicationWindow {
         property bool leaveSound: false
         property bool mirrorSelf: true
         property bool recordGameSound: false
+        property string recordingResolution: "1080"
+        property string recordingFileType: "mkv"
         property point speakerPosition: Qt.point(1, .2)
         property point quickChatPosition: Qt.point(0, 1)
     }
@@ -266,15 +268,21 @@ ApplicationWindow {
         case "recordFolder": call.showRecorded(); break
         case "record":
             if (call.recording.length) call.stopRecording()
-            else if (root.watching) call.recordGameWithSound(preferences.recordingFolder, preferences.recordGameSound)
+            else if (root.watching) recordGame()
             break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
+        case "recordingFileType": preferences.recordingFileType = request.value; break
         case "close":
             gameShutdown = true
             if (!opening && !hostReady && !pendingRoomClose && call.state === CallController.Idle) Qt.quit()
             else root.close()
             break
         }
+    }
+
+    function recordGame() {
+        call.recordGameConfigured(preferences.recordingFolder, preferences.recordGameSound,
+                                  Number(preferences.recordingResolution), preferences.recordingFileType)
     }
 
     Component.onCompleted: if (embedded) call.setEmbeddedFrames(embeddedKey)
@@ -299,7 +307,8 @@ ApplicationWindow {
                 micId: call.microphoneDevice, speakerId: call.speakerDevice, cameraId: call.cameraDevice,
                 mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
                 recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
-                recordSound: preferences.recordGameSound, version: root.testVersion
+                recordSound: preferences.recordGameSound,
+                recordFileType: preferences.recordingFileType, version: root.testVersion
             }))
         }
     }
@@ -751,6 +760,56 @@ ApplicationWindow {
         }
     }
 
+    component HoverGold: Item {
+        id: effect
+        required property bool active
+        property real drift: 1
+        opacity: active ? 1 : 0
+        visible: opacity > 0
+        clip: true
+        onActiveChanged: {
+            scatter.stop()
+            drift = 1
+            if (active && root.motionEnabled) scatter.start()
+        }
+        Behavior on opacity {
+            enabled: root.motionEnabled
+            NumberAnimation { duration: 110; easing.type: Easing.OutQuad }
+        }
+        NumberAnimation {
+            id: scatter
+            target: effect
+            property: "drift"
+            from: 0
+            to: 1
+            duration: 240
+            easing.type: Easing.OutCubic
+        }
+        Rectangle {
+            anchors.fill: parent
+            anchors.margins: 3
+            radius: 6
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#55ffd18a" }
+                GradientStop { position: .48; color: "#17ffd18a" }
+                GradientStop { position: 1; color: "#00ffd18a" }
+            }
+        }
+        Repeater {
+            model: [[.15, .67, 2], [.28, .25, 2], [.44, .15, 1.5], [.63, .24, 3], [.80, .40, 2], [.88, .18, 1.5]]
+            Rectangle {
+                required property var modelData
+                width: modelData[2]
+                height: width
+                radius: width / 2
+                x: effect.width * modelData[0]
+                y: effect.height * modelData[1] + 4 - effect.drift * 5
+                color: width > 2 ? "#fff0b3" : "#f8bd64"
+                opacity: .76 - .29 * effect.drift
+            }
+        }
+    }
+
     component SpectateButton: Button {
         id: control
         property bool destructive: false
@@ -774,6 +833,7 @@ ApplicationWindow {
                 : lit ? root.gameHover : "#46301e"
             faceDark: control.down ? "#1c120c" : control.destructive ? "#392017"
                 : control.highlighted ? "#172d42" : root.gameInk
+            HoverGold { anchors.fill: parent; active: control.enabled && control.hovered && !control.down }
         }
     }
 
@@ -812,17 +872,21 @@ ApplicationWindow {
                 NumberAnimation { duration: 90; easing.type: Easing.OutQuad }
             }
         }
-        background: GamePlate {
-            corner: 6
-            lit: shortcut.visualFocus
-            faceLight: shortcut.selected ? "#326181" : root.gameHover
-            faceDark: shortcut.down ? "#1b120d" : shortcut.selected ? "#172d42" : "#392415"
-            opacity: shortcut.enabled && (shortcut.selected || shortcut.visualFocus) ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity {
-                enabled: root.motionEnabled
-                NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
+        background: Item {
+            GamePlate {
+                anchors.fill: parent
+                corner: 6
+                lit: shortcut.visualFocus
+                faceLight: shortcut.selected ? "#326181" : root.gameHover
+                faceDark: shortcut.down ? "#1b120d" : shortcut.selected ? "#172d42" : "#392415"
+                opacity: shortcut.enabled && (shortcut.selected || shortcut.visualFocus) ? 1 : 0
+                visible: opacity > 0
+                Behavior on opacity {
+                    enabled: root.motionEnabled
+                    NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
+                }
             }
+            HoverGold { anchors.fill: parent; active: shortcut.enabled && shortcut.hovered && !shortcut.down }
         }
         contentItem: Item {
           ColumnLayout {
@@ -1350,7 +1414,7 @@ ApplicationWindow {
             selected: call.recording.length > 0
             enabled: !!call.recording.length || call.sharing || !!picture.pictureSize.width
             onClicked: call.recording.length ? call.stopRecording()
-                : call.recordGameWithSound(preferences.recordingFolder, preferences.recordGameSound)
+                : root.recordGame()
         }
         RoomIcon {
             visible: root.hosting
@@ -2219,6 +2283,7 @@ ApplicationWindow {
                     anchors.bottom: parent.bottom
                     width: 26
                     height: 26
+                    hoverEnabled: true
                     enabled: speakerDock.showingCamera
                     opacity: speakerDock.toolsVisible || pressed ? 1 : 0
                     cursorShape: speakerDock.onRight ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
@@ -2236,20 +2301,13 @@ ApplicationWindow {
                         const dy = (current.y - startPointer.y) * 16 / 9
                         speakerDock.resizeCamera(startWidth + (Math.abs(dx) > Math.abs(dy) ? dx : dy))
                     }
-                    Rectangle {
+                    IconImage {
                         anchors.centerIn: parent
-                        width: 12
-                        height: 1.5
-                        rotation: speakerDock.onRight ? -45 : 45
-                        color: root.gameGold
-                    }
-                    Rectangle {
-                        x: speakerDock.onRight ? 4 : parent.width - width - 4
-                        y: parent.height - 7
-                        width: 7
-                        height: 1.5
-                        rotation: speakerDock.onRight ? -45 : 45
-                        color: root.gameGold
+                        width: 18
+                        height: 18
+                        source: Qt.resolvedUrl("icons/resize-diagonal.svg")
+                        mirror: speakerDock.onRight
+                        color: cameraGrip.containsMouse || cameraGrip.pressed ? "#fff2bc" : root.gameGold
                     }
                 }
             }
@@ -2262,12 +2320,12 @@ ApplicationWindow {
         onAccepted: preferences.recordingFolder = selectedFolder
     }
 
-    component DevicePicker: ComboBox {
+    component SettingsPicker: ComboBox {
         id: picker
-        required property var devices
+        required property var choices
         required property string selected
         signal chosen(string deviceId)
-        model: [{ id: "", name: "系统默认" }].concat(devices)
+        model: choices
         textRole: "name"
         valueRole: "id"
         currentIndex: Math.max(0, indexOfValue(selected))
@@ -2311,6 +2369,11 @@ ApplicationWindow {
             background: Rectangle { color: option.highlighted ? "#544131" : "#262321" }
         }
         onActivated: chosen(currentValue)
+    }
+
+    component DevicePicker: SettingsPicker {
+        required property var devices
+        choices: [{ id: "", name: "系统默认" }].concat(devices)
     }
 
     component SettingsHeading: Label {
@@ -2512,6 +2575,35 @@ ApplicationWindow {
                 onToggled: next => preferences.mirrorSelf = next
             }
             SettingsHeading { text: "录制" }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: 2
+                columnSpacing: 16
+                rowSpacing: 2
+                SettingsLabel { text: "房主录制分辨率" }
+                SettingsPicker {
+                    Layout.fillWidth: true
+                    Accessible.name: "房主录制分辨率"
+                    enabled: !call.recording.length
+                    choices: [{id: "720", name: "720p"}, {id: "1080", name: "1080p"}, {id: "1440", name: "1440p"}]
+                    selected: preferences.recordingResolution
+                    onChosen: id => preferences.recordingResolution = id
+                }
+                SettingsLabel { text: "录像格式" }
+                SettingsPicker {
+                    Layout.fillWidth: true
+                    Accessible.name: "录像格式"
+                    enabled: !call.recording.length
+                    choices: [{id: "mkv", name: "MKV"}, {id: "mp4", name: "MP4"}]
+                    selected: preferences.recordingFileType
+                    onChosen: id => preferences.recordingFileType = id
+                }
+            }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: "观众的录像以收到的画面为准。"
+            }
             RowLayout {
                 Layout.fillWidth: true
                 Label {

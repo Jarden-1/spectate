@@ -36,6 +36,7 @@ namespace ratcast {
 enum class MediaContainer : uint8_t {
     Matroska,  ///< .mkv: pictures and sound
     Ogg,       ///< .opus: sound alone
+    Mp4,       ///< .mp4: pictures and sound
 };
 
 struct MediaWriterVideo {

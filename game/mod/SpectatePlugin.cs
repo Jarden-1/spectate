@@ -64,7 +64,7 @@ namespace BazzarSpectate
         {
             public bool hosting, hostReady, joining, joined, muted = true, camera, mirror = true, showFps = true, recording, recordSound, devicesListed;
             public string status = "", name = "", version = "", roomCode = "", micId = "", speakerId = "", cameraId = "";
-            public string recordingFolder = "", recorded = "";
+            public string recordingFolder = "", recorded = "", recordFileType = "mkv";
             public float volume = 1, microphoneLevel;
             public int unread, chatReply, deviceFailures;
             public bool chatSent;
@@ -836,6 +836,16 @@ namespace BazzarSpectate
             SettingSwitch("镜像本地摄像头", state.mirror, "mirror");
             GUILayout.Space(8);
             GUILayout.Label("录制", sectionLabel);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label("录像格式", rowLabel, GUILayout.Height(34));
+            GUILayout.FlexibleSpace();
+            bool recordingOptionsEnabled = GUI.enabled;
+            GUI.enabled = recordingOptionsEnabled && !state.recording;
+            if (GUILayout.Button(state.recordFileType == "mp4" ? "MP4" : "MKV", button,
+                GUILayout.Width(85), GUILayout.Height(34)))
+                Send("recordingFileType", state.recordFileType == "mp4" ? "mkv" : "mp4");
+            GUI.enabled = recordingOptionsEnabled;
+            GUILayout.EndHorizontal();
             SettingSwitch("录制包含游戏声音", state.recordSound, "recordSound");
             GUILayout.BeginHorizontal();
             GUILayout.Label(state.recordingFolder.Length == 0 ? "Windows 视频" : state.recordingFolder, rowLabel, GUILayout.Height(36));

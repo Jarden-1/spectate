@@ -212,7 +212,7 @@ private:
 
 Result<std::unique_ptr<MediaWriter>> open_media_writer(const MediaWriterConfig& config) {
     if (!config.video && !config.audio) return fail(Errc::InvalidArgument);
-    if (config.video && (config.container != MediaContainer::Matroska ||
+    if (config.video && (config.container == MediaContainer::Ogg ||
                          media_kind_of(config.video->codec) != MediaKind::Video ||
                          config.video->width == 0 || config.video->height == 0)) {
         return fail(Errc::InvalidArgument);
@@ -223,7 +223,8 @@ Result<std::unique_ptr<MediaWriter>> open_media_writer(const MediaWriterConfig& 
         return fail(Errc::InvalidArgument);
     }
 
-    const char* name = config.container == MediaContainer::Matroska ? "matroska" : "ogg";
+    const char* name = config.container == MediaContainer::Mp4 ? "mp4" :
+        config.container == MediaContainer::Matroska ? "matroska" : "ogg";
     AVFormatContext* raw = nullptr;
     if (avformat_alloc_output_context2(&raw, nullptr, name, config.path.c_str()) < 0 || !raw) {
         return fail(Errc::Unavailable);

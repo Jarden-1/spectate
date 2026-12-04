@@ -662,6 +662,7 @@ void CallController::end(QString notice) {
     in_call_.reset();
     heard_ = false;
     game_process_ = 0;
+    game_record_window_ = 0;
     if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
     cameras_->clear();
     clearEmbeddedFrames();
@@ -919,6 +920,7 @@ void CallController::shareGameWindow(const QString& window) {
             share_opened(generation_, config, false, ScreenShareSources{.pictures = std::move(*source)});
             if (sharing_) {
                 game_process_ = process;
+                game_record_window_ = quintptr(hwnd);
                 setGameSound(true);
             }
             return;
@@ -1202,6 +1204,7 @@ void CallController::stop_share() {
     if (share_preview_view_) share_preview_view_->clear();
     set_sharing(false);
     game_process_ = 0;
+    game_record_window_ = 0;
     if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
 }
 
@@ -1872,27 +1875,47 @@ void CallController::recordGame(const QUrl& folder) {
 }
 
 void CallController::recordGameWithSound(const QUrl& folder, bool sound) {
+    recordGameConfigured(folder, sound, 1080, QStringLiteral("mkv"));
+}
+
+void CallController::recordGameConfigured(const QUrl& folder, bool sound, int lines, const QString& format) {
     const QString path = folder.isEmpty()
         ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
         : folder.toLocalFile();
-    start_recording(true, path, true, sound);
+    const uint32_t resolution = lines == 720 || lines == 1440 ? uint32_t(lines) : 1080;
+    const MediaContainer container = format == QStringLiteral("mp4") ? MediaContainer::Mp4 : MediaContainer::Matroska;
+    start_recording(true, path, true, sound, resolution, container);
 }
 
-void CallController::start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound) {
+void CallController::start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound,
+                                     uint32_t lines, MediaContainer container) {
     if (!call_ || !recording_.isEmpty()) return;
     if (folder.isEmpty() || !QDir().mkpath(folder)) {
         set_notice(tr("There is no folder to keep a recording in."));
         return;
     }
+    std::unique_ptr<VideoSource> source;
+#ifdef Q_OS_WIN
+    if (gameOnly && sharing_ && game_record_window_ != 0) {
+        auto captured = wgc::capture_window(reinterpret_cast<HWND>(game_record_window_), {.monitors = false, .gpu = true});
+        if (!captured) {
+            set_notice(QStringLiteral("无法采集游戏窗口进行本地录制。"));
+            return;
+        }
+        source = std::move(*captured);
+    }
+#endif
+    const QString extension = video ? (container == MediaContainer::Mp4 ? QStringLiteral("mp4") : QStringLiteral("mkv"))
+                                    : QStringLiteral("opus");
     const QString name =
         (gameOnly ? QStringLiteral("Bazzar Spectate %1.%2") : QStringLiteral("ratcast %1.%2"))
-            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")),
-                 video ? QStringLiteral("mkv") : QStringLiteral("opus"));
+            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")), extension);
     const QString path = free_path(folder, name);
     if (Result<void> started =
             call_->record({.kind = video ? RecordingKind::Video : RecordingKind::Sound,
                            .path = path.toStdString(), .video_only = gameOnly && !gameSound,
-                           .game_audio_only = gameOnly && gameSound});
+                           .game_audio_only = gameOnly && gameSound,
+                           .video_container = container, .local_lines = lines}, std::move(source));
         !started) {
         set_notice(tr("The recording cannot begin: %1 cannot be written.")
                        .arg(QDir::toNativeSeparators(path)));

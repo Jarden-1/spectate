@@ -210,6 +210,7 @@ qt_add_qml_module(ratcast_app
         qml/icons/plus.svg
         qml/icons/qr-code.svg
         qml/icons/refresh-cw.svg
+        qml/icons/resize-diagonal.svg
         qml/icons/rotate-ccw.svg
         qml/icons/save.svg
         qml/icons/screen-share-off.svg
