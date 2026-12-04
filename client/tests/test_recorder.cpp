@@ -9,8 +9,10 @@
 #include <gtest/gtest.h>
 
 #include <atomic>
+#include <array>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <numbers>
 #include <string>
 #include <vector>
@@ -43,6 +45,8 @@ struct Track {
     std::vector<std::vector<uint8_t>> packets;
     std::vector<int64_t> pts;  ///< microseconds
     int keyframes = 0;
+    int width = 0;
+    int height = 0;
 };
 
 std::vector<Track> read_back(const std::string& path) {
@@ -55,7 +59,9 @@ std::vector<Track> read_back(const std::string& path) {
     std::unique_ptr<AVFormatContext, InputDeleter> format(raw);
     avformat_find_stream_info(format.get(), nullptr);
     for (unsigned i = 0; i < format->nb_streams; ++i) {
-        tracks.push_back({format->streams[i]->codecpar->codec_id, format->streams[i]->time_base});
+        const AVStream& stream = *format->streams[i];
+        tracks.push_back({.codec = stream.codecpar->codec_id, .time_base = stream.time_base,
+                          .width = stream.codecpar->width, .height = stream.codecpar->height});
     }
     AVPacket* packet = av_packet_alloc();
     while (av_read_frame(format.get(), packet) >= 0) {
@@ -117,7 +123,7 @@ protected:
     }
     void TearDown() override {
         for (uint32_t part = 1; part <= 4; ++part) {
-            for (const char* extension : {".opus", ".mkv"}) {
+            for (const char* extension : {".opus", ".mkv", ".mp4"}) {
                 std::error_code ignored;
                 std::filesystem::remove(recording_part_path(base_ + extension, part), ignored);
             }
@@ -230,6 +236,48 @@ std::optional<Codec> any_codec() {
         if (sender(codec, 1)) return codec;
     }
     return std::nullopt;
+}
+
+TEST_F(RecorderTest, LocalCaptureMakes1080pMp4WithGameAudio) {
+    if (!sender(Codec::H264, 1)) GTEST_SKIP() << "no H.264 encoder opens here";
+    class SinglePicture final : public VideoSource {
+    public:
+        Result<void> start(Sink sink, EndHandler) override {
+            sink(draw_pattern({.format = PixelFormat::NV12, .width = 2560, .height = 1440}, 0, kStart));
+            return {};
+        }
+        void stop() override {}
+    };
+
+    auto recorder = Recorder::start({.path = base_ + ".mp4", .game_audio_only = true,
+                                    .video_container = MediaContainer::Mp4, .local_lines = 1080},
+                                   clock_, std::make_unique<SinglePicture>());
+    ASSERT_TRUE(recorder);
+    EXPECT_FALSE((*recorder)->takes_stream_video());
+    auto encoder = open_audio_encoder({.format = {48'000, 2}, .content = AudioContent::Music});
+    ASSERT_TRUE(encoder);
+    StreamDescription audio;
+    audio.codec = Codec::Opus;
+    audio.format = AudioFormat{48'000, 2};
+    auto block = MutableAudioFrame::allocate({48'000, 2}, 4800);
+    const auto samples = sine(4800, 2, 440, 0);
+    std::ranges::copy(samples, block.samples().begin());
+    ASSERT_TRUE((*encoder)->encode(std::move(block).freeze(kStart + 20ms), [&](EncodedAudio&& frame) {
+        (*recorder)->sound(audio, frame.info, std::move(frame.payload).freeze());
+    }));
+    ASSERT_TRUE((*recorder)->stop());
+    std::array<char, 8> header{};
+    std::ifstream file(base_ + ".mp4", std::ios::binary);
+    ASSERT_TRUE(file.read(header.data(), header.size()));
+    EXPECT_EQ(std::string(header.data() + 4, 4), "ftyp");
+    const auto tracks = read_back(base_ + ".mp4");
+    ASSERT_EQ(tracks.size(), 2u);
+    EXPECT_EQ(tracks[0].codec, AV_CODEC_ID_H264);
+    EXPECT_EQ(tracks[0].width, 1920);
+    EXPECT_EQ(tracks[0].height, 1080);
+    EXPECT_FALSE(tracks[0].packets.empty());
+    EXPECT_EQ(tracks[1].codec, AV_CODEC_ID_OPUS);
+    EXPECT_FALSE(tracks[1].packets.empty());
 }
 
 TEST_F(RecorderTest, PicturesGoInAsTheyCameEachSendersIntoAPartOfItsOwn) {

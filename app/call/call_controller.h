@@ -442,6 +442,7 @@ public:
     Q_INVOKABLE void startRecording(bool video);
     Q_INVOKABLE void recordGame(const QUrl& folder);
     Q_INVOKABLE void recordGameWithSound(const QUrl& folder, bool sound);
+    Q_INVOKABLE void recordGameConfigured(const QUrl& folder, bool sound, int lines, const QString& format);
     Q_INVOKABLE void stopRecording();
     /// The folder of the last recording, in the file manager.
     Q_INVOKABLE void showRecorded();
@@ -567,7 +568,8 @@ private:
     void load_share_settings();
     /// How the recording goes, each second: its time, its size, a failure.
     void update_recording();
-    void start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound = false);
+    void start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound = false,
+                         uint32_t lines = 1080, MediaContainer container = MediaContainer::Matroska);
     /// The recording stopped, the file kept as `recorded`; `notice` says
     /// why, if it was not the user.
     void finish_recording(QString notice = {});
@@ -716,6 +718,7 @@ private:
     bool heard_ = false;  ///< the microphone allowed in this room
     bool game_companion_ = false;
     unsigned long game_process_ = 0;
+    quintptr game_record_window_ = 0;
     bool gameSound() const { return game_sound_; }
     bool game_sound_ = false;
     std::function<void()> clear_embedded_;

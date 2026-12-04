@@ -448,7 +448,7 @@ public:
     /// or, sharing none, those it watches, their keyframes asked of whoever
     /// sends them. Fails with InvalidArgument while recording, or as
     /// Recorder::start() does.
-    Result<void> record(RecorderConfig config);
+    Result<void> record(RecorderConfig config, std::unique_ptr<VideoSource> source = {});
     /// Stop recording, the files closed: the failure to write them, if any.
     Result<void> stop_recording();
     /// The recording under way; none.

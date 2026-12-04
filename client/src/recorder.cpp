@@ -11,6 +11,8 @@
 #include "ratcast/engine/audio_codec.h"
 #include "ratcast/engine/audio_frame.h"
 #include "ratcast/engine/media_writer.h"
+#include "ratcast/engine/video_codec.h"
+#include "ratcast/engine/video_convert.h"
 
 namespace ratcast {
 namespace {
@@ -37,6 +39,7 @@ constexpr int64_t kSmoothing = 64;
 constexpr Duration kKeyframeEvery = 1s;
 /// Of the pictures written, the numbers kept to check references against.
 constexpr size_t kWrittenKept = 64;
+constexpr uint32_t kLocalRate = 60;
 
 int64_t samples_in(Duration duration) { return duration.count() * kRate / 1'000'000; }
 Duration duration_of(int64_t samples) { return Duration(samples * 1'000'000 / kRate); }
@@ -72,6 +75,7 @@ struct Part {
     std::optional<PeerId> peer;
     StreamId stream = 0;
     Codec codec = Codec::H264;
+    PictureSize size{};
 };
 
 }  // namespace
@@ -105,9 +109,16 @@ struct Recorder::Impl {
     std::vector<Picture> pictures;
     std::vector<Block> blocks;
     std::vector<OwnSound> own;
+    std::unique_ptr<VideoSource> local_source;
+    std::optional<VideoFrame> local_picture;
+    std::optional<Errc> source_failure;
 
     // The thread's own.
     std::unique_ptr<AudioEncoder> encoder;
+    std::unique_ptr<VideoEncoder> local_encoder;
+    StreamDescription local_description;
+    FrameScaler local_scaler;
+    std::optional<Timestamp> last_local_frame;
     std::map<StreamId, std::unique_ptr<AudioDecoder>> decoders;
     Timestamp origin{};                   ///< the timeline's sample 0
     int64_t coded = 0;                    ///< samples of the timeline coded
@@ -136,6 +147,8 @@ struct Recorder::Impl {
     void code(int64_t until);
     void write_sound(const EncodedAudio& frame);
     void write_picture(Picture& picture);
+    void write_local(VideoFrame picture);
+    void write_local_encoded(EncodedVideo frame);
     void ask_keyframe(const PeerId& peer, StreamId stream);
     Result<Part> open_part(Timestamp start);
     void end(std::optional<Part>& which);
@@ -270,8 +283,9 @@ void Recorder::Impl::write_picture(Picture& picture) {
 
     // Another sender, stream or codec: the part ends where these begin.
     if (part && part->peer &&
-        (*part->peer != picture.peer || part->stream != description.id ||
-         part->codec != description.codec)) {
+        (*part->peer != picture.peer || part->stream != description.id || part->codec != description.codec ||
+         (config.video_container == MediaContainer::Mp4 && description.video() &&
+          part->size != PictureSize{description.video()->width, description.video()->height}))) {
         end(ending);
         part->until = picture.at;
         ending = std::move(part);
@@ -312,8 +326,10 @@ void Recorder::Impl::write_picture(Picture& picture) {
         next.peer = picture.peer;
         next.stream = description.id;
         next.codec = description.codec;
+        next.size = {format->width, format->height};
         Result<std::unique_ptr<MediaWriter>> opened = open_media_writer(
             {.path = next.path,
+             .container = config.video_container,
              .video = MediaWriterVideo{description.codec, format->width, format->height,
                                        format->frame_rate_num, format->frame_rate_den},
              .audio = config.video_only ? std::nullopt : std::optional{MediaWriterAudio{}}});
@@ -353,6 +369,43 @@ void Recorder::Impl::write_picture(Picture& picture) {
     ++stats.pictures;
 }
 
+void Recorder::Impl::write_local_encoded(EncodedVideo frame) {
+    Picture picture{{}, local_description, frame.info, std::move(frame.payload).freeze(), frame.info.capture_time};
+    write_picture(picture);
+}
+
+void Recorder::Impl::write_local(VideoFrame picture) {
+    const auto at = picture.capture_time();
+    constexpr Duration interval{1'000'000 / kLocalRate};
+    if (last_local_frame && at + 1500us < *last_local_frame + interval) return;
+    last_local_frame = at;
+    const auto size = fit_lines(picture.width(), picture.height(), config.local_lines);
+    if (size != PictureSize{picture.width(), picture.height()}) {
+        auto scaled = local_scaler.scale(picture, size.width, size.height);
+        if (!scaled) { failed(scaled.error()); return; }
+        picture = std::move(*scaled);
+    }
+    const auto previous = local_description.video();
+    const auto sink = [this](EncodedVideo&& frame) { write_local_encoded(std::move(frame)); };
+    const bool configure = !local_encoder || !previous ||
+        size != PictureSize{previous->width, previous->height};
+    if (configure) {
+        if (local_encoder) {
+            if (const auto flushed = local_encoder->flush(sink); !flushed) { failed(flushed.error()); return; }
+        }
+        const uint32_t bitrate = config.local_lines <= 720 ? 8'000'000 :
+            config.local_lines <= 1080 ? 14'000'000 : 22'000'000;
+        auto opened = open_video_encoder({.codec = Codec::H264, .width = size.width, .height = size.height,
+            .frame_rate_num = kLocalRate, .bitrate = bitrate, .color_space = picture.color_space(),
+            .keyframe_interval = 2 * kLocalRate, .device = picture.gpu() ? picture.gpu()->device() : nullptr});
+        if (!opened) { failed(opened.error()); return; }
+        local_encoder = std::move(*opened);
+        local_description.codec = Codec::H264;
+        local_description.format = VideoFormat{size.width, size.height, kLocalRate, 1};
+    }
+    if (const auto encoded = local_encoder->encode(picture, configure, sink); !encoded) failed(encoded.error());
+}
+
 void Recorder::Impl::take(std::vector<Picture>& pictures_in, std::vector<Block>& blocks_in,
                           std::vector<OwnSound>& own_in) {
     // Own sound, decoded into blocks at its capture times.
@@ -385,10 +438,14 @@ void Recorder::Impl::run() {
     std::vector<OwnSound> own_in;
     bool stop = false;
     while (!stop) {
+        std::optional<VideoFrame> local;
+        std::optional<Errc> capture_error;
         {
             std::unique_lock lock(mutex);
-            wake.wait_for(lock, kTick, [&] { return stopping; });
+            wake.wait_for(lock, kTick, [&] { return stopping || local_picture || source_failure; });
             stop = stopping;
+            local = std::exchange(local_picture, std::nullopt);
+            capture_error = std::exchange(source_failure, std::nullopt);
             pictures_in.swap(pictures);
             blocks_in.swap(blocks);
             own_in.swap(own);
@@ -399,6 +456,12 @@ void Recorder::Impl::run() {
             failing = stats.failed.has_value();
         }
         if (!failing) {
+            if (local) write_local(std::move(*local));
+            if (stop && local_encoder) {
+                const auto flushed = local_encoder->flush(
+                    [this](EncodedVideo&& frame) { write_local_encoded(std::move(frame)); });
+                if (!flushed) failed(flushed.error());
+            }
             take(pictures_in, blocks_in, own_in);
             // What may still come late is waited for; once stopping, not.
             const int64_t until =
@@ -407,6 +470,7 @@ void Recorder::Impl::run() {
             if (!config.video_only) code(until);
             count();
         }
+        if (capture_error) failed(*capture_error);
         pictures_in.clear();
         blocks_in.clear();
         own_in.clear();
@@ -416,8 +480,10 @@ void Recorder::Impl::run() {
     count();
 }
 
-Result<std::unique_ptr<Recorder>> Recorder::start(RecorderConfig config, Clock& clock) {
-    if (config.path.empty() || (config.video_only && config.kind != RecordingKind::Video))
+Result<std::unique_ptr<Recorder>> Recorder::start(RecorderConfig config, Clock& clock,
+                                                  std::unique_ptr<VideoSource> source) {
+    if (config.path.empty() || ((source || config.video_only) && config.kind != RecordingKind::Video) ||
+        (config.kind == RecordingKind::Video && config.video_container == MediaContainer::Ogg))
         return fail(Errc::InvalidArgument);
     std::unique_ptr<AudioEncoder> encoder;
     if (!config.video_only) {
@@ -444,6 +510,22 @@ Result<std::unique_ptr<Recorder>> Recorder::start(RecorderConfig config, Clock& 
                      << " from now on");
     std::unique_ptr<Recorder> recorder(new Recorder(std::move(impl)));
     Impl& running = *recorder->impl_;
+    if (source) {
+        running.local_source = std::move(source);
+        running.local_source->limit_size(running.config.local_lines);
+        const auto started = running.local_source->start(
+            [&running](VideoFrame picture) {
+                std::lock_guard lock(running.mutex);
+                if (!running.stopping) running.local_picture = std::move(picture);
+                running.wake.notify_one();
+            },
+            [&running](Result<void> outcome) {
+                std::lock_guard lock(running.mutex);
+                if (!running.stopping) running.source_failure = outcome ? Errc::Unavailable : outcome.error();
+                running.wake.notify_one();
+            });
+        if (!started) return fail(started.error());
+    }
     running.thread = std::thread([&running] { running.run(); });
     return recorder;
 }
@@ -455,6 +537,7 @@ Recorder::~Recorder() { (void)stop(); }
 Result<void> Recorder::stop() {
     std::lock_guard lifecycle(impl_->lifecycle);
     if (impl_->thread.joinable()) {
+        if (impl_->local_source) impl_->local_source->stop();
         {
             std::lock_guard lock(impl_->mutex);
             impl_->stopping = true;
@@ -472,7 +555,7 @@ Result<void> Recorder::stop() {
 
 void Recorder::picture(const PeerId& peer, const StreamDescription& description,
                        const FrameInfo& info, Buffer payload, Timestamp at) {
-    if (impl_->config.kind != RecordingKind::Video) return;
+    if (!takes_stream_video()) return;
     std::lock_guard lock(impl_->mutex);
     if (impl_->stopping) return;
     impl_->pictures.push_back({peer, description, info, std::move(payload), at});
@@ -495,6 +578,10 @@ void Recorder::heard(std::span<const float> samples, const AudioFormat& format, 
 }
 
 bool Recorder::game_audio_only() const noexcept { return impl_->config.game_audio_only; }
+
+bool Recorder::takes_stream_video() const noexcept {
+    return impl_->config.kind == RecordingKind::Video && !impl_->local_source;
+}
 
 void Recorder::sound(const StreamDescription& description, const FrameInfo& info, Buffer payload) {
     if (impl_->config.video_only) return;

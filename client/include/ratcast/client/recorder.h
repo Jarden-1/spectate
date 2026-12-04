@@ -3,7 +3,7 @@
 /**
  * @file recorder.h
  * @brief A call recorded into files: its pictures as they came, the sound as
- * it was heard.
+ * it was heard. A local capture source can supply independent recording pictures.
  *
  * Two kinds of recording: pictures with their sound, into Matroska (.mkv),
  * and the sound alone, into Ogg (.opus). Either way the sound is the call's
@@ -48,6 +48,8 @@
 #include "ratcast/core/buffer.h"
 #include "ratcast/core/result.h"
 #include "ratcast/core/time.h"
+#include "ratcast/engine/media_writer.h"
+#include "ratcast/engine/video_source.h"
 #include "ratcast/session/media_session.h"
 #include "ratcast/stream/frame.h"
 #include "ratcast/stream/stream_description.h"
@@ -66,6 +68,8 @@ struct RecorderConfig {
     std::string path;
     bool video_only = false;  ///< omit all audio from a video recording
     bool game_audio_only = false;  ///< record the share's audio without the room mix
+    MediaContainer video_container = MediaContainer::Matroska;
+    uint32_t local_lines = 1080;  ///< upper resolution limit for a local source
     /// The sound's, in Opus: stereo at 48 kHz.
     uint32_t bitrate = 160'000;
     /// How long the sound waits for what comes late before it is coded.
@@ -94,7 +98,8 @@ public:
     /// InvalidArgument for no path, Unavailable where there is no Opus
     /// encoder, or the file cannot be made. `clock` must outlive it.
     static Result<std::unique_ptr<Recorder>> start(RecorderConfig config,
-                                                   Clock& clock = SteadyClock::instance());
+                                                   Clock& clock = SteadyClock::instance(),
+                                                   std::unique_ptr<VideoSource> source = {});
 
     /// Stops, as stop() does.
     ~Recorder();
@@ -115,6 +120,7 @@ public:
     /// left out) and channels (one or two).
     void heard(std::span<const float> samples, const AudioFormat& format, Timestamp at);
     bool game_audio_only() const noexcept;
+    bool takes_stream_video() const noexcept;
 
     /// A frame of this side's own sound, as `description` says (Opus): its
     /// voice, its share's sound. Decoded on the recorder's thread, placed at

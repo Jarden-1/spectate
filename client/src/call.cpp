@@ -736,14 +736,15 @@ std::vector<SentStreamStats> Call::sent_stats() const {
 
 // ── Recording ───────────────────────────────────────────────────────────────
 
-Result<void> Call::record(RecorderConfig config) {
+Result<void> Call::record(RecorderConfig config, std::unique_ptr<VideoSource> source) {
     std::lock_guard lifecycle(recording_lifecycle_);
     if (recorder()) return fail(Errc::InvalidArgument);
     const bool mixed_audio = !config.video_only && !config.game_audio_only;
     config.keyframe_needed = [this](const PeerId& peer, StreamId stream) {
         ask_keyframe(peer, stream);
     };
-    Result<std::unique_ptr<Recorder>> started = Recorder::start(std::move(config));
+    Result<std::unique_ptr<Recorder>> started = Recorder::start(
+        std::move(config), SteadyClock::instance(), std::move(source));
     if (!started) {
         LOG_WARN("call", "cannot record: " << to_string(started.error()));
         return fail(started.error());
@@ -798,7 +799,8 @@ void Call::sent(const StreamDescription& description, const FrameInfo& info,
                 std::span<const uint8_t> payload) {
     const std::shared_ptr<Recorder> recording = recorder();
     if (!recording) return;
-    if (description.kind() == MediaKind::Video && description.label != kCameraLabel) {
+    if (description.kind() == MediaKind::Video && description.label != kCameraLabel &&
+        recording->takes_stream_video()) {
         recording->picture(id(), description, info, Buffer::copy_of(payload), info.capture_time);
     } else if (description.kind() == MediaKind::Audio &&
                (!recording->game_audio_only() || description.id == kScreenSoundStream)) {
@@ -1095,7 +1097,8 @@ void Call::received(const PeerId& peer, EncodedFrame frame) {
     if (plays(video_, peer, stream)) {
         // Recorded where this side shares nothing, as they will be shown:
         // when the sound captured with them is heard.
-        if (const std::shared_ptr<Recorder> recording = recorder(); recording && screens_ == 0) {
+        if (const std::shared_ptr<Recorder> recording = recorder();
+            recording && screens_ == 0 && recording->takes_stream_video()) {
             const std::optional<Duration> shown = sync_.shown_after();
             recording->picture(
                 peer, video_.description, frame.info, frame.payload,
