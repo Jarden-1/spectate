@@ -758,7 +758,7 @@ void CallController::setDeafened(bool deafened) {
 }
 
 void CallController::setShareVolume(double volume) {
-    volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;  // NaN: 0
+    volume = volume > 0.0 ? std::min(volume, game_companion_ ? 1.0 : kMaxVolume) : 0.0;
     if (volume == share_volume_) return;
     share_volume_ = volume;
     Q_EMIT shareVolumeChanged();
@@ -1045,7 +1045,7 @@ void CallController::roomChime() {
 void CallController::launchTestUpdater() {
     const QFileInfo updater(QDir(QCoreApplication::applicationDirPath())
         .filePath("../../../BazzarSpectateUpdater.exe"));
-    if (!updater.isFile() || !QProcess::startDetached(updater.absoluteFilePath(), {},
+    if (!updater.isFile() || !QProcess::startDetached(updater.absoluteFilePath(), {"--from-game"},
                                                       updater.absolutePath())) {
         set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
     }

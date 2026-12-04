@@ -14,6 +14,7 @@ namespace BazzarSpectate.Installer
         private const string Product = "Bazzar Spectate 测试版更新";
         private const string Manifest = "manifest.txt";
         private const string VersionFile = "test-version.txt";
+        private const string StatusFile = "BazzarSpectate.update-status.txt";
         private static readonly Regex VersionPattern = new Regex(@"\A\d+\.\d+\.\d+-dev\.\d+\z");
         private static readonly Regex HashPattern = new Regex(@"\A[0-9a-f]{64}\z");
         private static readonly Regex SegmentPattern = new Regex(@"\A[A-Za-z0-9_. -]+\z");
@@ -22,37 +23,44 @@ namespace BazzarSpectate.Installer
         private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
+            bool fromGame = args.Length == 1 && args[0] == "--from-game";
             try
             {
                 string loader = AppDomain.CurrentDomain.BaseDirectory;
                 string target = Path.Combine(loader, "plugins", "BazzarSpectate");
                 bool automated = args.Length == 2 && args[0] == "--apply-source";
-                if (args.Length != 0 && !automated)
+                if (args.Length != 0 && !automated && !fromGame)
                     throw new InvalidOperationException("更新启动参数无效。");
 
                 string sourceFile = Path.Combine(loader, "BazzarSpectate.update-source.txt");
                 string current = File.Exists(Path.Combine(target, VersionFile))
                     ? File.ReadAllText(Path.Combine(target, VersionFile)).Trim() : "旧版";
-                string source = automated ? args[1] : SelectSource(sourceFile, current);
-                if (string.IsNullOrWhiteSpace(source)) return;
-
                 using (var operation = new System.Threading.Mutex(false, "Local\\BazzarSpectateUpdate"))
                 {
                     try
                     {
-                        if (!operation.WaitOne(0))
-                            throw new InvalidOperationException("另一个更新已在进行。");
+                        if (!operation.WaitOne(0)) return;
                     }
                     catch (System.Threading.AbandonedMutexException) { }
                     try
                     {
-                        WaitForGameExit(automated);
-                        bool changed = Update(target, OpenSource(source), current);
-                        if (!automated)
+                        string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
+                        string source = automated ? args[1] : fromGame && saved.Length != 0
+                            ? saved : SelectSource(sourceFile, current);
+                        if (string.IsNullOrWhiteSpace(source))
                         {
-                            File.WriteAllText(sourceFile, source.Trim());
-                            MessageBox.Show(changed ? "已更新。现在可以启动游戏。" : "当前已经是此测试渠道的版本。",
-                                Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                            if (fromGame) Report("未设置测试渠道。");
+                            return;
+                        }
+                        var open = OpenSource(source);
+                        if (!automated) File.WriteAllText(sourceFile, source.Trim());
+                        Report("正在检查测试版…");
+                        bool changed = Update(target, open, current, automated);
+                        string result = changed ? "更新已完成，下次启动使用新版。" : "当前已经是此测试渠道的版本。";
+                        Report(result);
+                        if (!automated && !fromGame)
+                        {
+                            MessageBox.Show(result, Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
                         }
                     }
                     finally { operation.ReleaseMutex(); }
@@ -61,7 +69,8 @@ namespace BazzarSpectate.Installer
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
-                if (args.Length == 0)
+                if (fromGame) Report("更新失败：" + error.Message);
+                else if (args.Length == 0)
                     MessageBox.Show(error.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Environment.ExitCode = 1;
             }
@@ -80,7 +89,7 @@ namespace BazzarSpectate.Installer
                 var label = new Label { Left = 16, Top = 14, Width = 520, Height = 34,
                     Text = "当前版本  " + current + "\r\n测试渠道地址（HTTPS 或本地测试目录）" };
                 var apply = new Button { Left = 336, Top = 89, Width = 112, Height = 28,
-                    Text = "检查并更新", DialogResult = DialogResult.OK };
+                    Text = "检查更新", DialogResult = DialogResult.OK };
                 var cancel = new Button { Left = 456, Top = 89, Width = 80, Height = 28,
                     Text = "取消", DialogResult = DialogResult.Cancel };
                 dialog.Controls.AddRange(new Control[] { label, input, apply, cancel });
@@ -90,22 +99,38 @@ namespace BazzarSpectate.Installer
             }
         }
 
-        private static void WaitForGameExit(bool automated)
+        private static void Report(string message)
         {
-            while (GameRunning())
+            string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, StatusFile);
+            string pending = path + "." + Process.GetCurrentProcess().Id + ".tmp";
+            try
             {
-                if (automated) throw new InvalidOperationException("游戏仍在运行。");
-                if (MessageBox.Show("请先退出《The Bazaar》，再点重试。", Product,
-                        MessageBoxButtons.RetryCancel, MessageBoxIcon.Information) != DialogResult.Retry)
-                    throw new OperationCanceledException();
+                File.WriteAllText(pending, message);
+                if (File.Exists(path)) File.Replace(pending, path, null);
+                else File.Move(pending, path);
             }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
         }
 
-        private static bool GameRunning()
+        private static bool InstallationInUse(string target)
         {
             var games = Process.GetProcessesByName("TheBazaar");
             foreach (var game in games) game.Dispose();
-            return games.Length != 0;
+            if (games.Length != 0) return true;
+            foreach (string name in new[] { "ratcast", "spectate-game-bridge" })
+                foreach (var helper in Process.GetProcessesByName(name))
+                    using (helper)
+                    {
+                        try
+                        {
+                            if (helper.MainModule.FileName.StartsWith(target + Path.DirectorySeparatorChar,
+                                    StringComparison.OrdinalIgnoreCase)) return true;
+                        }
+                        catch (InvalidOperationException) { }
+                        catch (System.ComponentModel.Win32Exception) { }
+                    }
+            return false;
         }
 
         private static Func<string, Stream> OpenSource(string text)
@@ -136,7 +161,7 @@ namespace BazzarSpectate.Installer
             };
         }
 
-        private static bool Update(string target, Func<string, Stream> open, string current)
+        private static bool Update(string target, Func<string, Stream> open, string current, bool automated)
         {
             if (!File.Exists(Path.Combine(target, "BazzarSpectate.dll")))
                 throw new InvalidOperationException("请先运行一次完整安装包。");
@@ -185,6 +210,7 @@ namespace BazzarSpectate.Installer
             Directory.CreateDirectory(staged);
             try
             {
+                Report("正在下载并校验 " + version + "…");
                 foreach (var file in files)
                 {
                     string destination = Path.Combine(staged, file.Key);
@@ -201,8 +227,12 @@ namespace BazzarSpectate.Installer
                 }
                 if (File.ReadAllText(Path.Combine(staged, VersionFile)).Trim() != version)
                     throw new IOException("版本文件与清单不一致。");
-                if (GameRunning())
-                    throw new IOException("更新时游戏被重新打开，请关闭后重试。");
+                if (InstallationInUse(target))
+                {
+                    if (automated) throw new IOException("游戏正在运行，未替换文件。");
+                    Report(version + " 已下载，退出游戏后自动应用。");
+                    while (InstallationInUse(target)) System.Threading.Thread.Sleep(250);
+                }
                 Directory.Move(target, previous);
                 try { Directory.Move(staged, target); }
                 catch
