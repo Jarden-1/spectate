@@ -35,6 +35,8 @@ ApplicationWindow {
     readonly property color gameHover: "#54351e"
     readonly property color gameGold: "#ffd18f"
     readonly property color gameEdge: "#9c682f"
+    readonly property color settingsInk: "#f6dfbf"
+    readonly property color settingsAmber: "#f2b270"
     readonly property bool embedded: embeddedKey.length !== 0
     property int placementRevision: 0
     property int panelCaptureRevision: 0
@@ -217,7 +219,7 @@ ApplicationWindow {
         case "focusToolbar": focusToolbar(); break
         case "focusSpeaker": focusSpeaker(); break
         case "copyPanel":
-            if (root.hostControlsVisible) ++root.panelCaptureRevision
+            if (root.hostControlsVisible || root.settingsOpen) ++root.panelCaptureRevision
             break
         case "startShare":
             if (hostReady) {
@@ -694,7 +696,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Alt+Shift+P"
         context: Qt.ApplicationShortcut
-        enabled: root.hostControlsVisible
+        enabled: root.hostControlsVisible || root.settingsOpen
         onActivated: ++root.panelCaptureRevision
     }
 
@@ -705,24 +707,28 @@ ApplicationWindow {
         property bool lit: false
         property real corner: 7
         property bool flushTop: false
+        property bool flushBottom: false
         property bool flushRight: false
         property bool flushLeft: false
         function outline(inset) {
-            const right = Math.max(inset, width - inset)
-            const bottom = Math.max(inset, height - inset)
+            const left = flushLeft ? 0 : inset
+            const top = flushTop ? 0 : inset
+            const right = Math.max(left, flushRight ? width : width - inset)
+            const bottom = Math.max(top, flushBottom ? height : height - inset)
             const cut = Math.max(0, Math.min(corner, width / 2, height / 2) - inset)
             const tl = flushTop || flushLeft ? 0 : cut
             const tr = flushTop || flushRight ? 0 : cut
-            const bl = flushLeft ? 0 : cut
-            const br = flushRight ? 0 : cut
-            return `M ${inset + tl},${inset} L ${right - tr},${inset} ${right},${inset + tr} `
-                + `${right},${bottom - br} ${right - br},${bottom} ${inset + bl},${bottom} `
-                + `${inset},${bottom - bl} ${inset},${inset + tl} Z`
+            const bl = flushLeft || flushBottom ? 0 : cut
+            const br = flushRight || flushBottom ? 0 : cut
+            return `M ${left + tl},${top} L ${right - tr},${top} ${right},${top + tr} `
+                + `${right},${bottom - br} ${right - br},${bottom} ${left + bl},${bottom} `
+                + `${left},${bottom - bl} ${left},${top + tl} Z`
         }
         Shape {
             anchors.fill: parent
             ShapePath {
-                strokeColor: "transparent"
+                strokeWidth: -1
+                fillRule: ShapePath.OddEvenFill
                 fillGradient: LinearGradient {
                     y2: plate.height
                     GradientStop { position: 0; color: plate.lit ? "#fff0b2" : "#e8bb70" }
@@ -730,11 +736,10 @@ ApplicationWindow {
                     GradientStop { position: .74; color: "#69401d" }
                     GradientStop { position: 1; color: "#c98b42" }
                 }
-                PathSvg { path: plate.outline(0) }
+                PathSvg { path: plate.outline(0) + " " + plate.outline(2) }
             }
             ShapePath {
-                strokeColor: "#713f21"
-                strokeWidth: 1
+                strokeWidth: -1
                 fillGradient: LinearGradient {
                     y1: 2
                     y2: plate.height - 2
@@ -794,9 +799,6 @@ ApplicationWindow {
         focusPolicy: Qt.TabFocus
         Accessible.name: text
         Accessible.description: text
-        ToolTip.visible: showHint && !toolbarAction && enabled && (hovered || visualFocus)
-        ToolTip.text: text
-        ToolTip.delay: 500
         readonly property bool wantsToolbarHint: toolbarAction && showHint && enabled && visible && (hovered || visualFocus)
         onWantsToolbarHintChanged: if (wantsToolbarHint) root.hoveredCommand = shortcut
             else if (root.hoveredCommand === shortcut) root.hoveredCommand = null
@@ -812,10 +814,10 @@ ApplicationWindow {
         }
         background: GamePlate {
             corner: 6
-            lit: shortcut.hovered || shortcut.visualFocus
+            lit: shortcut.visualFocus
             faceLight: shortcut.selected ? "#326181" : root.gameHover
             faceDark: shortcut.down ? "#1b120d" : shortcut.selected ? "#172d42" : "#392415"
-            opacity: shortcut.enabled && (shortcut.hovered || shortcut.selected || shortcut.visualFocus) ? 1 : 0
+            opacity: shortcut.enabled && (shortcut.selected || shortcut.visualFocus) ? 1 : 0
             visible: opacity > 0
             Behavior on opacity {
                 enabled: root.motionEnabled
@@ -857,7 +859,13 @@ ApplicationWindow {
                     width: iconBox.size
                     height: iconBox.size
                     source: Qt.resolvedUrl("icons/" + shortcut.glyph + ".svg")
-                    color: !shortcut.enabled ? "#907c68" : shortcut.selected ? "#ffe8b8" : "#e7c497"
+                    color: !shortcut.enabled ? "#907c68" : shortcut.down ? "#d6984f"
+                        : shortcut.hovered || shortcut.visualFocus ? "#fff0b2"
+                        : shortcut.selected ? "#ffe8b8" : "#e7c497"
+                    Behavior on color {
+                        enabled: root.motionEnabled
+                        ColorAnimation { duration: 100 }
+                    }
                     sourceSize.width: shortcut.compactIcon ? 20 : 24
                     sourceSize.height: shortcut.compactIcon ? 20 : 24
                     rotation: shortcut.glyphRotation
@@ -936,8 +944,8 @@ ApplicationWindow {
                 Layout.alignment: Qt.AlignVCenter
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
-                color: "#ffda96"
-                font.pixelSize: root.settingsOpen ? 23 : root.hosting ? 13 : 17
+                color: root.settingsOpen ? "#ffe2bb" : "#ffda96"
+                font.pixelSize: root.settingsOpen ? 27 : root.hosting ? 13 : 17
                 font.bold: true
                 text: root.settingsOpen ? "观战设置" : root.hosting && root.joined
                     ? roster.count + " 人观看" +
@@ -989,8 +997,8 @@ ApplicationWindow {
     background: GamePlate {
         corner: root.settingsOpen ? 13 : 8
         flushTop: root.hosting && !root.settingsOpen
-        faceLight: root.settingsOpen ? "#343052" : "#352418"
-        faceDark: root.settingsOpen ? "#211c38" : root.gameInk
+        faceLight: root.settingsOpen ? "#c9252528" : "#352418"
+        faceDark: root.settingsOpen ? "#d31c1b1e" : root.gameInk
     }
 
     ColumnLayout {
@@ -1113,7 +1121,6 @@ ApplicationWindow {
                     text: root.copied ? "已复制" : "复制房间号"
                     compactIcon: true
                     toolbarAction: true
-                    showHint: true
                     onClicked: root.copyRoomCode()
                 }
             }
@@ -1522,6 +1529,8 @@ ApplicationWindow {
     component PanelGrip: MouseArea {
         id: grip
         required property point dockPoint
+        required property Window panelWindow
+        required property bool revealed
         signal moved(point next)
         implicitWidth: 24
         implicitHeight: 36
@@ -1539,15 +1548,24 @@ ApplicationWindow {
             if (!pressed) return
             const pointer = mapToGlobal(mouse.x, mouse.y)
             const area = root.placementArea
-            moved(Qt.point(Math.max(0, Math.min(1, originDock.x + (pointer.x - originPointer.x) / area.width)),
-                           Math.max(0, Math.min(1, originDock.y + (pointer.y - originPointer.y) / area.height))))
+            const horizontalTravel = Math.max(1, area.width - panelWindow.width)
+            const verticalTravel = Math.max(1, area.height - panelWindow.height)
+            moved(Qt.point(Math.max(0, Math.min(1, originDock.x + (pointer.x - originPointer.x) / horizontalTravel)),
+                           Math.max(0, Math.min(1, originDock.y + (pointer.y - originPointer.y) / verticalTravel))))
         }
-        onReleased: moved(Qt.point(dockPoint.x < .025 ? 0 : dockPoint.x > .975 ? 1 : dockPoint.x,
-                                   dockPoint.y < .025 ? 0 : dockPoint.y > .975 ? 1 : dockPoint.y))
+        function snap() { moved(Qt.point(dockPoint.x < .5 ? 0 : 1, dockPoint.y)) }
+        onReleased: Qt.callLater(grip.snap)
+        onCanceled: Qt.callLater(grip.snap)
         Grid {
             anchors.centerIn: parent
             columns: 2
             spacing: 3
+            opacity: grip.revealed || grip.pressed ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity {
+                enabled: root.motionEnabled
+                NumberAnimation { duration: 110; easing.type: Easing.OutQuad }
+            }
             Repeater {
                 model: 6
                 Rectangle {
@@ -1565,7 +1583,12 @@ ApplicationWindow {
         objectName: "spectateQuickChat"
         property bool expanded: false
         property bool dragging: quickGrip.pressed
-        readonly property point dockPoint: preferences.quickChatPosition
+        property point dockPoint: preferences.quickChatPosition
+        readonly property bool onRight: preferences.quickChatPosition.x >= .5
+        Behavior on dockPoint {
+            enabled: root.motionEnabled && !quickChat.dragging
+            PropertyAnimation { duration: 155; easing.type: Easing.OutCubic }
+        }
         onDockPointChanged: ++root.placementRevision
         onDraggingChanged: scheduleCollapse()
         readonly property bool showingMessage: previews.count > 0
@@ -1633,7 +1656,7 @@ ApplicationWindow {
                     required property string sender
                     required property string previewText
                     required property string previewKey
-                    Layout.alignment: Qt.AlignLeft
+                    Layout.alignment: quickChat.onRight ? Qt.AlignRight : Qt.AlignLeft
                     Layout.minimumWidth: 0
                     Layout.preferredWidth: Math.min(280, root.gameWidth,
                         Math.min(86, senderMeasure.advanceWidth) + bodyMeasure.advanceWidth + leftPadding + rightPadding + 7)
@@ -1644,6 +1667,7 @@ ApplicationWindow {
                     background: GamePlate {
                         corner: 7
                         flushLeft: quickChat.dockPoint.x === 0
+                        flushRight: quickChat.dockPoint.x === 1
                         faceLight: root.gameField
                         lit: parent.visualFocus || parent.hovered
                     }
@@ -1678,65 +1702,70 @@ ApplicationWindow {
                     }
                 }
             }
-            RowLayout {
-                spacing: 0
-                Layout.alignment: Qt.AlignLeft
+            Item {
+                Layout.alignment: quickChat.onRight ? Qt.AlignRight : Qt.AlignLeft
+                Layout.preferredWidth: quickDisclosure.implicitWidth
+                Layout.preferredHeight: quickDisclosure.implicitHeight
                 GamePlate {
-                    Layout.preferredWidth: quickGrip.implicitWidth
-                    Layout.preferredHeight: 36
+                    anchors.fill: parent
                     corner: 6
                     flushLeft: quickChat.dockPoint.x === 0
-                    lit: quickGrip.pressed || quickGrip.containsMouse
+                    flushRight: quickChat.dockPoint.x === 1
+                    flushBottom: !quickChat.expanded && quickChat.dockPoint.y === 1
+                    lit: disclosure.visualFocus
+                    faceLight: disclosure.hovered ? root.gameHover : root.gameField
+                }
+                RowLayout {
+                    id: quickDisclosure
+                    anchors.fill: parent
+                    spacing: 0
+                    layoutDirection: quickChat.onRight ? Qt.RightToLeft : Qt.LeftToRight
                     PanelGrip {
                         id: quickGrip
-                        anchors.fill: parent
+                        Layout.fillHeight: true
                         dockPoint: quickChat.dockPoint
+                        panelWindow: quickChat
+                        revealed: root.quickPointerInside
                         onMoved: next => preferences.quickChatPosition = next
                     }
-                }
-            SpectateButton {
-                id: disclosure
-                Layout.preferredWidth: quickChat.expanded || root.quickPointerInside || visualFocus ? 113 : 40
-                Layout.preferredHeight: 36
-                padding: 0
-                text: quickChat.expanded ? "收起弹幕" : "展开弹幕"
-                Accessible.name: text
-                background: GamePlate {
-                    corner: 6
-                    flushLeft: true
-                    faceLight: disclosure.hovered ? root.gameHover : root.gameField
-                    lit: disclosure.hovered || disclosure.visualFocus
-                }
-                contentItem: Item {
-                  Row {
-                    anchors.centerIn: parent
-                    spacing: 4
-                    IconImage {
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
-                        source: Qt.resolvedUrl("icons/chevron.svg")
-                        sourceSize.width: 16
-                        sourceSize.height: 16
-                        rotation: quickChat.expanded ? 90 : -90
-                        color: "#eed0a2"
-                    }
-                    Label {
-                        anchors.verticalCenter: parent.verticalCenter
-                        visible: disclosure.width > 40
-                        verticalAlignment: Text.AlignVCenter
-                        text: disclosure.text
-                    }
-                  }
-                }
-                onClicked: {
-                    quickChat.expanded = !quickChat.expanded
-                    if (quickChat.expanded) {
-                        quickChat.requestActivate()
-                        Qt.callLater(function() { if (quickChat.expanded) draft.forceActiveFocus() })
+                    SpectateButton {
+                        id: disclosure
+                        Layout.preferredWidth: quickChat.expanded || root.quickPointerInside || visualFocus ? 113 : 32
+                        Layout.preferredHeight: 36
+                        padding: 0
+                        text: quickChat.expanded ? "收起弹幕" : "展开弹幕"
+                        Accessible.name: text
+                        background: Item {}
+                        contentItem: Item {
+                            Row {
+                                anchors.centerIn: parent
+                                spacing: 4
+                                IconImage {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: 16
+                                    height: 16
+                                    source: Qt.resolvedUrl("icons/chevron.svg")
+                                    sourceSize.width: 16
+                                    sourceSize.height: 16
+                                    rotation: (quickChat.expanded ? 90 : -90) * (quickChat.onRight ? -1 : 1)
+                                    color: disclosure.hovered ? "#fff0b2" : "#eed0a2"
+                                }
+                                Label {
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    visible: disclosure.width > 40
+                                    text: disclosure.text
+                                }
+                            }
+                        }
+                        onClicked: {
+                            quickChat.expanded = !quickChat.expanded
+                            if (quickChat.expanded) {
+                                quickChat.requestActivate()
+                                Qt.callLater(function() { if (quickChat.expanded) draft.forceActiveFocus() })
+                            }
+                        }
                     }
                 }
-            }
             }
             Label {
                 visible: quickChat.expanded && (!!root.chatError || root.chatDraft.length >= 450)
@@ -1883,7 +1912,12 @@ ApplicationWindow {
         property bool namesExpanded: false
         property bool keyboardInUse: false
         property string previousSpeakers: ""
-        readonly property point dockPoint: preferences.speakerPosition
+        property point dockPoint: preferences.speakerPosition
+        readonly property bool onRight: preferences.speakerPosition.x >= .5
+        Behavior on dockPoint {
+            enabled: root.motionEnabled && !speakerDock.dragging
+            PropertyAnimation { duration: 155; easing.type: Easing.OutCubic }
+        }
         readonly property bool dragging: compactDockGrip.pressed || expandedDockGrip.pressed || cameraGrip.pressed
         onDockPointChanged: ++root.placementRevision
         onDraggingChanged: scheduleDock()
@@ -1944,6 +1978,9 @@ ApplicationWindow {
             anchors.fill: parent
             corner: 8
             flushRight: speakerDock.dockPoint.x === 1
+            flushLeft: speakerDock.dockPoint.x === 0
+            flushTop: speakerDock.dockPoint.y === 0
+            flushBottom: speakerDock.dockPoint.y === 1
         }
         Timer {
             interval: 500
@@ -1961,12 +1998,15 @@ ApplicationWindow {
         RowLayout {
             anchors.fill: parent
             spacing: 0
+            layoutDirection: speakerDock.onRight ? Qt.RightToLeft : Qt.LeftToRight
             visible: speakerDock.mode === "tab"
             PanelGrip {
                 id: compactDockGrip
                 Layout.preferredWidth: 20
                 Layout.fillHeight: true
                 dockPoint: speakerDock.dockPoint
+                panelWindow: speakerDock
+                revealed: root.speakerPointerInside
                 onMoved: next => preferences.speakerPosition = next
             }
             RoomIcon {
@@ -1975,7 +2015,7 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 compactIcon: true
                 glyph: "chevron"
-                glyphRotation: 90
+                glyphRotation: speakerDock.onRight ? 90 : -90
                 text: "打开通话面板"
                 onClicked: speakerDock.mode = "summary"
             }
@@ -1994,6 +2034,8 @@ ApplicationWindow {
                 PanelGrip {
                     id: expandedDockGrip
                     dockPoint: speakerDock.dockPoint
+                    panelWindow: speakerDock
+                    revealed: root.speakerPointerInside
                     onMoved: next => preferences.speakerPosition = next
                 }
                 RoomIcon {
@@ -2026,12 +2068,11 @@ ApplicationWindow {
                     glyph: speakerDock.showingCamera ? "minimize" : "maximize"
                     text: speakerDock.showingCamera ? "仅显示发言" : "展开摄像头画面"
                     compactIcon: true
-                    showHint: true
                     onClicked: speakerDock.mode = speakerDock.showingCamera ? "summary" : "camera"
                 }
                 RoomIcon {
                     glyph: "chevron"
-                    glyphRotation: -90
+                    glyphRotation: speakerDock.onRight ? -90 : 90
                     text: "收起通话面板"
                     compactIcon: true
                     onClicked: speakerDock.fold()
@@ -2173,13 +2214,14 @@ ApplicationWindow {
                 }
                 MouseArea {
                     id: cameraGrip
-                    anchors.left: parent.left
+                    anchors.left: speakerDock.onRight ? parent.left : undefined
+                    anchors.right: speakerDock.onRight ? undefined : parent.right
                     anchors.bottom: parent.bottom
                     width: 26
                     height: 26
                     enabled: speakerDock.showingCamera
                     opacity: speakerDock.toolsVisible || pressed ? 1 : 0
-                    cursorShape: Qt.SizeBDiagCursor
+                    cursorShape: speakerDock.onRight ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
                     preventStealing: true
                     property point startPointer
                     property real startWidth
@@ -2190,7 +2232,7 @@ ApplicationWindow {
                     onPositionChanged: mouse => {
                         if (!pressed) return
                         const current = mapToGlobal(mouse.x, mouse.y)
-                        const dx = startPointer.x - current.x
+                        const dx = (startPointer.x - current.x) * (speakerDock.onRight ? 1 : -1)
                         const dy = (current.y - startPointer.y) * 16 / 9
                         speakerDock.resizeCamera(startWidth + (Math.abs(dx) > Math.abs(dy) ? dx : dy))
                     }
@@ -2198,15 +2240,15 @@ ApplicationWindow {
                         anchors.centerIn: parent
                         width: 12
                         height: 1.5
-                        rotation: -45
+                        rotation: speakerDock.onRight ? -45 : 45
                         color: root.gameGold
                     }
                     Rectangle {
-                        x: 4
+                        x: speakerDock.onRight ? 4 : parent.width - width - 4
                         y: parent.height - 7
                         width: 7
                         height: 1.5
-                        rotation: -45
+                        rotation: speakerDock.onRight ? -45 : 45
                         color: root.gameGold
                     }
                 }
@@ -2242,8 +2284,8 @@ ApplicationWindow {
         background: GamePlate {
             corner: 6
             lit: picker.hovered || picker.visualFocus || picker.popup.visible
-            faceLight: picker.hovered ? "#514871" : "#423a60"
-            faceDark: "#251f3a"
+            faceLight: picker.hovered ? "#66543f" : "#b5333031"
+            faceDark: "#ed201b1b"
         }
         indicator: IconImage {
             x: picker.width - width - 10
@@ -2266,7 +2308,7 @@ ApplicationWindow {
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
             }
-            background: Rectangle { color: option.highlighted ? "#24485e" : "#302742" }
+            background: Rectangle { color: option.highlighted ? "#544131" : "#262321" }
         }
         onActivated: chosen(currentValue)
     }
@@ -2276,7 +2318,13 @@ ApplicationWindow {
         Layout.topMargin: 9
         font.pixelSize: 17
         font.bold: true
-        color: root.gameGold
+        color: "#ffd2a1"
+    }
+
+    component SettingsLabel: Label {
+        font.pixelSize: 15
+        font.weight: Font.DemiBold
+        color: root.settingsAmber
     }
 
     component SettingsCheck: RowLayout {
@@ -2285,7 +2333,7 @@ ApplicationWindow {
         property bool checked
         signal toggled(bool next)
         Layout.fillWidth: true
-        Label {
+        SettingsLabel {
             Layout.fillWidth: true
             text: setting.text
             wrapMode: Text.Wrap
@@ -2300,8 +2348,8 @@ ApplicationWindow {
             background: GamePlate {
                 corner: 6
                 lit: parent.hovered || parent.visualFocus
-                faceLight: setting.checked ? "#3a79a4" : "#453d63"
-                faceDark: setting.checked ? "#1e4569" : "#272039"
+                faceLight: setting.checked ? "#347498" : "#46372d"
+                faceDark: setting.checked ? "#193c54" : "#211c1a"
             }
         }
     }
@@ -2325,7 +2373,7 @@ ApplicationWindow {
                 columns: 2
                 columnSpacing: 16
                 rowSpacing: 2
-                Label { text: "你的昵称" }
+                SettingsLabel { text: "你的昵称" }
                 RowLayout {
                     Layout.fillWidth: true
                     TextField {
@@ -2335,14 +2383,16 @@ ApplicationWindow {
                         maximumLength: 32
                         leftPadding: 12
                         rightPadding: 12
+                        color: root.settingsInk
+                        font.weight: Font.DemiBold
                         selectByMouse: true
                         Accessible.name: "你的昵称"
                         onAccepted: if (text.trim()) call.name = text.trim()
                         background: GamePlate {
                             corner: 6
                             lit: settingsName.activeFocus || settingsName.hovered
-                            faceLight: "#423a60"
-                            faceDark: "#251f3a"
+                            faceLight: "#b5333031"
+                            faceDark: "#ed201b1b"
                         }
                     }
                     SpectateButton {
@@ -2351,7 +2401,7 @@ ApplicationWindow {
                         onClicked: call.name = settingsName.text.trim()
                     }
                 }
-                Label { text: "麦克风" }
+                SettingsLabel { text: "麦克风" }
                 DevicePicker {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -2359,7 +2409,7 @@ ApplicationWindow {
                     selected: call.microphoneDevice
                     onChosen: id => call.microphoneDevice = id
                 }
-                Label { text: "耳机／扬声器" }
+                SettingsLabel { text: "耳机／扬声器" }
                 DevicePicker {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -2367,7 +2417,7 @@ ApplicationWindow {
                     selected: call.speakerDevice
                     onChosen: id => call.speakerDevice = id
                 }
-                Label { text: "摄像头" }
+                SettingsLabel { text: "摄像头" }
                 DevicePicker {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
@@ -2395,7 +2445,7 @@ ApplicationWindow {
             SettingsHeading { text: "观看" }
             RowLayout {
                 Layout.fillWidth: true
-                Label { text: "游戏播放音量" }
+                SettingsLabel { text: "游戏播放音量" }
                 Slider {
                     id: settingsVolume
                     Layout.fillWidth: true
@@ -2405,25 +2455,51 @@ ApplicationWindow {
                     value: call.shareVolume
                     onMoved: call.shareVolume = value
                     Accessible.name: "游戏播放音量"
-                    background: Rectangle {
+                    implicitHeight: 34
+                    background: GamePlate {
                         x: settingsVolume.leftPadding
                         y: (settingsVolume.height - height) / 2
                         width: settingsVolume.availableWidth
-                        height: 4
-                        color: "#785630"
-                        Rectangle { width: parent.width * settingsVolume.visualPosition; height: parent.height; color: "#d89e4e" }
+                        height: 10
+                        corner: 4
+                        lit: settingsVolume.visualFocus
+                        faceLight: "#38261b"
+                        faceDark: "#241a14"
+                        Rectangle {
+                            anchors.verticalCenter: parent.verticalCenter
+                            x: 3
+                            width: Math.max(0, (parent.width - 6) * settingsVolume.visualPosition)
+                            height: 4
+                            radius: 1
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: "#ffc06d" }
+                                GradientStop { position: 1; color: "#b96728" }
+                            }
+                        }
                     }
                     handle: Rectangle {
                         x: settingsVolume.leftPadding + settingsVolume.visualPosition * (settingsVolume.availableWidth - width)
                         y: (settingsVolume.height - height) / 2
-                        width: 14
-                        height: 14
+                        width: 21
+                        height: 21
                         radius: width / 2
-                        color: settingsVolume.pressed ? "#85c9eb" : "#efbd6b"
-                        border.color: settingsVolume.visualFocus ? "#f9e4aa" : "#ba7f34"
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: settingsVolume.hovered ? "#ffe9a6" : "#e4b366" }
+                            GradientStop { position: 1; color: "#935720" }
+                        }
+                        border.color: settingsVolume.visualFocus ? "#fff1b9" : "#67391d"
+                        Rectangle {
+                            anchors.fill: parent
+                            anchors.margins: 3
+                            radius: width / 2
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: settingsVolume.pressed ? "#93daef" : "#559fcb" }
+                                GradientStop { position: 1; color: "#234b66" }
+                            }
+                        }
                     }
                 }
-                Label { text: Math.round(call.shareVolume * 100) + "%" }
+                Label { text: Math.round(call.shareVolume * 100) + "%"; color: root.settingsInk }
             }
             SettingsCheck {
                 text: "观看时显示播放帧率"
