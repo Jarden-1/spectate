@@ -4,53 +4,193 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Bazzar Spectate 是《The Bazaar》的 Windows 好友观战工具。">
-  <meta name="theme-color" content="#1d1611">
+  <meta name="theme-color" content="#17120e">
   <title>下载 Bazzar Spectate</title>
   <style>
+    /* Hallmark · v2.0.0 · redesign: full · genre: atmospheric · theme: spore / head-torch · draw: c7e50e · hero: Ledge · signature: room invitation */
+    /* Critique · The old centered page gave equal space to everything. The title and download lead, and the room invitation shows the only flow. */
+    /* Hallmark · review: hero 3 findings resolved · finish ship · 77: single-screen download page requested. */
     :root {
       color-scheme: dark;
-      font-family: "Microsoft YaHei", system-ui, sans-serif;
-      background: #1d1611;
-      color: #f6e6cd;
+      --paper: #17120e;
+      --paper-raised: #211911;
+      --ink: #f5e9d4;
+      --body-ink: #dbcbb4;
+      --muted: #beac94;
+      --rule: #594632;
+      --rule-soft: #3b2e22;
+      --accent: #edbc75;
+      --accent-hover: #ffd59a;
+      --accent-pressed: #dfa45b;
+      --accent-ink: #25170b;
+      --focus: #ffddab;
+      --font-display: Georgia, "Times New Roman", "Songti SC", SimSun, serif;
+      --font-body: "Microsoft YaHei", "PingFang SC", system-ui, sans-serif;
+      --container: 71rem;
+      --gutter: clamp(1.375rem, 5vw, 3.5rem);
+      --ticket-radius: 1.25rem;
+      --pill: 999px;
     }
     * { box-sizing: border-box; }
+    html, body { overflow-x: clip; }
+    html { background: var(--paper); }
     body {
       margin: 0;
       min-height: 100svh;
-      display: grid;
-      place-items: center;
-      padding: 2rem;
-      background: radial-gradient(ellipse at 52% 38%, #3c281a, transparent 62%), #1d1611;
+      color: var(--ink);
+      font-family: var(--font-body);
+      line-height: 1.6;
     }
-    main { width: min(100%, 42rem); padding-block: 3rem; }
+    .page {
+      width: min(100% - 2 * var(--gutter), var(--container));
+      min-height: 100svh;
+      margin-inline: auto;
+      display: grid;
+    }
+    .hero {
+      display: grid;
+      grid-template-columns: minmax(0, 1.08fr) minmax(0, .92fr);
+      align-items: center;
+      gap: clamp(2rem, 8vw, 7.5rem);
+      padding-block: clamp(4.75rem, 11vh, 8rem);
+    }
     h1 {
-      margin: 0 0 1.2rem;
-      font: 500 clamp(2.65rem, 9vw, 5.6rem)/.99 Georgia, serif;
+      min-width: 0;
+      margin: 0;
+      color: var(--ink);
+      font: 400 clamp(3.55rem, 7.5vw, 7.3rem)/.93 var(--font-display);
       letter-spacing: -.045em;
+      overflow-wrap: break-word;
       text-wrap: balance;
     }
-    p { max-width: 29rem; margin: 0 0 2.2rem; color: #e3caae; line-height: 1.8; }
-    a {
-      display: inline-block;
-      padding: .88rem 1.24rem;
-      border-radius: .35rem;
-      background: #ebc189;
-      color: #22150c;
+    h1 span { display: block; }
+    .lede {
+      max-width: 21em;
+      margin: 1.65rem 0 1.9rem;
+      color: var(--body-ink);
+      font-size: clamp(1rem, 1.35vw, 1.16rem);
+      line-height: 1.8;
+    }
+    .room-word { white-space: nowrap; }
+    .download {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 3.4rem;
+      padding: .75rem 1.5rem;
+      border-radius: var(--pill);
+      background: var(--accent);
+      color: var(--accent-ink);
       text-decoration: none;
       font-weight: 700;
-      line-height: 1.35;
+      text-align: center;
+      transition: background-color 130ms ease-out;
     }
-    a:hover { background: #ffdb9f; }
-    a:focus-visible { outline: 2px solid #ffdb9f; outline-offset: 5px; }
-    small { display: block; margin-top: .85rem; color: #cbb095; }
+    .download:hover { background: var(--accent-hover); }
+    .download:active { background: var(--accent-pressed); }
+    .download:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
+    .release {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: .55rem;
+      margin: .9rem 0 0;
+      color: var(--muted);
+      font-size: .875rem;
+      font-variant-numeric: tabular-nums;
+    }
+    .version {
+      padding-inline-start: .55rem;
+      border-inline-start: 1px solid var(--rule);
+    }
+    .invitation {
+      position: relative;
+      isolation: isolate;
+      display: grid;
+      align-content: center;
+      min-height: clamp(18rem, 34vw, 24rem);
+      margin: 0;
+      padding: clamp(1.5rem, 6vw, 4.25rem);
+      border: 1px solid var(--rule);
+      border-radius: var(--ticket-radius);
+      background: var(--paper-raised);
+    }
+    .invitation::before,
+    .invitation::after {
+      position: absolute;
+      z-index: -1;
+      inset-inline: 1rem;
+      height: 1.125rem;
+      border: 1px solid var(--rule-soft);
+      content: "";
+    }
+    .invitation::before {
+      inset-block-start: -1.125rem;
+      border-block-end: 0;
+      border-radius: .75rem .75rem 0 0;
+    }
+    .invitation::after {
+      inset-block-end: -1.125rem;
+      border-block-start: 0;
+      border-radius: 0 0 .75rem .75rem;
+    }
+    .invitation p {
+      margin: 0;
+      font-family: var(--font-body);
+      color: var(--body-ink);
+      font-size: clamp(.9rem, 1.5vw, 1.1rem);
+    }
+    .invitation p:last-child { text-align: end; }
+    .invitation .room-code {
+      margin-block: 1rem;
+      padding-block: .55em;
+      border-block: 1px dashed var(--rule);
+      color: var(--ink);
+      font: 400 clamp(2rem, 4.2vw, 4rem)/1.14 var(--font-display);
+      text-align: center;
+    }
+    .install {
+      margin: .35rem 0 0;
+      color: var(--muted);
+      font-size: .875rem;
+    }
+    @media (max-width: 760px) {
+      .hero {
+        grid-template-columns: minmax(0, 1fr);
+        align-content: center;
+        gap: 3.5rem;
+        padding-block: 3.5rem;
+      }
+      h1 { font-size: clamp(3.1rem, 12vw, 5rem); }
+      .lede { margin-block: 1.2rem 1.4rem; }
+      .invitation {
+        min-height: 0;
+        padding-block: 1.4rem;
+        padding-inline: 1.6rem;
+      }
+      .invitation .room-code { margin-block: .65rem; font-size: clamp(2rem, 9vw, 3.25rem); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .download { transition: none; }
+    }
   </style>
 </head>
 <body>
-  <main>
-    <h1>Bazzar Spectate</h1>
-    <p>在《The Bazaar》里一键开房，朋友输入房间号就能实时观战和聊天。</p>
-    <a href="/files/Bazzar-spectate-Windows-x64.zip" download>下载 Windows 测试版 ↓</a>
-    <small>0.3.0-dev.3 · Windows x64 · 首次安装请解压后运行安装器</small>
-  </main>
+  <div class="page">
+    <main class="hero">
+      <div>
+        <h1><span>Bazzar</span> <span>Spectate</span></h1>
+        <p class="lede">在《The Bazaar》里一键开房，朋友输入<span class="room-word">房间号</span>就能实时观战和聊天。</p>
+        <a class="download" href="/files/Bazzar-spectate-Windows-x64.zip" download>下载 Windows 测试版</a>
+        <p class="release"><span>Windows x64</span><span class="version">0.3.0-dev.3</span></p>
+        <p class="install">首次安装请解压后运行安装器。</p>
+      </div>
+      <div class="invitation" aria-hidden="true">
+        <p>房主开房</p>
+        <p class="room-code">分享房间号</p>
+        <p>朋友观战</p>
+      </div>
+    </main>
+  </div>
 </body>
 </html>
