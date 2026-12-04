@@ -161,16 +161,23 @@ TEST(VoiceChannel, SpeakingAndHearingHoldAMoment) {
     std::unique_ptr<AudioSource> microphone = voice.microphone(std::move(device));
     ASSERT_TRUE(microphone->start([](AudioFrame) {}, {}));
     EXPECT_FALSE(voice.speaking());
+    EXPECT_FLOAT_EQ(voice.microphone_level(), 0.0f);
+    hand.say(0.07f, clock.now());
+    const float quiet = voice.microphone_level();
     hand.say(0.3f, clock.now());
     EXPECT_TRUE(voice.speaking());
+    EXPECT_GT(quiet, 0.0f);
+    EXPECT_GT(voice.microphone_level(), quiet);
     clock.advance(200ms);
     hand.say(0.0f, clock.now());
     EXPECT_TRUE(voice.speaking()) << "held over a pause";
+    EXPECT_FLOAT_EQ(voice.microphone_level(), 0.0f);
     clock.advance(200ms);
     EXPECT_FALSE(voice.speaking());
     hand.say(0.3f, clock.now());
     voice.set_muted(true);
     EXPECT_FALSE(voice.speaking()) << "not heard by anyone, muted";
+    EXPECT_FLOAT_EQ(voice.microphone_level(), 0.0f);
 
     auto speaker_device = std::make_unique<HandSpeaker>();
     HandSpeaker& speaker = *speaker_device;

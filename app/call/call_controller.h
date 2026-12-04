@@ -170,6 +170,7 @@ class CallController : public QObject {
     Q_PROPERTY(double shareVolume READ shareVolume WRITE setShareVolume NOTIFY shareVolumeChanged)
     /// This side's voice on the microphone.
     Q_PROPERTY(bool speaking READ speaking NOTIFY speakingChanged)
+    Q_PROPERTY(float microphoneLevel READ microphoneLevel NOTIFY microphoneLevelChanged)
     /// The devices there are, as listDevices() last found them: lists of
     /// maps of `id` and `name`, and `missing` for the one chosen when it is
     /// not there now.
@@ -351,7 +352,8 @@ public:
     Q_INVOKABLE void openSpectateRoom(const QString& link, bool host);
     Q_INVOKABLE void shareGameWindow(const QString& window);
     Q_INVOKABLE void roomChime();
-    Q_INVOKABLE void launchTestUpdater();
+    Q_INVOKABLE bool launchTestUpdater();
+    Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
     Q_INVOKABLE void setEmbeddedFrames(const QString& key);
     Q_INVOKABLE void setEmbeddedOutputEnabled(bool enabled);
@@ -467,6 +469,7 @@ public:
     double shareVolume() const { return share_volume_; }
     void setShareVolume(double volume);
     bool speaking() const { return speaking_; }
+    float microphoneLevel() const { return microphone_level_; }
     QVariantList microphoneDevices() const { return listed_[Microphone]; }
     QVariantList speakerDevices() const { return listed_[Speaker]; }
     QVariantList cameraDevices() const { return listed_[Camera]; }
@@ -520,6 +523,7 @@ Q_SIGNALS:
     void deafenedChanged();
     void shareVolumeChanged();
     void speakingChanged();
+    void microphoneLevelChanged();
     void devicesChanged();
     void microphoneDeviceChanged();
     void speakerDeviceChanged();
@@ -708,6 +712,7 @@ private:
     bool deafened_ = false;
     double share_volume_ = 1.0;
     bool speaking_ = false;
+    float microphone_level_ = 0.0f;
     bool heard_ = false;  ///< the microphone allowed in this room
     bool game_companion_ = false;
     unsigned long game_process_ = 0;

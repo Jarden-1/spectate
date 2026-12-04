@@ -12,6 +12,7 @@
 #include <QMimeData>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSaveFile>
 #include <QStandardPaths>
 #include <QVariantMap>
 #ifdef Q_OS_ANDROID
@@ -790,6 +791,11 @@ void CallController::tell_presence() {
 
 void CallController::update_levels() {
     const bool speaking = voice_ && voice_->speaking();
+    const float level = voice_ ? voice_->microphone_level() : 0.0f;
+    if (level != microphone_level_) {
+        microphone_level_ = level;
+        Q_EMIT microphoneLevelChanged();
+    }
     if (speaking == speaking_) return;
     speaking_ = speaking;
     Q_EMIT speakingChanged();
@@ -1047,13 +1053,43 @@ void CallController::roomChime() {
 #endif
 }
 
-void CallController::launchTestUpdater() {
-    const QFileInfo updater(QDir(QCoreApplication::applicationDirPath())
-        .filePath("../../../BazzarSpectateUpdater.exe"));
-    if (!updater.isFile() || !QProcess::startDetached(updater.absoluteFilePath(), {"--from-game"},
+bool CallController::launchTestUpdater() {
+    const QDir companion(QCoreApplication::applicationDirPath());
+    const QFileInfo updater(companion.filePath("../../../BazzarSpectateUpdater.exe"));
+    QFile bundled(companion.filePath("../media/BazzarSpectateUpdater.exe"));
+    if (bundled.exists()) {
+        const auto refresh = [&] {
+            if (!bundled.open(QIODevice::ReadOnly)) return false;
+            const QByteArray bytes = bundled.readAll();
+            if (bytes.isEmpty() || bundled.error() != QFileDevice::NoError) return false;
+            QFile installed(updater.absoluteFilePath());
+            if (installed.open(QIODevice::ReadOnly) && installed.readAll() == bytes) return true;
+            installed.close();
+            QSaveFile replacement(updater.absoluteFilePath());
+            return replacement.open(QIODevice::WriteOnly) && replacement.write(bytes) == bytes.size() &&
+                   replacement.commit();
+        };
+        if (!refresh()) {
+            set_notice(QStringLiteral("更新器正在使用或无法写入，请稍后重试。"));
+            return false;
+        }
+    }
+    if (!QFileInfo::exists(updater.absoluteFilePath()) ||
+        !QProcess::startDetached(updater.absoluteFilePath(), {"--from-game"},
                                                       updater.absolutePath())) {
         set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
+        return false;
     }
+    return true;
+}
+
+QString CallController::testUpdateStatus(qint64 session_start) const {
+    QFile status(QDir(QCoreApplication::applicationDirPath())
+        .filePath("../../../BazzarSpectate.update-status.txt"));
+    if (!status.open(QIODevice::ReadOnly) ||
+        status.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch() <= session_start)
+        return {};
+    return QString::fromUtf8(status.read(4096)).trimmed();
 }
 
 void CallController::share(bool window, bool sound) {

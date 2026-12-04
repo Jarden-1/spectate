@@ -9,14 +9,19 @@
 #include "system_log.h"
 
 #include <QtQml/qqmlextensionplugin.h>
+#include <QAbstractNativeEventFilter>
 #include <QColor>
 #include <QClipboard>
 #include <QCommandLineParser>
+#include <QCursor>
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QPainter>
+#include <QPainterPath>
 #include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -44,6 +49,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <clocale>
 #include <cstdio>
 #include <cstdlib>
@@ -56,6 +62,51 @@ Q_IMPORT_QML_PLUGIN(Ratcast_UpdatePlugin)
 Q_IMPORT_QML_PLUGIN(Ratcast_LanguagePlugin)
 
 namespace {
+
+#ifdef Q_OS_WIN
+class SpectateMouseActivation final : public QAbstractNativeEventFilter {
+public:
+    SpectateMouseActivation(QQuickWindow* room, HWND toolbar, HWND dock)
+        : room_(room), toolbar_(toolbar), dock_(dock) {}
+
+    bool nativeEventFilter(const QByteArray&, void* message, qintptr* result) override {
+        const auto& event = *static_cast<MSG*>(message);
+        if (event.message != WM_MOUSEACTIVATE) return false;
+        if (event.hwnd != dock_ && (event.hwnd != toolbar_ ||
+            !room_->property("hosting").toBool() || room_->property("settingsOpen").toBool())) return false;
+        *result = MA_NOACTIVATE;
+        return true;
+    }
+
+private:
+    QQuickWindow* room_;
+    HWND toolbar_;
+    HWND dock_;
+};
+
+QCursor spectate_arrow(qreal scale) {
+    QPixmap pixels(qRound(28 * scale), qRound(28 * scale));
+    pixels.setDevicePixelRatio(scale);
+    pixels.fill(Qt::transparent);
+    QPainter painter(&pixels);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath arrow;
+    arrow.moveTo(3, 2);
+    arrow.lineTo(23, 12);
+    arrow.lineTo(14, 14);
+    arrow.lineTo(10, 22);
+    arrow.closeSubpath();
+    QLinearGradient amber(3, 2, 14, 22);
+    amber.setColorAt(0, QColor("#fff8cf"));
+    amber.setColorAt(.45, QColor("#e7b753"));
+    amber.setColorAt(1, QColor("#ad641e"));
+    painter.setBrush(amber);
+    painter.setPen(QPen(QColor("#34200f"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    painter.drawPath(arrow);
+    painter.end();
+    return QCursor(pixels, 3, 2);
+}
+#endif
 
 /// Qt's messages, QML's warnings among them, logged with the rest: in the log
 /// file too.
@@ -254,6 +305,9 @@ int main(int argc, char* argv[]) {
                                 << (language.chosen().isEmpty() ? ", the system's" : ", chosen"));
     if (!game_window.isEmpty()) {
 #ifdef Q_OS_WIN
+        QFont game_font = QGuiApplication::font();
+        game_font.setFamilies({QStringLiteral("Microsoft YaHei UI"), QStringLiteral("Segoe UI")});
+        QGuiApplication::setFont(game_font);
         bool numeric = false;
         const auto game = reinterpret_cast<HWND>(quintptr(game_window.toULongLong(&numeric)));
         DWORD game_pid = 0;
@@ -304,18 +358,26 @@ int main(int argc, char* argv[]) {
             protect(find("spectateChat"), "chatProtected"),
             protect(find("spectateQuickChat"), "quickChatProtected"),
             protect(find("spectateCopyToast"), "toastProtected"),
+            protect(find("spectateToolbarHint"), "toolbarHintProtected"),
         };
+        SpectateMouseActivation mouse_activation(room, overlays[0].handle, overlays[1].handle);
+        qApp->installNativeEventFilter(&mouse_activation);
+        const auto arrow = spectate_arrow(room->devicePixelRatio());
+        for (const auto& surface : overlays)
+            if (surface.window) surface.window->setCursor(arrow);
         BOOL animations = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
             room->setProperty("motionEnabled", animations != FALSE);
         links.show_to(room);
         QTimer follow;
+        follow.setTimerType(Qt::PreciseTimer);
         QTimer place_after_resize;
         place_after_resize.setSingleShot(true);
         bool placement_dirty = true;
         auto synchronize = [room, game, game_pid, overlays, &placement_dirty, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
-                            capture_revision = 0, pointer_inside = false]() mutable {
+                            capture_revision = 0, game_cursor = HCURSOR{}, previous_cursor = POINT{},
+                            pointer_states = std::array<bool, 3>{}]() mutable {
             DWORD owner = 0;
             if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
                 if (!std::exchange(closing, true)) {
@@ -344,14 +406,43 @@ int main(int argc, char* argv[]) {
             }
             RECT game_rect{};
             POINT cursor{};
-            RECT toolbar{};
             const bool have_cursor = GetCursorPos(&cursor);
             const auto under_cursor = have_cursor ? GetAncestor(WindowFromPoint(cursor), GA_ROOT) : nullptr;
-            const bool pointer = on_top && IsWindowVisible(overlays[0].handle) &&
-                have_cursor && GetWindowRect(overlays[0].handle, &toolbar) &&
-                PtInRect(&toolbar, cursor) && under_cursor == overlays[0].handle;
-            if (std::exchange(pointer_inside, pointer) != pointer)
-                room->setProperty("toolbarPointerInside", pointer);
+            if (!game_cursor && on_top && under_cursor == game) {
+                CURSORINFO info{sizeof(CURSORINFO)};
+                if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor &&
+                    info.hCursor != LoadCursorW(nullptr, IDC_ARROW)) {
+                    ICONINFO icon{};
+                    if (GetIconInfo(info.hCursor, &icon)) {
+                        game_cursor = info.hCursor;
+                        const auto image = QImage::fromHICON(info.hCursor);
+                        if (icon.hbmMask) DeleteObject(icon.hbmMask);
+                        if (icon.hbmColor) DeleteObject(icon.hbmColor);
+                        if (!image.isNull()) {
+                            const QCursor native(QPixmap::fromImage(image), int(icon.xHotspot), int(icon.yHotspot));
+                            for (const auto& surface : overlays)
+                                if (surface.window) surface.window->setCursor(native);
+                        }
+                    }
+                }
+            }
+            constexpr std::array watched_surfaces{0, 1, 3};
+            constexpr std::array pointer_properties{"toolbarPointerInside", "speakerPointerInside", "quickPointerInside"};
+            for (size_t i = 0; i < watched_surfaces.size(); ++i) {
+                const HWND handle = overlays[watched_surfaces[i]].handle;
+                RECT bounds{};
+                const bool inside = on_top && have_cursor && IsWindowVisible(handle) &&
+                    GetWindowRect(handle, &bounds) && PtInRect(&bounds, cursor) &&
+                    (under_cursor == handle || under_cursor == game);
+                if (std::exchange(pointer_states[i], inside) != inside)
+                    room->setProperty(pointer_properties[i], inside);
+            }
+            if (have_cursor && (cursor.x != previous_cursor.x || cursor.y != previous_cursor.y)) {
+                previous_cursor = cursor;
+                if (!pointer_states[0]) room->setProperty("toolbarKeyboard", false);
+                if (!pointer_states[1] && overlays[1].window)
+                    overlays[1].window->setProperty("keyboardInUse", false);
+            }
             const int capture = room->property("panelCaptureRevision").toInt();
             if (std::exchange(capture_revision, capture) != capture && on_top) {
                 const auto surface = std::ranges::find_if(overlays, [under_cursor](const Overlay& entry) {
@@ -367,7 +458,10 @@ int main(int argc, char* argv[]) {
                         }, Qt::SingleShotConnection);
                 }
             }
-            if (minimized || !GetWindowRect(game, &game_rect)) return;
+            if (minimized || !GetClientRect(game, &game_rect)) return;
+            POINT origin{};
+            if (!ClientToScreen(game, &origin)) return;
+            OffsetRect(&game_rect, origin.x, origin.y);
             const int next = room->property("placementRevision").toInt();
             if (!std::exchange(placement_dirty, false) && next == revision &&
                 EqualRect(&previous_game, &game_rect)) return;
@@ -375,8 +469,12 @@ int main(int argc, char* argv[]) {
             revision = next;
             MONITORINFO monitor{sizeof(MONITORINFO)};
             RECT available = game_rect;
-            if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor))
-                IntersectRect(&available, &game_rect, &monitor.rcWork);
+            if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor)) {
+                RECT visible_game{};
+                IntersectRect(&visible_game, &game_rect, &monitor.rcMonitor);
+                const bool fills_monitor = EqualRect(&visible_game, &monitor.rcMonitor);
+                IntersectRect(&available, &game_rect, fills_monitor ? &monitor.rcMonitor : &monitor.rcWork);
+            }
             if (IsRectEmpty(&available)) return;
             const auto pixels = static_cast<qreal>(available.right - available.left);
             const int game_width = std::max(1, static_cast<int>(pixels / room->devicePixelRatio()) - 16);
@@ -384,17 +482,19 @@ int main(int argc, char* argv[]) {
                 room->setProperty("gameWidth", game_width);
             const bool hosting = room->property("hosting").toBool();
             const LONG height = available.bottom - available.top;
-            const LONG inset = std::max(8L, height / 100);
+            const QSizeF area(pixels / room->devicePixelRatio(), height / room->devicePixelRatio());
+            if (room->property("placementArea").toSizeF() != area)
+                room->setProperty("placementArea", area);
             const auto place = [&](const Overlay& surface, const auto& anchor) {
                 RECT bounds{};
-                if (!surface.handle || !GetWindowRect(surface.handle, &bounds)) return;
+                if (!IsWindowVisible(surface.handle) || !GetWindowRect(surface.handle, &bounds)) return;
                 const LONG width = bounds.right - bounds.left;
                 const LONG window_height = bounds.bottom - bounds.top;
                 const auto [x, y] = anchor(width, window_height);
-                SetWindowPos(surface.handle, nullptr,
-                             std::clamp(x, available.left, std::max(available.left, available.right - width)),
-                             std::clamp(y, available.top, std::max(available.top, available.bottom - window_height)), 0, 0,
-                             SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+                const LONG left = std::clamp(x, available.left, std::max(available.left, available.right - width));
+                const LONG top = std::clamp(y, available.top, std::max(available.top, available.bottom - window_height));
+                if (left != bounds.left || top != bounds.top)
+                    SetWindowPos(surface.handle, nullptr, left, top, 0, 0, SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
             };
             const auto center = [&](LONG width, LONG window_height) {
                 return POINT{(available.right + available.left - width) / 2,
@@ -402,21 +502,31 @@ int main(int argc, char* argv[]) {
             };
             place(overlays[0], [&](LONG width, LONG window_height) {
                 POINT point = center(width, window_height);
-                if (hosting) point.y = available.top + inset;
+                if (hosting && !room->property("settingsOpen").toBool()) point.y = available.top;
                 return point;
             });
             place(overlays[1], [&](LONG width, LONG) {
-                return POINT{available.right - width, available.top + height / 5};
+                const auto point = overlays[1].window->property("dockPoint").toPointF();
+                return POINT{available.left + std::lround(pixels * point.x()) - width,
+                             available.top + std::lround(height * point.y())};
             });
             place(overlays[2], center);
             place(overlays[3], [&](LONG, LONG window_height) {
-                return POINT{available.left, available.bottom - 2 * inset - window_height};
+                const auto point = overlays[3].window->property("dockPoint").toPointF();
+                return POINT{available.left + std::lround(pixels * point.x()),
+                             available.top + std::lround(height * point.y()) - window_height};
             });
             place(overlays[4], [&](LONG width, LONG window_height) {
                 POINT point = center(width, window_height);
                 if (room->property("chatVisible").toBool())
                     point.y = available.top + height / 10;
                 return point;
+            });
+            place(overlays[5], [&](LONG width, LONG window_height) {
+                RECT toolbar{};
+                if (!GetWindowRect(overlays[0].handle, &toolbar)) return center(width, window_height);
+                return POINT{toolbar.left + std::lround(room->property("toolbarHintCenter").toReal() * room->devicePixelRatio()) - width / 2,
+                             toolbar.bottom + 4};
             });
         };
         QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
@@ -431,8 +541,9 @@ int main(int argc, char* argv[]) {
             QObject::connect(surface.window, &QWindow::heightChanged, &place_after_resize, schedule_placement);
             QObject::connect(surface.window, &QWindow::visibleChanged, &place_after_resize, schedule_placement);
         }
-        follow.start(150);
+        follow.start(32);
         const int result = QGuiApplication::exec();
+        qApp->removeNativeEventFilter(&mouse_activation);
         if (embedded) QDir(channel_path).removeRecursively();
         return result;
 #else

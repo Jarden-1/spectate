@@ -67,6 +67,7 @@ $updater = Join-Path $package 'BazzarSpectateUpdater.exe'
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
     "$repo/game/installer/TestUpdater.cs" "$repo/game/installer/GameProcess.cs"
 if ($LASTEXITCODE) { throw 'Spectate test updater compilation failed.' }
+Copy-Item -LiteralPath $updater -Destination $media
 
 if (!$SkipArchive) {
     & $Csc /nologo /target:winexe /platform:x64 "/out:$package/Install Bazzar spectate.exe" `

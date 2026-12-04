@@ -31,6 +31,9 @@ namespace BazzarSpectate
         private bool open, settings, members, chat, selfHidden, chatFollowing = true, gameFocused = true;
         private int commandNumber, paintedFrames, fps, lastPaint = -1, hostLaunchFrame = -1;
         private int selfCorner = 3, remoteCorner = 2;
+        private float selfCameraWidth = 160, remoteCameraWidth = 160;
+        private float cameraDragWidth;
+        private Vector2 cameraDragStart;
         private bool hostPending, focusInvite, inviteError, joinPending;
         private float operationAt;
         private float cameraRequestedAt, chatSentAt;
@@ -38,13 +41,16 @@ namespace BazzarSpectate
         private float chatContentHeight;
         private uint displayedSequence;
         private float pollAt, lastNewFrame, fpsAt, reportAt;
+        private int gameFrameStart;
+        private float gameFrameSampleAt;
+        private bool sampledHosting;
         private Vector2 chatScroll, memberScroll, settingsScroll;
         private float requestedVolume = -1, volumeSentAt;
         private GUIStyle heading, button, primaryButton, panel, body, inputStyle, textButton, slider, thumb, errorText;
         private GUIStyle rowLabel, sectionLabel, deviceButton, deviceOption, videoLabel, headerButton;
         private Font panelFont;
         private Texture2D panelBackground, backdrop, control, hover, primary, primaryHover, field;
-        private Texture2D rail, knob, stageBadge;
+        private Texture2D rail, knob, stageBadge, micFill;
         private Texture2D[] toolbarIcons;
 
         [Serializable]
@@ -59,9 +65,10 @@ namespace BazzarSpectate
             public bool hosting, hostReady, joining, joined, muted = true, camera, mirror = true, showFps = true, recording, recordSound, devicesListed;
             public string status = "", name = "", version = "", roomCode = "", micId = "", speakerId = "", cameraId = "";
             public string recordingFolder = "", recorded = "";
-            public float volume = 1;
+            public float volume = 1, microphoneLevel;
             public int unread, chatReply, deviceFailures;
             public bool chatSent;
+            public bool settingsOpen, settingsProtected;
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
             public Device[] mics = new Device[0], speakers = new Device[0], cameras = new Device[0];
@@ -161,6 +168,7 @@ namespace BazzarSpectate
                 return;
             }
             float now = Time.unscaledTime;
+            SampleGameFrames(now);
             if (hostLaunchFrame >= 0 && Time.frameCount >= hostLaunchFrame)
             {
                 hostLaunchFrame = -1;
@@ -202,6 +210,23 @@ namespace BazzarSpectate
                 reportAt = now + 5f;
                 Logger.LogInfo($"Spectate playback: {fps} new frames/s at {video.Texture.width}×{video.Texture.height}.");
             }
+        }
+
+        private void SampleGameFrames(float now)
+        {
+            if (!gameFocused || state.joined && !state.hosting || gameFrameSampleAt == 0 || sampledHosting != state.hosting)
+            {
+                gameFrameStart = Time.frameCount;
+                gameFrameSampleAt = now;
+                sampledHosting = state.hosting;
+                return;
+            }
+            float elapsed = now - gameFrameSampleAt;
+            if (elapsed < (state.hosting ? 5f : 10f)) return;
+            float rendered = (Time.frameCount - gameFrameStart) / elapsed;
+            Logger.LogInfo($"Spectate game frames: {rendered:F1} FPS, sharing={state.hosting}, target={Application.targetFrameRate}, vSync={QualitySettings.vSyncCount}.");
+            gameFrameStart = Time.frameCount;
+            gameFrameSampleAt = now;
         }
 
         private void ReadUpdateStatus()
@@ -345,7 +370,7 @@ namespace BazzarSpectate
                     Event.current.Use();
                 }
             }
-            if (!open || state.hosting || (!state.joined && !GameMenu.AtMainMenu())) return;
+            if (state.settingsOpen || !open || state.hosting || (!state.joined && !GameMenu.AtMainMenu())) return;
             InitStyles();
             headerHint = "";
             if (Event.current.type == EventType.Layout) layoutDeviceMenu = deviceMenu;
@@ -372,12 +397,16 @@ namespace BazzarSpectate
             GUILayout.BeginHorizontal();
             GUILayout.Label(settings ? "观战设置" : viewing ? "观战  " + state.roomCode : "观战", heading);
             GUILayout.FlexibleSpace();
-            if (!settings && HeaderControl(new GUIContent(toolbarIcons[7], "观战设置"), 39))
+            if (!settings && snapshot.Length != 0 && HeaderControl(new GUIContent(toolbarIcons[7], "观战设置"), 39))
             {
-                settings = true;
-                UpdateChatReading();
-                settingsScroll = Vector2.zero;
-                Send("devices");
+                if (state.settingsProtected) Send("openSettings");
+                else
+                {
+                    settings = true;
+                    UpdateChatReading();
+                    settingsScroll = Vector2.zero;
+                    Send("devices");
+                }
             }
             string closeLabel = settings ? "返回" : state.joined ? "离开" : hostPending || joinPending ? "取消" : "";
             var closeControl = closeLabel.Length > 0 ? new GUIContent(closeLabel) : new GUIContent(toolbarIcons[8], "关闭");
@@ -455,7 +484,7 @@ namespace BazzarSpectate
             if (Event.current.type == EventType.Repaint) GUI.DrawTexture(divider, rail);
             GUILayout.Space(8);
             GUILayout.BeginHorizontal();
-            GUILayout.Label("自动共享当前游戏窗口", body);
+            GUILayout.Label("自动共享当前游戏窗口", rowLabel, GUILayout.Height(44));
             GUILayout.FlexibleSpace();
             GUI.enabled = enabled && !busy && ready;
             if (GUILayout.Button(hostPending ? "开房中…" : "创建房间", button, GUILayout.Width(112), GUILayout.Height(44)))
@@ -543,8 +572,28 @@ namespace BazzarSpectate
 
         private bool RoomButton(int icon, string label, bool selected)
         {
-            return GUILayout.Button(new GUIContent(label, toolbarIcons[icon]), selected ? primaryButton : button,
-                GUILayout.MinWidth(47), GUILayout.Height(46));
+            var style = selected ? primaryButton : button;
+            if (icon != 0)
+                return GUILayout.Button(new GUIContent(label, toolbarIcons[icon]), style, GUILayout.MinWidth(47), GUILayout.Height(46));
+            var text = new GUIContent(label);
+            float captionWidth = button.CalcSize(text).x;
+            var rect = GUILayoutUtility.GetRect(captionWidth + 25, 46, GUILayout.ExpandWidth(true));
+            bool pressed = GUI.Button(rect, GUIContent.none, style);
+            var glyph = new Rect(rect.center.x - (captionWidth + 25) / 2, rect.center.y - 10, 20, 20);
+            if (Event.current.type == EventType.Repaint)
+            {
+                float level = Mathf.Clamp01(state.microphoneLevel);
+                if (level > 0)
+                {
+                    var fill = new Rect(glyph.x + 8, glyph.y + 2, 4, 7);
+                    GUI.BeginGroup(new Rect(fill.x, fill.yMax - fill.height * level, fill.width, fill.height * level));
+                    GUI.DrawTexture(new Rect(0, -fill.height * (1 - level), fill.width, fill.height), micFill);
+                    GUI.EndGroup();
+                }
+                GUI.DrawTexture(glyph, toolbarIcons[icon]);
+                GUI.Label(new Rect(glyph.xMax + 5, rect.y, captionWidth, rect.height), text, rowLabel);
+            }
+            return pressed;
         }
 
         private void DrawVideo(Rect stage)
@@ -575,12 +624,12 @@ namespace BazzarSpectate
                     "正在说话 · " + string.Join("、", Array.ConvertAll(speakers, member => member.name)), videoLabel);
             if ((state.camera || cameraRequested) && !selfHidden)
             {
-                Rect self = CameraCorner(stage, selfCorner);
+                Rect self = DrawCameraGrip(stage, selfCorner, ref selfCameraWidth, 1);
                 GUI.Box(self, GUIContent.none, panel);
                 if (own.Texture != null) DrawPicture(self, own.Texture, state.mirror);
-                string cameraLabel = own.Texture != null ? "自己" : Time.unscaledTime - cameraRequestedAt > 6
-                    ? "摄像头暂无画面" : "正在开启…";
-                GUI.Label(new Rect(self.x + 6, self.yMax - 30, self.width - 12, 24), cameraLabel, videoLabel);
+                if (own.Texture == null)
+                    GUI.Label(new Rect(self.x + 6, self.yMax - 30, self.width - 12, 24),
+                        Time.unscaledTime - cameraRequestedAt > 6 ? "摄像头暂无画面" : "正在开启…", videoLabel);
                 if (GUI.Button(new Rect(self.xMax - 38, self.y, 38, 38), "−", button))
                 {
                     selfHidden = true;
@@ -588,6 +637,7 @@ namespace BazzarSpectate
                 }
                 if (GUI.Button(new Rect(self.x, self.y, 38, 38), "↗", button))
                     selfCorner = NextCorner(selfCorner, viewedPeer.Length == 0 ? -1 : remoteCorner);
+                PaintCameraGrip(self, selfCorner);
             }
             else if (state.camera && GUI.Button(new Rect(stage.xMax - 94, stage.yMax - 48, 84, 44), "看自己", button))
             {
@@ -596,7 +646,7 @@ namespace BazzarSpectate
             }
             if (viewedPeer.Length != 0)
             {
-                Rect face = CameraCorner(stage, remoteCorner);
+                Rect face = DrawCameraGrip(stage, remoteCorner, ref remoteCameraWidth, 2);
                 GUI.Box(face, GUIContent.none, panel);
                 if (remote.Texture != null) DrawPicture(face, remote.Texture, false);
                 var member = Array.Find(state.members, entry => entry.id == viewedPeer);
@@ -604,6 +654,7 @@ namespace BazzarSpectate
                 if (GUI.Button(new Rect(face.xMax - 38, face.y, 38, 38), "×", button)) SelectCamera("");
                 if (GUI.Button(new Rect(face.x, face.y, 38, 38), "↗", button))
                     remoteCorner = NextCorner(remoteCorner, state.camera && !selfHidden ? selfCorner : -1);
+                PaintCameraGrip(face, remoteCorner);
             }
         }
 
@@ -613,11 +664,51 @@ namespace BazzarSpectate
             return next == occupied ? (next + 1) % 4 : next;
         }
 
-        private static Rect CameraCorner(Rect stage, int corner)
+        private static Rect CameraCorner(Rect stage, int corner, float width)
         {
-            const float width = 146, height = 98, margin = 10;
+            const float margin = 10;
+            float height = width * 9 / 16;
             return new Rect(corner % 2 == 0 ? stage.x + margin : stage.xMax - width - margin,
                 corner < 2 ? stage.y + 37 : stage.yMax - height - margin, width, height);
+        }
+
+        private Rect DrawCameraGrip(Rect stage, int corner, ref float preferred, int hint)
+        {
+            float maximum = Mathf.Max(60, Mathf.Min(360, stage.width / 2 - 18, (stage.height / 2 - 30) * 16 / 9));
+            float minimum = Mathf.Min(112, maximum);
+            var rect = CameraCorner(stage, corner, Mathf.Clamp(preferred, minimum, maximum));
+            var input = Event.current;
+            int key = GUIUtility.GetControlID(hint, FocusType.Passive);
+            if (input.type == EventType.MouseDown && input.button == 0 && GUI.enabled && CameraGrip(rect, corner).Contains(input.mousePosition))
+            {
+                GUIUtility.hotControl = key;
+                cameraDragStart = input.mousePosition;
+                cameraDragWidth = rect.width;
+                input.Use();
+            }
+            else if (GUIUtility.hotControl == key && input.type == EventType.MouseDrag)
+            {
+                float direction = corner % 2 == 0 ? 1 : -1;
+                preferred = Mathf.Clamp(cameraDragWidth + (input.mousePosition.x - cameraDragStart.x) * direction, minimum, maximum);
+                input.Use();
+            }
+            else if (GUIUtility.hotControl == key && input.type == EventType.MouseUp)
+            {
+                GUIUtility.hotControl = 0;
+                input.Use();
+            }
+            return rect;
+        }
+
+        private static Rect CameraGrip(Rect rect, int corner)
+        {
+            return new Rect(corner % 2 == 0 ? rect.xMax - 24 : rect.x, rect.yMax - 24, 24, 24);
+        }
+
+        private void PaintCameraGrip(Rect rect, int corner)
+        {
+            if (rect.Contains(Event.current.mousePosition))
+                GUI.Label(CameraGrip(rect, corner), corner % 2 == 0 ? "↘" : "↙", videoLabel);
         }
 
         private static void DrawPicture(Rect available, Texture2D picture, bool mirror)
@@ -854,13 +945,13 @@ namespace BazzarSpectate
         {
             if (heading != null) return;
             var gold = new Color(1f, .81f, .51f);
-            panelFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei", "Segoe UI" }, 20);
+            panelFont = Font.CreateDynamicFontFromOSFont(new[] { "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI" }, 20);
             heading = new GUIStyle(GUI.skin.label) { font = panelFont, fontSize = 29, fontStyle = FontStyle.Bold };
             heading.normal.textColor = gold;
-            control = PanelArt.Plate(new Color(.34f, .23f, .14f), new Color(.12f, .075f, .05f), false, 7);
-            hover = PanelArt.Plate(new Color(.47f, .33f, .19f), new Color(.19f, .11f, .06f), true, 7);
-            primary = PanelArt.Plate(new Color(.49f, .32f, .15f), new Color(.22f, .12f, .06f), false, 8);
-            primaryHover = PanelArt.Plate(new Color(.60f, .41f, .21f), new Color(.30f, .17f, .08f), true, 8);
+            control = PanelArt.Plate(new Color(.33f, .22f, .13f), new Color(.12f, .075f, .05f), false, 6);
+            hover = PanelArt.Plate(new Color(.46f, .30f, .15f), new Color(.20f, .12f, .06f), true, 6);
+            primary = PanelArt.Plate(new Color(.17f, .32f, .45f), new Color(.08f, .15f, .28f), false, 7);
+            primaryHover = PanelArt.Plate(new Color(.22f, .42f, .55f), new Color(.10f, .21f, .35f), true, 7);
             button = new GUIStyle(GUI.skin.button)
                 { font = panelFont, fontSize = 16, fontStyle = FontStyle.Bold, border = new RectOffset(11, 11, 11, 11) };
             button.normal.textColor = gold;
@@ -901,7 +992,7 @@ namespace BazzarSpectate
             deviceButton = new GUIStyle(button) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(14, 10, 0, 0),
                 clipping = TextClipping.Clip };
             deviceOption = new GUIStyle(deviceButton) { padding = new RectOffset(7, 27, 0, 0) };
-            field = PanelArt.Plate(new Color(.18f, .12f, .08f), new Color(.075f, .047f, .032f), false, 5);
+            field = PanelArt.Plate(new Color(.23f, .15f, .09f), new Color(.105f, .066f, .04f), false, 5);
             inputStyle = new GUIStyle(GUI.skin.textField)
                 { font = panelFont, fontSize = 18, alignment = TextAnchor.MiddleLeft, border = new RectOffset(10, 10, 10, 10),
                   padding = new RectOffset(14, 10, 5, 5) };
@@ -917,8 +1008,9 @@ namespace BazzarSpectate
             knob = PanelArt.Disc(new Color(.82f, .57f, .27f));
             slider = new GUIStyle { fixedHeight = 16 };
             thumb = new GUIStyle { fixedWidth = 16, fixedHeight = 16 };
-            panelBackground = PanelArt.Plate(new Color(.24f, .15f, .10f), new Color(.10f, .063f, .044f), false, 13);
-            backdrop = Solid(new Color(.035f, .023f, .018f, .55f));
+            panelBackground = PanelArt.Plate(new Color(.22f, .14f, .09f), new Color(.12f, .075f, .05f), false, 9);
+            backdrop = Solid(new Color(.036f, .025f, .017f, .55f));
+            micFill = PanelArt.Disc(new Color(.46f, .91f, .69f));
             panel = new GUIStyle(GUI.skin.box);
             panel.normal.background = panelBackground;
             panel.border = new RectOffset(18, 18, 18, 18);
@@ -968,6 +1060,7 @@ namespace BazzarSpectate
             foreach (var texture in new[] { panelBackground, backdrop, control, hover, primary, primaryHover, field, rail, knob })
                 if (texture != null) Destroy(texture);
             if (stageBadge != null) Destroy(stageBadge);
+            if (micFill != null) Destroy(micFill);
             if (toolbarIcons != null) foreach (var icon in toolbarIcons) Destroy(icon);
             if (panelFont != null) Destroy(panelFont);
         }

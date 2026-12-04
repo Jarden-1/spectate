@@ -125,11 +125,11 @@ TEST(ChatModel, CountsWhatOthersSayWhileNobodyReads) {
 TEST(ChatModel, PreviewStillFindsItsMessageAfterAnEarlierOneArrives) {
     ChatModel chat;
     QString preview;
-    QObject::connect(&chat, &ChatModel::remoteMessage,
-                     [&](const QString&, const QString& text, const QString& key) {
-                         if (text == "selected") preview = key;
+    QObject::connect(&chat, &ChatModel::messageAdded,
+                     [&](const QString&, const QString& text, const QString& key, bool mine) {
+                         if (text == "selected" && mine) preview = key;
                      });
-    chat.add(said("selected", kNoon + 1s), false);
+    chat.add(said("selected", kNoon + 1s), true);
     ASSERT_FALSE(preview.isEmpty());
     EXPECT_EQ(chat.rowForKey(preview), 0);
     chat.add(said("older message", kNoon), false);

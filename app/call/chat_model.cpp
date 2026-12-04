@@ -87,11 +87,11 @@ void ChatModel::add(const ChatMessage& message, bool mine) {
     // The one after may continue this one, where it continued another.
     if (row + 1 < rowCount()) Q_EMIT dataChanged(index(row + 1), index(row + 1), {ContinuedRole});
     if (!mine && !reading_) set_unread(unread_ + 1);
-    if (!mine && !message.text.empty()) {
+    if (!message.text.empty()) {
         const auto item = index(row);
         const QString name = data(item, NameRole).toString();
-        Q_EMIT remoteMessage(name.isEmpty() ? data(item, PeerRole).toString() : name,
-                             QString::fromStdString(message.text), message_key(message));
+        Q_EMIT messageAdded(name.isEmpty() ? data(item, PeerRole).toString() : name,
+                            QString::fromStdString(message.text), message_key(message), mine);
     }
 }
 
