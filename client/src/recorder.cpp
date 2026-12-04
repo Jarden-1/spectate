@@ -316,7 +316,7 @@ void Recorder::Impl::write_picture(Picture& picture) {
             {.path = next.path,
              .video = MediaWriterVideo{description.codec, format->width, format->height,
                                        format->frame_rate_num, format->frame_rate_den},
-             .audio = MediaWriterAudio{}});
+             .audio = config.video_only ? std::nullopt : std::optional{MediaWriterAudio{}}});
         if (!opened) {
             failed(opened.error());
             return;
@@ -404,7 +404,7 @@ void Recorder::Impl::run() {
             const int64_t until =
                 stop ? coded + int64_t(timeline.size() / kChannels) + kFrameSamples - 1
                      : samples_in(clock.now() - config.window - origin);
-            code(until);
+            if (!config.video_only) code(until);
             count();
         }
         pictures_in.clear();
@@ -417,15 +417,19 @@ void Recorder::Impl::run() {
 }
 
 Result<std::unique_ptr<Recorder>> Recorder::start(RecorderConfig config, Clock& clock) {
-    if (config.path.empty()) return fail(Errc::InvalidArgument);
-    Result<std::unique_ptr<AudioEncoder>> encoder =
-        open_audio_encoder({.format = {kRate, kChannels},
-                            .content = AudioContent::Music,
-                            .bitrate = config.bitrate,
-                            .frame_duration = kFrame});
-    if (!encoder) return fail(encoder.error());
+    if (config.path.empty() || (config.video_only && config.kind != RecordingKind::Video))
+        return fail(Errc::InvalidArgument);
+    std::unique_ptr<AudioEncoder> encoder;
+    if (!config.video_only) {
+        auto opened = open_audio_encoder({.format = {kRate, kChannels},
+                                         .content = AudioContent::Music,
+                                         .bitrate = config.bitrate,
+                                         .frame_duration = kFrame});
+        if (!opened) return fail(opened.error());
+        encoder = std::move(*opened);
+    }
 
-    auto impl = std::make_unique<Impl>(std::move(config), clock, std::move(*encoder));
+    auto impl = std::make_unique<Impl>(std::move(config), clock, std::move(encoder));
     impl->started = clock.now();
     impl->origin = impl->started;
     if (impl->config.kind == RecordingKind::Sound) {
@@ -435,7 +439,8 @@ Result<std::unique_ptr<Recorder>> Recorder::start(RecorderConfig config, Clock& 
     }
     LOG_INFO(
         "client",
-        "recording " << (impl->config.kind == RecordingKind::Video ? "pictures and sound" : "sound")
+        "recording " << (impl->config.video_only ? "pictures" :
+                        impl->config.kind == RecordingKind::Video ? "pictures and sound" : "sound")
                      << " from now on");
     std::unique_ptr<Recorder> recorder(new Recorder(std::move(impl)));
     Impl& running = *recorder->impl_;
@@ -474,6 +479,7 @@ void Recorder::picture(const PeerId& peer, const StreamDescription& description,
 }
 
 void Recorder::heard(std::span<const float> samples, const AudioFormat& format, Timestamp at) {
+    if (impl_->config.video_only) return;
     if (format.sample_rate != kRate || format.channels < 1 || format.channels > 2) {
         if (!impl_->told_rate.exchange(true)) {
             LOG_WARN("client", "recording: sound heard at " << format.sample_rate << " Hz in "
@@ -489,6 +495,7 @@ void Recorder::heard(std::span<const float> samples, const AudioFormat& format, 
 }
 
 void Recorder::sound(const StreamDescription& description, const FrameInfo& info, Buffer payload) {
+    if (impl_->config.video_only) return;
     if (description.kind() != MediaKind::Audio) return;
     std::lock_guard lock(impl_->mutex);
     if (impl_->stopping) return;

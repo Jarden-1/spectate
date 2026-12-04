@@ -1,0 +1,14 @@
+[Unit]
+Description=Spectate media forwarder
+After=network.target
+
+[Service]
+DynamicUser=yes
+ExecStart=/opt/spectate/bin/ratcast-server --port 7700
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

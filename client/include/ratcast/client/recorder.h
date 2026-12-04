@@ -64,6 +64,7 @@ struct RecorderConfig {
     /// The first file, UTF-8, its extension as the caller likes it (".mkv",
     /// ".opus"); the parts after it are named from it.
     std::string path;
+    bool video_only = false;  ///< omit all audio from a video recording
     /// The sound's, in Opus: stereo at 48 kHz.
     uint32_t bitrate = 160'000;
     /// How long the sound waits for what comes late before it is coded.

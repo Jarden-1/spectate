@@ -1,0 +1,15 @@
+[Unit]
+Description=Spectate room directory
+After=network.target
+
+[Service]
+DynamicUser=yes
+EnvironmentFile=/etc/spectate/rooms.env
+ExecStart=/usr/bin/node /opt/spectate/source/server/rooms/index.mjs
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

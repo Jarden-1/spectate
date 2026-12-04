@@ -2038,10 +2038,17 @@ namespace {
 /// the viewers are strangers to each other.
 class ForwarderTest : public ::testing::Test {
 protected:
-    ForwarderTest() {
+    ForwarderTest() : ForwarderTest(false) {}
+
+    explicit ForwarderTest(bool fixed_server)
+        : sender(hub, clock, 1, fixed_server ? SessionConfig{.window_forwarder = [](const PeerId& id) {
+              return id == make_peer(9);
+          }} : SessionConfig{}) {
         for (Party* p : {&server, &a, &b, &c}) connect(sender, *p);
         for (Party* p : {&a, &b, &c}) connect(server, *p);
-        EXPECT_TRUE(sender.session.add_stream(screen(2), kBitrate));
+        auto share = screen(2);
+        if (fixed_server) share.label = "window";
+        EXPECT_TRUE(sender.session.add_stream(share, kBitrate));
         EXPECT_TRUE(sender.session.add_stream(mic()));
         hub.deliver_all();
     }
@@ -2093,14 +2100,54 @@ protected:
     uint64_t bytes_ = 0;
     ManualClock clock{Timestamp{100s}};
     Hub hub;
-    Party sender{hub, clock, 1};
+    Party sender;
     Party server{hub, clock, 9, SessionConfig{.forwarder = true}};
     Party a{hub, clock, 2};
     Party b{hub, clock, 3};
     Party c{hub, clock, 4};
 };
 
+class FixedForwarderTest : public ForwarderTest {
+protected:
+    FixedForwarderTest() : ForwarderTest(true) {}
+};
+
 }  // namespace
+
+TEST_F(FixedForwarderTest, UsesOneServerCopyWithoutDirectFallback) {
+    watch({&a, &b});
+    ASSERT_EQ(relaying_to(server), 2u);
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 1u);
+    EXPECT_EQ(a.frames, (Frames{0}));
+    EXPECT_EQ(b.frames, (Frames{0}));
+
+    sender.session.on_peer_disconnected(server.id);
+    a.session.on_peer_disconnected(server.id);
+    b.session.on_peer_disconnected(server.id);
+    hub.deliver_all();
+    ASSERT_TRUE(send(1, true));
+    hub.deliver_all();
+    EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 1u);
+}
+
+TEST_F(FixedForwarderTest, RetriesWhenTheViewerReachesTheServerLate) {
+    server.session.on_peer_disconnected(b.id);
+    b.session.on_peer_disconnected(server.id);
+    watch({&a, &b});
+    ASSERT_EQ(relaying_to(server), 1u);
+
+    connect(server, b);
+    clock.advance(2s);
+    sender.session.tick();
+    hub.deliver_all();
+    ASSERT_EQ(relaying_to(server), 2u);
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 1u);
+    EXPECT_EQ(b.frames, (Frames{0}));
+}
 
 TEST_F(ForwarderTest, AShortUplinkHandsEveryViewerToTheForwarder) {
     watch({&a, &b, &c});

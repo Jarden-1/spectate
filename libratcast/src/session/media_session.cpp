@@ -200,6 +200,7 @@ struct MediaSession::Copy {
     /// Relays it is not to go through: not connected to it, or too far for
     /// its frames to arrive in time (wire::CannotReach).
     std::vector<PeerId> not_through;
+    std::optional<Timestamp> retry_forwarder_at;
     /// Its relay's least round trip to it, as the relay last told
     /// (wire::RelayedPath).
     std::optional<Duration> relayed_rtt;
@@ -260,13 +261,13 @@ struct MediaSession::Fanout {
     /// does.
     template <typename Encode>
     Result<bool> send(MediaNetwork& network, const FrameInfo& info, MediaKind kind, Duration left,
-                      uint64_t tag, Timestamp now, Encode&& encode) {
+                      uint64_t tag, Timestamp now, Encode&& encode, const Copy* only = nullptr) {
         const bool stands_alone = kind != MediaKind::Video;
         if (info.keyframe) last_keyframe = std::max(last_keyframe.value_or(0), info.number);
         std::optional<Buffer> message;
         bool want_keyframe = false;
         for (Copy& copy : copies) {
-            if (!copy.direct()) continue;
+            if (!copy.direct() || (only && only != &copy)) continue;
             const bool useful = info.keyframe || !copy.awaiting_keyframe;
             if (copy.peer->blocked.load(std::memory_order_acquire)) {
                 // Everything after this frame may reference it, so the copy can
@@ -960,6 +961,15 @@ Result<void> MediaSession::send_frame(StreamId stream_id, FrameInfo info, Mutabl
             s.last_keyframe_sent = now;
             s.keyframe_wanted = false;
         }
+        const Copy* only = nullptr;
+        if (config_.window_forwarder && s.description.label == "window") {
+            const auto server = std::ranges::find_if(s.fanout.copies, [&](const Copy& copy) {
+                return copy.direct() && copy.peer->is_forwarder() &&
+                    s.passed_on_by(*copy.peer) != 0 && config_.window_forwarder(copy.peer->id);
+            });
+            if (server == s.fanout.copies.end()) return {};
+            only = &*server;
+        }
         // What became of a frame that stands alone changes nothing.
         const uint64_t tag = s.stands_alone() ? 0 : live_tag(s.slot, info.number);
         // Encoded on first use — sealed behind its header, which is left to
@@ -974,7 +984,7 @@ Result<void> MediaSession::send_frame(StreamId stream_id, FrameInfo info, Mutabl
                 const auto [key, ctr] = sealing_->take(now);
                 return wire::encode_frame(info, key.seal(ctr, metadata, payload.bytes()),
                                           /*sealed=*/true);
-            });
+            }, only);
         if (!want_keyframe) return fail(want_keyframe.error());
         ask = *want_keyframe && ask_keyframe(s, now);
     }
@@ -1927,6 +1937,51 @@ void MediaSession::arrange(OutgoingStream& stream) {
     if (!config_.relays) return;
     const Forwarders forwarders = this->forwarders();
     std::vector<std::pair<PeerId, Buffer>> told;
+    if (config_.window_forwarder) {
+        bool window = false;
+        {
+            std::lock_guard lock(stream.mutex);
+            window = stream.description.label == "window";
+            if (window) {
+                const auto acceptable = [&](const auto& peer) {
+                    return peer->is_forwarder() && config_.window_forwarder(peer->id);
+                };
+                std::shared_ptr<PeerState> server;
+                for (const Copy& copy : stream.fanout.copies) {
+                    if (copy.direct() && acceptable(copy.peer) &&
+                        stream.passed_on_by(*copy.peer) != 0) {
+                        server = copy.peer;
+                        break;
+                    }
+                }
+                if (!server) {
+                    const auto found = std::ranges::find_if(forwarders, acceptable);
+                    if (found != forwarders.end()) server = *found;
+                }
+                if (!server) return;
+                const Timestamp now = clock_.now();
+                std::vector<PeerId> viewers;
+                for (const Copy& copy : stream.fanout.copies) {
+                    if (!copy.peer->is_forwarder() && copy.relay != server &&
+                        (!copy.retry_forwarder_at || now >= *copy.retry_forwarder_at) &&
+                        OutgoingStream::may_pass_on(copy, *server)) {
+                        viewers.push_back(copy.peer->id);
+                    }
+                }
+                if (!viewers.empty() && !stream.subscriber_of(server->id))
+                    stream.fanout.copies.emplace_back(server);
+                for (const PeerId& viewer : viewers) {
+                    Copy* copy = stream.subscriber_of(viewer);
+                    copy->retry_forwarder_at.reset();
+                    stream.move(*copy, server, told);
+                }
+            }
+        }
+        if (window) {
+            for (const auto& [peer, message] : told) network_.send_reliable(peer, message);
+            return;
+        }
+    }
     if (!forwarders.empty()) {
         // Carried by a server anyway: through its forwarder, one copy for all
         // of them where each would take one through the same server, and no
@@ -1991,6 +2046,7 @@ void MediaSession::relieve(const PeerId& relay) {
         {
             std::lock_guard lock(stream->mutex);
             OutgoingStream& s = *stream;
+            if (config_.window_forwarder && s.description.label == "window") continue;
             if (!s.relayable()) continue;
             Copy* viewer = s.last_leaf(state.get());
             if (!viewer) continue;
@@ -2144,7 +2200,10 @@ void MediaSession::on_cannot_reach(const PeerId& relay, const wire::CannotReach&
         OutgoingStream& s = *stream;
         Copy* copy = s.subscriber_of(cannot.viewer);
         if (!copy || !copy->relay || copy->relay->id != relay) return;
-        copy->not_through.push_back(relay);
+        if (config_.window_forwarder && s.description.label == "window")
+            copy->retry_forwarder_at = clock_.now() + std::chrono::seconds(1);
+        else
+            copy->not_through.push_back(relay);
         ask = s.move(*copy, nullptr, told) && ask_keyframe(s, clock_.now());
     }
     for (const auto& [peer, message] : told) network_.send_reliable(peer, message);
@@ -2168,7 +2227,8 @@ void MediaSession::on_relayed_path(const PeerId& relay, const wire::RelayedPath&
         if (!copy || !through || !copy->relay || copy->relay->id != relay) return;
         copy->backpressured = copy->backpressured || report.backpressured;
         copy->relayed_rtt = report.signal.rtt - report.signal.queue_rise;
-        too_far = !in_time(s.reach(*through), *copy->relayed_rtt, s.description.lifetime);
+        const bool fixed = config_.window_forwarder && s.description.label == "window";
+        too_far = !fixed && !in_time(s.reach(*through), *copy->relayed_rtt, s.description.lifetime);
         forwarder = through->peer->is_forwarder();
         bitrate = s.follow(*copy, report.signal, std::nullopt, clock_.now());
         notes.swap(s.notes);
@@ -2307,10 +2367,17 @@ void MediaSession::tick() {
 
     for (const auto& [id, stream] : outgoing) {
         bool ask = false;
+        bool retry = false;
         {
             std::lock_guard lock(stream->mutex);
             if (stream->keyframe_wanted) ask = ask_keyframe(*stream, now);
+            if (config_.window_forwarder && stream->description.label == "window") {
+                retry = std::ranges::any_of(stream->fanout.copies, [&](Copy& copy) {
+                    return copy.retry_forwarder_at && now >= *copy.retry_forwarder_at;
+                });
+            }
         }
+        if (retry) arrange(*stream);
         if (ask) notify(handlers_.keyframe_needed, id);
     }
 

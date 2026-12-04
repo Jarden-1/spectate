@@ -161,6 +161,7 @@ qt_add_qml_module(ratcast_app
         qml/GroupsPanel.qml
         qml/ImageViewer.qml
         qml/Main.qml
+        qml/SpectateRoom.qml
         qml/MessageView.qml
         qml/PeoplePanel.qml
         qml/RatLogo.qml

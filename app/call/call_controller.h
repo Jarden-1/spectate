@@ -116,6 +116,7 @@ class CallController : public QObject {
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
+    Q_PROPERTY(bool gameCompanion MEMBER game_companion_)
     /// Links to the room, for the user to send, as web links
     /// (https://ratcast.app/r/#…, to_web_link()): its secret for the
     /// internet — a group's room by the group's link — then the addresses of
@@ -345,6 +346,9 @@ public:
     /// Join the room at `link`; a group's link (https://ratcast.app/g/#…),
     /// the group joined (People::join_group()) and its room entered.
     Q_INVOKABLE void join(const QString& link);
+    Q_INVOKABLE void openSpectateRoom(const QString& link, bool host);
+    Q_INVOKABLE void shareGameWindow(const QString& window);
+    Q_INVOKABLE void roomChime();
     /// Whether `link` is a room's or a group's.
     Q_INVOKABLE bool isRoomLink(const QString& link) const;
     /// Whether `link` leads to the room this side is in (or is joining).
@@ -423,6 +427,7 @@ public:
     /// or the sound alone. In a room, recording nothing yet; a notice if it
     /// cannot begin.
     Q_INVOKABLE void startRecording(bool video);
+    Q_INVOKABLE void recordGame(const QUrl& folder);
     Q_INVOKABLE void stopRecording();
     /// The folder of the last recording, in the file manager.
     Q_INVOKABLE void showRecorded();
@@ -525,6 +530,7 @@ Q_SIGNALS:
     void recordingChanged();
     void recordingTimeChanged();
     void recordedChanged();
+    void memberDeparted(const QString& peerId, const QString& name);
 
 private:
     struct Pictures;
@@ -543,6 +549,7 @@ private:
     void load_share_settings();
     /// How the recording goes, each second: its time, its size, a failure.
     void update_recording();
+    void start_recording(bool video, const QString& folder, bool gameOnly);
     /// The recording stopped, the file kept as `recorded`; `notice` says
     /// why, if it was not the user.
     void finish_recording(QString notice = {});
@@ -687,6 +694,7 @@ private:
     double share_volume_ = 1.0;
     bool speaking_ = false;
     bool heard_ = false;  ///< the microphone allowed in this room
+    bool game_companion_ = false;
     bool camera_ = false;
     int camera_turn_ = 0;  ///< which turning on an answer to ask_camera is for
     bool camera_mirrored_ = true;

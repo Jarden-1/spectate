@@ -228,7 +228,12 @@ Call::Call(CallConfig config, CallHandlers handlers)
         session_handlers(),
         SessionConfig{.capture_clock = config_.capture_clock,
                       .relays = config_.relays,
-                      .entitled = [this](const PeerId& peer) { return !is_server(peer); }}));
+                      .entitled = [this](const PeerId& peer) { return !is_server(peer); },
+                      .window_forwarder = config_.screen_via_server
+                          ? std::function<bool(const PeerId&)>([this](const PeerId& peer) {
+                                return is_server(peer);
+                            })
+                          : std::function<bool(const PeerId&)>{}}));
     // What this side decodes, for senders to code their pictures to it in.
     if (config_.playback.pictures || config_.playback.cameras)
         decodes_ = config_.playback.decodes.value_or(live_video_decoders());

@@ -1,4 +1,13 @@
-# ratcast
+# Bazzar Spectate
+
+《The Bazaar》的 Windows 观战客户端。玩家从游戏菜单一键共享游戏窗口，朋友通过房间号加入观看，并可用房间聊天、语音和摄像头交流。
+
+- [安装、构建与火山云联调](SPECTATE.md)
+- [观战体验与技术方案](docs/SPECTATE-DESIGN.md)
+
+项目基于采用 MIT 许可证的 ratcast。以下保留上游项目说明。
+
+## ratcast
 
 <p align="center">
   <a href="https://github.com/librats/ratcast">

@@ -220,6 +220,7 @@ struct CallConfig {
     /// What this side shares goes through relays — viewers that pass it on —
     /// while the copies through its uplink are short (SessionConfig::relays).
     bool relays = true;
+    bool screen_via_server = false;  ///< the game window goes through one server forwarder
     /// A peer whose link stays silent this long is lost (librats' UDP idle
     /// timeout); zero: librats' own, 45 s. A link silent for less is kept,
     /// and plays on when it hears again.

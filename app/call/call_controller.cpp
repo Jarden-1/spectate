@@ -29,6 +29,9 @@
 
 #include "attachments.h"
 #include "librats/util/logger.h"
+#ifdef Q_OS_WIN
+#include "../../engine/src/windows/graphics_capture.h"
+#endif
 
 namespace ratcast::app {
 namespace {
@@ -157,7 +160,7 @@ QString data_folder() {
     return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
 #else
     return QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) +
-           QStringLiteral("/ratcast");
+           QLatin1Char('/') + QCoreApplication::applicationName();
 #endif
 }
 
@@ -376,19 +379,35 @@ void CallController::join(const QString& link) {
         if (joined) enter(QString::fromStdString(joined->id.to_hex()));
         return;
     }
-    const std::optional<RatsLink> url = parse_rats_link(text);
+    openSpectateRoom(link, false);
+}
+
+void CallController::openSpectateRoom(const QString& link, bool host) {
+    if (state_ != State::Idle) return;
+    const std::optional<RatsLink> url = parse_rats_link(link.trimmed().toStdString());
     if (!url) {
         set_notice(tr("That is not a link to a room."));
         return;
     }
-    LOG_INFO("app", "joining " << to_string(*url));
+    LOG_INFO("app", "opening room");
     CallConfig config = environment_.call;
     config.discoverable = false;
     config.dial = url->url;
     // The room's servers first: they are what its invites name on.
     config.servers = url->via;
-    if (!meet_at_server(config)) return;
-    start(std::move(config), State::Joining);
+    if (game_companion_) {
+        if (config.servers.size() != 1) {
+            set_notice(QStringLiteral("房间缺少唯一的媒体服务器。"));
+            return;
+        }
+        config.dht = false;
+        config.built_in_servers.clear();
+        config.dht_seed_dir.clear();
+        config.screen_via_server = host;
+    } else if (!meet_at_server(config)) {
+        return;
+    }
+    start(std::move(config), host ? State::InRoom : State::Joining);
 }
 
 void CallController::enter(const QString& group) {
@@ -686,7 +705,7 @@ void CallController::talk() {
 }
 
 void CallController::start_microphone() {
-    if (!heard_) return;
+    if (!heard_ || (game_companion_ && muted_)) return;
     std::unique_ptr<AudioSource> device = environment_.open_microphone
                                               ? environment_.open_microphone(chosen_id(Microphone))
                                               : nullptr;
@@ -710,6 +729,10 @@ void CallController::setMuted(bool muted) {
     muted_ = muted;
     Q_EMIT mutedChanged();
     apply_voice();
+    if (game_companion_ && call_) {
+        if (muted_) call_->unpublish(kVoiceStream);
+        else start_microphone();
+    }
 }
 
 void CallController::setDeafened(bool deafened) {
@@ -837,7 +860,19 @@ void CallController::update_members() {
         }
     }
     const int cameras = int(std::ranges::count_if(members, &Member::camera_shown));
+    std::vector<std::pair<QString, QString>> departed;
+    if (game_companion_ && call_ && state_ == State::InRoom) {
+        for (const Member& previous : members_.members()) {
+            if (std::ranges::none_of(members, [&](const Member& member) {
+                    return member.id == previous.id;
+                })) {
+                departed.emplace_back(previous.id,
+                    previous.name.isEmpty() ? previous.peer : previous.name);
+            }
+        }
+    }
     members_.set(std::move(members));
+    for (const auto& [id, name] : departed) Q_EMIT memberDeparted(id, name);
     update_watched();
     if (cameras == cameras_on_) return;
     cameras_on_ = cameras;
@@ -845,6 +880,33 @@ void CallController::update_members() {
 }
 
 // ── Sharing and watching ────────────────────────────────────────────────────
+
+void CallController::shareGameWindow(const QString& window) {
+    if (state_ != State::InRoom || sharing_ || choosing_) return;
+#ifdef Q_OS_WIN
+    bool valid = false;
+    const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
+    if (valid && IsWindow(hwnd)) {
+        ScreenShareConfig config;
+        config.window = true;
+        config.sound = false;
+        config.max_lines = 1080;
+        config.video.frame_rate_num = 60;
+        auto source = wgc::capture_window(hwnd, {.monitors = false, .gpu = true});
+        if (source) {
+            share_opened(generation_, config, false, ScreenShareSources{.pictures = std::move(*source)});
+            return;
+        }
+    }
+#endif
+    set_notice(QStringLiteral("无法采集游戏窗口。"));
+}
+
+void CallController::roomChime() {
+#ifdef Q_OS_WIN
+    MessageBeep(MB_OK);
+#endif
+}
 
 void CallController::share(bool window, bool sound) {
     if (state_ != State::InRoom || choosing_) return;
@@ -1608,20 +1670,30 @@ QString CallController::here(const QString& id) const {
 }
 
 void CallController::startRecording(bool video) {
+    start_recording(video, video ? environment_.videos : environment_.music, false);
+}
+
+void CallController::recordGame(const QUrl& folder) {
+    const QString path = folder.isEmpty()
+        ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
+        : folder.toLocalFile();
+    start_recording(true, path, true);
+}
+
+void CallController::start_recording(bool video, const QString& folder, bool gameOnly) {
     if (!call_ || !recording_.isEmpty()) return;
-    const QString folder = video ? environment_.videos : environment_.music;
     if (folder.isEmpty() || !QDir().mkpath(folder)) {
         set_notice(tr("There is no folder to keep a recording in."));
         return;
     }
     const QString name =
-        QStringLiteral("ratcast %1.%2")
+        (gameOnly ? QStringLiteral("Bazzar Spectate %1.%2") : QStringLiteral("ratcast %1.%2"))
             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")),
                  video ? QStringLiteral("mkv") : QStringLiteral("opus"));
     const QString path = free_path(folder, name);
     if (Result<void> started =
             call_->record({.kind = video ? RecordingKind::Video : RecordingKind::Sound,
-                           .path = path.toStdString()});
+                           .path = path.toStdString(), .video_only = gameOnly});
         !started) {
         set_notice(tr("The recording cannot begin: %1 cannot be written.")
                        .arg(QDir::toNativeSeparators(path)));

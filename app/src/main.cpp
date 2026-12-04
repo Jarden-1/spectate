@@ -17,11 +17,16 @@
 #include <QPalette>
 #include <QQmlApplicationEngine>
 #include <QQuickWindow>
+#include <QRegularExpression>
 #include <QString>
 #include <QSvgRenderer>
 #include <QSysInfo>
+#include <QTimer>
 #include <QUrl>
 #include <QVariant>
+#ifdef Q_OS_WIN
+#include <windows.h>
+#endif
 
 #ifdef Q_OS_ANDROID
 #include <QJniEnvironment>
@@ -131,8 +136,8 @@ int main(int argc, char* argv[]) {
     // Qt takes the user's locale on Unix; numbers written and read below Qt —
     // the call's stats, codecs' options — keep the C one, as Qt advises.
     std::setlocale(LC_NUMERIC, "C");
-    QGuiApplication::setApplicationName(QStringLiteral("ratcast"));
-    QGuiApplication::setOrganizationName(QStringLiteral("ratcast"));
+    QGuiApplication::setApplicationName(QStringLiteral("Bazzar spectate"));
+    QGuiApplication::setOrganizationName(QStringLiteral("Bazzar spectate"));
     QGuiApplication::setApplicationVersion(QString::fromLatin1(ratcast::version()));
     // Wayland finds the window's icon by its desktop entry; Windows' is the
     // executable's own (ratcast.rc.in), macOS's Dock the bundle's (ratcast.icns).
@@ -163,12 +168,28 @@ int main(int argc, char* argv[]) {
         QStringLiteral("stats-every"),
         QStringLiteral("In a call, print how it goes every <seconds> instead."),
         QStringLiteral("seconds"));
-    options.addOptions({stats, stats_every});
+    const QCommandLineOption profile_option(
+        QStringLiteral("profile"), QStringLiteral("Use a separate local profile for testing."),
+        QStringLiteral("name"));
+    const QCommandLineOption game_window_option(QStringLiteral("game-window"),
+        QStringLiteral("Open the game companion for a window."), QStringLiteral("handle"));
+    options.addOptions({stats, stats_every, profile_option, game_window_option});
     options.addPositionalArgument(QStringLiteral("link"),
                                   QStringLiteral("A link to a room, to join at once."),
                                   QStringLiteral("[link]"));
     options.process(app);
     const QString link = options.positionalArguments().value(0);
+    const QString game_window = options.value(game_window_option);
+    const bool separate_profile = options.isSet(profile_option);
+    if (separate_profile) {
+        const QString profile = options.value(profile_option);
+        const QRegularExpression valid_name(QStringLiteral("\\A[a-z0-9][a-z0-9-]{0,31}\\z"));
+        if (!valid_name.match(profile).hasMatch()) {
+            std::fputs("Bazzar spectate: invalid --profile name\n", stderr);
+            return EXIT_FAILURE;
+        }
+        QGuiApplication::setApplicationName(QStringLiteral("Bazzar spectate-") + profile);
+    }
 
     // One app to a data folder: started beside it, this process hands it the
     // link and ends, before touching what that one is using — the update, the
@@ -179,7 +200,7 @@ int main(int argc, char* argv[]) {
 
     // An update an earlier run downloaded, put in place before anything else
     // is loaded: the new version then starts in this one's place.
-    if (ratcast::app::update::start_updated()) return EXIT_SUCCESS;
+    if (!separate_profile && ratcast::app::update::start_updated()) return EXIT_SUCCESS;
 
     // From here this is the app; a start while the window is made waits for
     // it. As it quits the name is let go, for an update's restart.
@@ -204,7 +225,7 @@ int main(int argc, char* argv[]) {
                                     .toStdString());
     ratcast::app::log_system();
 
-    ratcast::app::register_link_scheme();
+    if (!separate_profile) ratcast::app::register_link_scheme();
     int every = options.isSet(stats) ? 2 : 0;
     if (options.isSet(stats_every)) {
         bool number = false;
@@ -220,10 +241,63 @@ int main(int argc, char* argv[]) {
     ratcast::app::Language language(&engine);
     LOG_INFO("app", "language " << language.current().toStdString()
                                 << (language.chosen().isEmpty() ? ", the system's" : ", chosen"));
+    if (!game_window.isEmpty()) {
+#ifdef Q_OS_WIN
+        bool numeric = false;
+        const auto game = reinterpret_cast<HWND>(quintptr(game_window.toULongLong(&numeric)));
+        DWORD game_pid = 0;
+        if (!numeric || !GetWindowThreadProcessId(game, &game_pid)) return EXIT_FAILURE;
+        engine.setInitialProperties({
+            {QStringLiteral("gameWindow"), game_window},
+            {QStringLiteral("roomApi"), qEnvironmentVariable("SPECTATE_ROOM_API",
+                                 "https://api.zhanghaoyang.cn/spectate")},
+        });
+        engine.loadFromModule("Ratcast", "SpectateRoom");
+        if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
+        auto* room = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+        if (!room) return EXIT_FAILURE;
+        const auto overlay = reinterpret_cast<HWND>(room->winId());
+        const bool filtered = SetWindowDisplayAffinity(overlay, 0x11) != FALSE;
+        LOG_INFO("app", "game controls capture exclusion requested: " << filtered);
+        links.show_to(room);
+        QTimer follow;
+        QObject::connect(&follow, &QTimer::timeout, room,
+                         [room, game, game_pid, overlay, closing = false, was_collapsed = false,
+                          topmost = false]() mutable {
+            DWORD owner = 0;
+            if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
+                if (!std::exchange(closing, true)) room->close();
+                return;
+            }
+            const bool collapsed = room->property("collapsed").toBool();
+            const HWND focused = GetForegroundWindow();
+            const bool on_top = room->property("hosting").toBool() &&
+                (focused == game || focused == overlay);
+            if (std::exchange(topmost, on_top) != on_top)
+                SetWindowPos(overlay, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                             SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (!std::exchange(was_collapsed, collapsed) && collapsed) {
+                RECT game_rect{}, overlay_rect{};
+                if (GetWindowRect(game, &game_rect) && GetWindowRect(overlay, &overlay_rect)) {
+                    const int x = game_rect.right - (overlay_rect.right - overlay_rect.left) - 18;
+                    SetWindowPos(overlay, nullptr, std::max(int(game_rect.left), x),
+                                 game_rect.top + 32, 0, 0,
+                                 SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
+            }
+        });
+        follow.start(150);
+        return QGuiApplication::exec();
+#else
+        return EXIT_FAILURE;
+#endif
+    }
     engine.setInitialProperties({
         {QStringLiteral("ratcastVersion"), QString::fromLatin1(ratcast::version())},
         {QStringLiteral("libratsVersion"), QString::fromLatin1(ratcast::librats_version())},
         {QStringLiteral("link"), link},
+        {QStringLiteral("roomApi"), qEnvironmentVariable("SPECTATE_ROOM_API",
+                                                        "http://127.0.0.1:8790")},
         {QStringLiteral("statsEvery"), every},
         {QStringLiteral("dataFolder"), QUrl::fromLocalFile(data)},
         {QStringLiteral("systemInfo"),

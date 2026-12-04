@@ -26,6 +26,7 @@
 #include <QSize>
 
 #include <functional>
+#include <atomic>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -52,6 +53,7 @@ public:
 
     /// Draw nothing until the next picture.
     Q_INVOKABLE void clear();
+    Q_INVOKABLE double submittedFrames() const { return double(submitted_frames_.load()); }
 
     QSize pictureSize() const { return picture_size_; }
 
@@ -85,6 +87,7 @@ private:
 
     std::shared_ptr<Inbox> inbox_;
     QSize picture_size_;
+    std::atomic_uint64_t submitted_frames_{0};
 };
 
 }  // namespace ratcast::app

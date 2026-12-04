@@ -67,10 +67,11 @@ QSGNode* VideoView::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
     auto* node = static_cast<VideoNode*>(old);
     std::optional<VideoFrame> picture;
     bool cleared = false;
+    bool fresh = false;
     {
         std::lock_guard lock(inbox_->mutex);
         if (inbox_->fresh || !node) picture = inbox_->picture;
-        inbox_->fresh = false;
+        fresh = std::exchange(inbox_->fresh, false);
         cleared = std::exchange(inbox_->cleared, false);
     }
     if (picture) {
@@ -78,6 +79,7 @@ QSGNode* VideoView::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         node->set_picture(std::move(*picture),
                           window() && window()->rendererInterface()->graphicsApi() ==
                                           QSGRendererInterface::OpenGL);
+        if (fresh) ++submitted_frames_;
     } else if (cleared) {
         delete node;
         return nullptr;

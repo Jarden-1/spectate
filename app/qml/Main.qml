@@ -102,7 +102,7 @@ ApplicationWindow {
     width: 1100
     height: 680
     visible: true
-    title: "ratcast"
+    title: Qt.application.name
     color: root.fullScreen ? "black" : "#1e1f22"
     Material.theme: Material.Dark
     Material.accent: Material.Teal
@@ -131,6 +131,67 @@ ApplicationWindow {
     Updater {
         id: updater
         quiet: call.state !== CallController.Idle
+    }
+
+    required property string roomApi
+    property string roomCode: ""
+    property string ownerToken: ""
+    property string roomError: ""
+    property bool openingRoom: false
+
+    function openNumberedRoom(code) {
+        if (openingRoom || call.state !== CallController.Idle)
+            return
+        const normalized = code.trim().toUpperCase()
+        if (code !== "" && !/^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(normalized)) {
+            roomError = qsTr("Enter an eight-character room code.")
+            return
+        }
+
+        const host = normalized === ""
+        const request = new XMLHttpRequest()
+        openingRoom = true
+        roomError = ""
+        request.onreadystatechange = function() {
+            if (request.readyState !== XMLHttpRequest.DONE)
+                return
+            openingRoom = false
+            if (request.status !== (host ? 201 : 200)) {
+                roomError = request.status === 404 ? qsTr("Room not found.")
+                                                   : qsTr("Could not reach the room service.")
+                return
+            }
+            if (call.state !== CallController.Idle)
+                return
+            try {
+                const room = JSON.parse(request.responseText)
+                call.openSpectateRoom(room.link, host)
+                if (call.state !== CallController.Idle) {
+                    roomCode = host ? room.code : normalized
+                    ownerToken = host ? room.ownerToken : ""
+                }
+            } catch (error) {
+                roomError = qsTr("Invalid response from the room service.")
+            }
+        }
+        request.open(host ? "POST" : "GET", roomApi + "/rooms" + (host ? "" : "/" + normalized))
+        request.send()
+    }
+
+    Connections {
+        target: call
+        function onStateChanged() {
+            if (call.state !== CallController.Idle)
+                return
+            if (root.ownerToken !== "") {
+                const request = new XMLHttpRequest()
+                request.open("DELETE", root.roomApi + "/rooms/" + root.roomCode)
+                request.setRequestHeader("Authorization", "Bearer " + root.ownerToken)
+                request.send()
+            }
+            root.roomCode = ""
+            root.ownerToken = ""
+        }
     }
 
     Component.onCompleted: if (root.link.length > 0) call.join(root.link)
@@ -1424,7 +1485,7 @@ ApplicationWindow {
 
                 Label {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "ratcast"
+                    text: "Bazzar spectate"
                     font.pixelSize: 32
                     font.bold: true
                 }
@@ -1557,13 +1618,13 @@ ApplicationWindow {
                             text: qsTr("Make a room")
                             icon.source: "icons/plus.svg"
                             highlighted: true
-                            onClicked: call.create()
+                            onClicked: root.openNumberedRoom("")
                         }
                         Button {
                             id: joinByLink
                             Layout.fillWidth: true
                             Layout.preferredWidth: 1
-                            text: qsTr("Join by link")
+                            text: qsTr("Join by room code")
                             icon.source: "icons/log-in.svg"
                             checkable: true
                             checked: startColumn.linkOpen
@@ -1582,8 +1643,8 @@ ApplicationWindow {
                         TextField {
                             id: linkField
                             Layout.fillWidth: true
-                            placeholderText: qsTr("A room's link")
-                            onAccepted: if (text.trim().length > 0) root.openLink(text.trim())
+                            placeholderText: qsTr("Room code")
+                            onAccepted: if (text.trim().length > 0) root.openNumberedRoom(text.trim())
                             Keys.onEscapePressed: startColumn.linkOpen = false
                         }
                         ToolButton {
@@ -1591,7 +1652,7 @@ ApplicationWindow {
                             icon.source: "icons/log-in.svg"
                             highlighted: true
                             enabled: linkField.text.trim().length > 0
-                            onClicked: root.openLink(linkField.text.trim())
+                            onClicked: root.openNumberedRoom(linkField.text.trim())
                             ToolTip.visible: hovered
                             ToolTip.text: qsTr("Join")
                             ToolTip.delay: 300
@@ -1610,7 +1671,7 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
                         wrapMode: Text.Wrap
-                        text: call.notice
+                        text: root.roomError || call.notice
                         color: Material.color(Material.Orange)
                         visible: text.length > 0
                     }
@@ -1801,7 +1862,7 @@ ApplicationWindow {
 
                             Label {
                                 Layout.fillWidth: true
-                                text: invite.link.replace(/^https:\/\//, "")
+                                text: root.roomCode || invite.link.replace(/^https:\/\//, "")
                                 textFormat: Text.PlainText
                                 elide: Text.ElideRight
                                 font.pixelSize: 12
@@ -1825,11 +1886,11 @@ ApplicationWindow {
                         }
                         Button {
                             Layout.fillWidth: true
-                            text: invite.copied ? qsTr("Copied") : qsTr("Copy the link")
+                            text: invite.copied ? qsTr("Copied") : qsTr("Copy invitation")
                             icon.source: invite.copied ? "icons/check.svg" : "icons/copy.svg"
                             highlighted: true
                             onClicked: {
-                                call.copy(invite.link)
+                                call.copy(root.roomCode || invite.link)
                                 invite.copied = true
                                 copiedShown.restart()
                             }
@@ -1906,7 +1967,7 @@ ApplicationWindow {
                                     icon.source: "icons/copy.svg"
                                     onClicked: call.copy(modelData)
                                     ToolTip.visible: hovered
-                                    ToolTip.text: qsTr("Copy the link")
+                                    ToolTip.text: qsTr("Copy invitation")
                                 }
                             }
                         }
@@ -2164,7 +2225,7 @@ ApplicationWindow {
                 Label {
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: call.notice
+                    text: root.roomError || call.notice
                     color: Material.color(Material.Orange)
                     visible: text.length > 0
                 }
