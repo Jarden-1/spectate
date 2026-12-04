@@ -363,8 +363,15 @@ int main(int argc, char* argv[]) {
         SpectateMouseActivation mouse_activation(room, overlays[0].handle, overlays[1].handle);
         qApp->installNativeEventFilter(&mouse_activation);
         const auto arrow = spectate_arrow(room->devicePixelRatio());
-        for (const auto& surface : overlays)
-            if (surface.window) surface.window->setCursor(arrow);
+        const auto set_surface_cursor = [overlays](const QCursor& cursor) {
+            for (const auto& surface : overlays) {
+                if (!surface.window) continue;
+                // Qt Quick follows the hovered item's cursor, including child overrides for text and grips.
+                surface.window->contentItem()->setCursor(cursor);
+                surface.window->setCursor(cursor);
+            }
+        };
+        set_surface_cursor(arrow);
         BOOL animations = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
             room->setProperty("motionEnabled", animations != FALSE);
@@ -374,7 +381,7 @@ int main(int argc, char* argv[]) {
         QTimer place_after_resize;
         place_after_resize.setSingleShot(true);
         bool placement_dirty = true;
-        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, closing = false,
+        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, set_surface_cursor, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
                             capture_revision = 0, game_cursor = HCURSOR{}, previous_cursor = POINT{},
                             pointer_states = std::array<bool, 3>{}]() mutable {
@@ -419,9 +426,7 @@ int main(int argc, char* argv[]) {
                         if (icon.hbmMask) DeleteObject(icon.hbmMask);
                         if (icon.hbmColor) DeleteObject(icon.hbmColor);
                         if (!image.isNull()) {
-                            const QCursor native(QPixmap::fromImage(image), int(icon.xHotspot), int(icon.yHotspot));
-                            for (const auto& surface : overlays)
-                                if (surface.window) surface.window->setCursor(native);
+                            set_surface_cursor(QCursor(QPixmap::fromImage(image), int(icon.xHotspot), int(icon.yHotspot)));
                         }
                     }
                 }
@@ -505,17 +510,17 @@ int main(int argc, char* argv[]) {
                 if (hosting && !room->property("settingsOpen").toBool()) point.y = available.top;
                 return point;
             });
-            place(overlays[1], [&](LONG width, LONG) {
-                const auto point = overlays[1].window->property("dockPoint").toPointF();
-                return POINT{available.left + std::lround(pixels * point.x()) - width,
-                             available.top + std::lround(height * point.y())};
-            });
+            const auto place_dock = [&](const Overlay& surface) {
+                if (!surface.window) return;
+                const auto point = surface.window->property("dockPoint").toPointF();
+                place(surface, [&](LONG width, LONG window_height) {
+                    return POINT{available.left + std::lround(std::max(0.0, pixels - width) * point.x()),
+                                 available.top + std::lround(std::max(0L, height - window_height) * point.y())};
+                });
+            };
+            place_dock(overlays[1]);
             place(overlays[2], center);
-            place(overlays[3], [&](LONG, LONG window_height) {
-                const auto point = overlays[3].window->property("dockPoint").toPointF();
-                return POINT{available.left + std::lround(pixels * point.x()),
-                             available.top + std::lround(height * point.y()) - window_height};
-            });
+            place_dock(overlays[3]);
             place(overlays[4], [&](LONG width, LONG window_height) {
                 POINT point = center(width, window_height);
                 if (room->property("chatVisible").toBool())
@@ -531,6 +536,8 @@ int main(int argc, char* argv[]) {
         };
         QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
         QObject::connect(&place_after_resize, &QTimer::timeout, room, [&] { synchronize(); });
+        QObject::connect(room, SIGNAL(placementRevisionChanged()), &place_after_resize, SLOT(start()),
+                         Qt::QueuedConnection);
         const auto schedule_placement = [&] {
             placement_dirty = true;
             if (!place_after_resize.isActive()) place_after_resize.start(0);
