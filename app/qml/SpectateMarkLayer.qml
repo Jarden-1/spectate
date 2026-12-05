@@ -458,25 +458,37 @@ Item {
                             }
                         }
                         Rectangle {
+                            id: healthBar
+                            objectName: "monsterHealthBar"
+                            readonly property int capWidth: 17
                             Layout.fillWidth: true
                             Layout.preferredHeight: 23
                             visible: monsterBoard.encounter?.health > 0
                             radius: 4
-                            border.color: "#9bb376"
-                            gradient: Gradient {
-                                GradientStop { position: 0; color: "#375b36" }
-                                GradientStop { position: 1; color: "#203c26" }
-                            }
-                            Image {
+                            border.color: "#80572c"
+                            color: "#2a2115"
+                            Rectangle {
+                                objectName: "monsterHealthTrack"
                                 anchors.fill: parent
-                                anchors.margins: 1
-                                source: overlay.cardArt["health-fill"] || ""
-                            }
-                            Image {
-                                anchors.fill: parent
-                                anchors.margins: 1
-                                source: overlay.cardArt["health-gloss"] || ""
-                                opacity: .16
+                                // Tuck the fill beneath the inner edge of each cap.
+                                anchors.leftMargin: healthBar.capWidth - 4
+                                anchors.rightMargin: healthBar.capWidth - 4
+                                anchors.topMargin: 3
+                                anchors.bottomMargin: 3
+                                clip: true
+                                gradient: Gradient {
+                                    GradientStop { position: 0; color: "#375b36" }
+                                    GradientStop { position: 1; color: "#203c26" }
+                                }
+                                Image {
+                                    anchors.fill: parent
+                                    source: overlay.cardArt["health-fill"] || ""
+                                }
+                                Image {
+                                    anchors.fill: parent
+                                    source: overlay.cardArt["health-gloss"] || ""
+                                    opacity: .16
+                                }
                             }
                             Repeater {
                                 model: 2
@@ -485,7 +497,7 @@ Item {
                                     anchors.top: parent.top
                                     anchors.bottom: parent.bottom
                                     x: index === 0 ? 0 : parent.width - width
-                                    width: 17
+                                    width: healthBar.capWidth
                                     mirror: index === 1
                                     source: overlay.cardArt["health-end"] || ""
                                 }
