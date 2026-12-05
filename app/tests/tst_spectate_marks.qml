@@ -130,6 +130,8 @@ Rectangle {
             verify(progression.includes('<font color="#FFD700">40</font>'))
             verify(progression.includes('<font color="#00FFFF">50</font>'))
             compare((progression.match(/»/g) || []).length, 3)
+            compare(note.nativeEffect("第二行</COLOR>"), "第二行")
+            compare(note.nativeEffect("<color=#FFD700>40"), '<font color="#FFD700">40</font>')
             compare(note.passiveLines[0], "暴击时装填此物品")
             const localIcon = Qt.resolvedUrl("../qml/icons/info.svg").toString()
             layer.cardArt = ({ "rage": localIcon, "hero/karnok": localIcon })

@@ -107,11 +107,19 @@ Item {
             crit: "◎", criticalhit: "◎", shield: "◇", heal: "✚", health: "✚", slow: "◴", freeze: "❄", charge: "ϟ" }
         const iconColors = { damage: "#ff735b", critchance: "#ff735b", crit: "#ff735b", criticalhit: "#ff735b",
             haste: "#59ded2", cooldown: "#59ded2", flying: "#ffdb65", fly: "#ffdb65", ammo: "#ffad58", rage: "#ff659e" }
-        if (!/<(?:color=|sprite\s+)/i.test(value)) return formatEffect(value)
-        return value.split(/(<[^<>]+>)/g).map(part => {
+        if (!/<(?:\/?color\b|sprite\s+)/i.test(value)) return formatEffect(value)
+        let colorDepth = 0
+        const html = value.split(/(<[^<>]+>)/g).map(part => {
             const color = /^<color=(#[a-f0-9]{6})>$/i.exec(part)
-            if (color) return '<font color="' + color[1] + '">'
-            if (/^<\/color>$/i.test(part)) return "</font>"
+            if (color) {
+                ++colorDepth
+                return '<font color="' + color[1] + '">'
+            }
+            if (/^<\/color\s*>$/i.test(part)) {
+                if (colorDepth === 0) return ""
+                --colorDepth
+                return "</font>"
+            }
             const sprite = /^<sprite\s+name\s*=\s*["']?([a-z0-9_-]{1,48})["']?\s*\/?>$/i.exec(part)
             if (sprite) {
                 const key = sprite[1].toLowerCase().replace(/[_-]/g, "")
@@ -123,6 +131,7 @@ Item {
             }
             return formatEffect(part)
         }).join("")
+        return html + "</font>".repeat(colorDepth)
     }
 
     function legacyEffect(line) {

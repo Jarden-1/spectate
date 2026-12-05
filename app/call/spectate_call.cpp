@@ -14,12 +14,32 @@
 #include <utility>
 
 #include "librats/util/logger.h"
+#include "ratcast/client/size_adapter.h"
 #ifdef Q_OS_WIN
 #include <tlhelp32.h>
 #include "../../engine/src/windows/graphics_capture.h"
 #endif
 
 namespace ratcast::app {
+
+#ifdef Q_OS_WIN
+namespace {
+
+uint32_t display_refresh_rate(HWND window) {
+    MONITORINFOEXW monitor{};
+    monitor.cbSize = sizeof monitor;
+    DEVMODEW mode{};
+    mode.dmSize = sizeof mode;
+    if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
+                        reinterpret_cast<MONITORINFO*>(&monitor)) &&
+        EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
+        (mode.dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency > 1)
+        return mode.dmDisplayFrequency;
+    return 60;
+}
+
+}  // namespace
+#endif
 
 void CallController::openSpectateRoom(const QString& link, bool host, bool managed) {
     if (state_ != State::Idle) return;
@@ -80,8 +100,14 @@ void CallController::shareGameWindow(const QString& window) {
         config.window = true;
         config.sound = false;
         config.max_lines = 1080;
-        config.video.frame_rate_num = 60;
-        auto source = wgc::capture_window(hwnd, {.monitors = false, .gpu = true});
+        // Keep card text at a stable resolution while the sender adapts bitrate.
+        config.adapt_size = false;
+        config.bitrate_by_size = false;
+        config.video.frame_rate_num = display_refresh_rate(hwnd);
+        config.video.bitrate = bitrate_for_size(1920, config.max_lines, config.video.frame_rate_num,
+                                                config.video.bitrate);
+        auto source =
+            wgc::capture_window(hwnd, {.monitors = false, .gpu = true, .max_frame_rate = 0});
         if (source) {
             share_opened(generation_, config, false,
                          ScreenShareSources{.pictures = std::move(*source)});
