@@ -5,6 +5,7 @@ using System.IO.Compression;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
+using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
@@ -17,39 +18,89 @@ namespace BazzarSpectate.Installer
         private const string LoaderHash = "82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4";
 
         [STAThread]
-        private static void Main()
+        private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
             try
             {
-                var payload = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazzarSpectate");
-                if (!File.Exists(Path.Combine(payload, "BazzarSpectate.dll")) ||
-                    !File.Exists(Path.Combine(payload, "media", "spectate-game-bridge.exe")) ||
-                    !File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazzarSpectateUpdater.exe")))
-                    throw new InvalidOperationException("请先完整解压安装包。");
-
-                var detected = SteamGames().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-                string directory = SelectDirectory(detected);
+                bool unattended = args.Length == 2 && args[0] == "--install-game";
+                if (args.Length != 0 && !unattended) throw new ArgumentException("安装参数无效。");
+                string directory = unattended ? args[1] : SelectDirectory(SteamGames().Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
                 if (directory == null) return;
+                directory = Path.GetFullPath(directory);
                 if (!IsGame(directory))
                     throw new InvalidOperationException("所选目录须包含 TheBazaar.exe 和 TheBazaar_Data。");
-                if (GameProcess.IsRunning())
-                    throw new InvalidOperationException("请先关闭《The Bazaar》，再运行安装程序。");
-
-                var loader = Path.Combine(directory, "BepInEx", "core", "BepInEx.dll");
-                if (!File.Exists(loader))
-                    InstallLoader(directory);
-                var destination = Path.Combine(directory, "BepInEx", "plugins", "BazzarSpectate");
-                CopyDirectory(payload, destination);
-                File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "BazzarSpectateUpdater.exe"),
-                    Path.Combine(directory, "BepInEx", "BazzarSpectateUpdater.exe"), true);
-                MessageBox.Show("安装完成。照常启动游戏，然后在主菜单打开「菜单 → 观战」。",
-                                Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                Install(directory);
+                if (!unattended)
+                    MessageBox.Show("安装完成。照常启动游戏，然后在主菜单打开「菜单 → 观战」。",
+                                    Product, MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception error)
             {
-                MessageBox.Show(error.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (args.Length == 0) MessageBox.Show(error.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                else Console.Error.WriteLine(error.Message);
                 Environment.ExitCode = 1;
+            }
+        }
+
+        private static void Install(string game)
+        {
+            string package = AppDomain.CurrentDomain.BaseDirectory;
+            string loader = Path.Combine(game, "BepInEx");
+            string target = Path.Combine(loader, "plugins", "BazzarSpectate");
+            string manifest = Path.Combine(package, "package-manifest.txt");
+            if (!File.Exists(manifest)) throw new IOException("请先完整解压安装包。");
+
+            using (var operation = new Mutex(false, PluginInstall.UpdateMutex))
+            {
+                try
+                {
+                    if (!operation.WaitOne(0)) throw new IOException("另一个观战安装或更新正在运行。");
+                }
+                catch (AbandonedMutexException) { }
+
+                if (PluginInstall.InUse(target)) throw new IOException("请先关闭《The Bazaar》和观战，再运行安装程序。");
+                string work = Path.Combine(game, ".sp-" + Path.GetRandomFileName());
+                string staged = Path.Combine(work, "next");
+                string previous = Path.Combine(work, "previous");
+                bool committed = false;
+                try
+                {
+                    using (var reader = File.OpenText(manifest))
+                    {
+                        string version = reader.ReadLine();
+                        Version offered = PluginInstall.ParseVersion(version, "安装包版本无效。");
+                        PluginInstall.EnsureNotOlder(target, offered);
+                        var files = PluginInstall.ReadFiles(reader);
+                        if (!files.ContainsKey("media/" + PluginInstall.UpdaterFile) ||
+                            !files.ContainsKey("media/spectate-game-bridge.exe"))
+                            throw new IOException("完整安装包缺少观战助手或更新器。");
+                        PluginInstall.StageLocal(Path.Combine(package, "BazzarSpectate"), staged, version, files);
+                    }
+                    if (!File.Exists(Path.Combine(loader, "core", "BepInEx.dll"))) InstallLoader(game);
+                    Directory.CreateDirectory(Path.GetDirectoryName(target));
+                    if (PluginInstall.InUse(target)) throw new IOException("游戏已启动，安装已取消。");
+                    string updater = Path.Combine(loader, PluginInstall.UpdaterFile);
+                    string nextUpdater = Path.Combine(work, PluginInstall.UpdaterFile);
+                    File.Copy(Path.Combine(staged, "media", PluginInstall.UpdaterFile), nextUpdater);
+                    PluginInstall.Replace(target, staged, previous, () =>
+                    {
+                        if (File.Exists(updater)) File.Replace(nextUpdater, updater, null);
+                        else File.Move(nextUpdater, updater);
+                    });
+                    committed = true;
+                }
+                finally
+                {
+                    // Retain the previous copy if a second I/O failure interrupted rollback.
+                    if ((committed || !Directory.Exists(previous)) && Directory.Exists(work))
+                    {
+                        try { Directory.Delete(work, true); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    operation.ReleaseMutex();
+                }
             }
         }
 

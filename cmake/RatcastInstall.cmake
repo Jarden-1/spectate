@@ -51,16 +51,21 @@ function(ratcast_install_runtime)
         endif()
     endforeach()
 
+    # The CRT may be installed with Visual Studio but absent from PATH or the
+    # build directory. Use the same redistributable for scanning and install.
+    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
+    include(InstallRequiredSystemLibraries)
+    foreach(runtime IN LISTS CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+        get_filename_component(runtime_directory "${runtime}" DIRECTORY)
+        list(APPEND directories "${runtime_directory}")
+    endforeach()
+    list(REMOVE_DUPLICATES directories)
+
     # DLL names are matched in lowercase; paths as they are.
     install(RUNTIME_DEPENDENCY_SET ratcast_runtime
         DESTINATION "${CMAKE_INSTALL_BINDIR}"
         PRE_EXCLUDE_REGEXES "^api-ms-" "^ext-ms-" "^qt6"
         POST_EXCLUDE_REGEXES "^[A-Za-z]:[/\\\\][Ww][Ii][Nn][Dd][Oo][Ww][Ss][/\\\\]"
         DIRECTORIES ${directories})
-
-    # MSVC's C++ runtime beside the programs; the universal CRT is Windows'
-    # own since Windows 10.
-    set(CMAKE_INSTALL_SYSTEM_RUNTIME_DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    set(CMAKE_INSTALL_UCRT_LIBRARIES OFF)
-    include(InstallRequiredSystemLibraries)
 endfunction()

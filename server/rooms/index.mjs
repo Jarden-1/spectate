@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { createServer } from 'node:http';
+import { pathToFileURL } from 'node:url';
 import { annotationState, annotations, clearAnnotations, closeAnnotations } from './annotations.mjs';
 
 const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -7,8 +8,6 @@ const maxRooms = 256;
 const maxPeople = 4;
 const roomLifetimeMs = 12 * 60 * 60 * 1000;
 const memberLeaseMs = 35_000;
-const mediaEndpoint = process.env.SPECTATE_MEDIA_ENDPOINT ?? '127.0.0.1:7700';
-const rooms = new Map();
 
 function reply(response, status, data) {
     response.writeHead(status, {
@@ -43,7 +42,7 @@ function validPeer(peer) {
     return typeof peer === 'string' && /^[a-f0-9]{64}$/.test(peer);
 }
 
-function cleanup(now) {
+function cleanup(rooms, now) {
     for (const [code, room] of rooms) {
         if (room.expiresAt <= now || room.owner.expiresAt <= now) {
             closeAnnotations(room.annotations);
@@ -72,7 +71,7 @@ function newMember(key, now, color = 0) {
     return { key, token: randomBytes(32).toString('base64url'), expiresAt: now + memberLeaseMs, peer: '', color };
 }
 
-function createRoom(body, response, now) {
+function createRoom(body, response, now, rooms, mediaEndpoint) {
     if (!validClient(body.clientKey)) return reply(response, 426, { error: 'update' });
     if (!validLimit(body.limit)) return reply(response, 400, { error: 'invalid_limit' });
     if (rooms.size >= maxRooms) return reply(response, 503, { error: 'unavailable' });
@@ -108,15 +107,15 @@ function joinRoom(room, body, response, now) {
     return reply(response, 200, { link: room.link, token: member.token, ...snapshot(room) });
 }
 
-async function handle(request, response) {
+async function handle(request, response, rooms, mediaEndpoint, clock) {
     const method = request.method;
     const url = new URL(request.url, 'http://localhost');
     const body = method === 'POST' ? await readBody(request, url.pathname.endsWith('/annotations') ? 64 * 1024 : 4096) : {};
     if (!body) return reply(response, 400, { error: 'invalid_request' });
-    const now = Date.now();
-    cleanup(now);
+    const now = clock();
+    cleanup(rooms, now);
     if (method === 'GET' && request.url === '/health') return reply(response, 200, { status: 'ok' });
-    if (method === 'POST' && request.url === '/rooms') return createRoom(body, response, now);
+    if (method === 'POST' && request.url === '/rooms') return createRoom(body, response, now, rooms, mediaEndpoint);
 
     const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|annotations|members\/[a-f0-9]{64}))?$/.exec(url.pathname);
     const room = path && rooms.get(path[1]);
@@ -171,13 +170,18 @@ async function handle(request, response) {
     return reply(response, 404, { error: 'not_found' });
 }
 
-const server = createServer((request, response) => {
-    handle(request, response).catch(() => {
-        if (!response.headersSent && !response.destroyed)
-            reply(response, 400, { error: 'invalid_request' });
+export function createRoomServer({
+    mediaEndpoint = process.env.SPECTATE_MEDIA_ENDPOINT ?? '127.0.0.1:7700',
+    clock = Date.now,
+} = {}) {
+    const rooms = new Map();
+    return createServer((request, response) => {
+        handle(request, response, rooms, mediaEndpoint, clock).catch(() => {
+            if (!response.headersSent && !response.destroyed)
+                reply(response, 400, { error: 'invalid_request' });
+        });
     });
-});
+}
 
-server.listen(Number(process.env.SPECTATE_ROOM_PORT ?? 8790), '127.0.0.1');
-
-export { server };
+if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url)
+    createRoomServer().listen(Number(process.env.SPECTATE_ROOM_PORT ?? 8790), '127.0.0.1');

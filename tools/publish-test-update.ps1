@@ -1,5 +1,6 @@
 param(
-    [Parameter(Mandatory)] [string] $ChannelPath
+    [Parameter(Mandatory)] [string] $ChannelPath,
+    [switch] $VerifyDownload
 )
 
 $ErrorActionPreference = 'Stop'
@@ -8,6 +9,52 @@ $stage = (Resolve-Path -LiteralPath (Join-Path $repo 'out/game-mod/BazzarSpectat
 $version = (Get-Content -LiteralPath (Join-Path $stage 'test-version.txt') -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+-dev\.\d+$') { throw 'The staged test version is invalid.' }
 $release = [version] ($version.Replace('-dev.', '.'))
+$entries = @(Get-Content -LiteralPath (Join-Path (Split-Path -Parent $stage) 'package-manifest.txt'))
+if ($entries[0] -cne $version) { throw 'The package manifest version differs from the staged installation.' }
+$actual = @($version) + @(Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object FullName | ForEach-Object {
+    $relative = $_.FullName.Substring($stage.Length + 1).Replace('\', '/')
+    $hash = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+    "$hash`t$relative"
+})
+if (Compare-Object $entries $actual -SyncWindow 0) { throw 'Staged files differ from the package manifest.' }
+
+if ($VerifyDownload) {
+    $page = Get-Content -LiteralPath (Join-Path $repo 'website/spectate/index.html') -Raw
+    if (!$page.Contains('<span class="version">' + $version + '</span>')) {
+        throw 'The download page version differs from the package manifest.'
+    }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $repo 'out/Bazzar-spectate-Windows-x64.zip'))
+    try {
+        $zipFiles = @{}
+        foreach ($entry in $zip.Entries) {
+            if (!$entry.Name) { continue }
+            $key = $entry.FullName.Replace('\', '/')
+            if ($zipFiles.ContainsKey($key)) { throw "Duplicate ZIP entry: $key" }
+            $zipFiles[$key] = $entry
+        }
+        if (!$zipFiles.ContainsKey('Install Bazzar spectate.exe') -or !$zipFiles.ContainsKey('package-manifest.txt') -or
+            @($zipFiles.Keys -like 'BazzarSpectate/*').Count -ne ($entries.Count - 1)) {
+            throw 'The download ZIP is incomplete or contains extra plugin files.'
+        }
+        $manifestReader = [IO.StreamReader]::new($zipFiles['package-manifest.txt'].Open())
+        try { $zipManifest = @($manifestReader.ReadToEnd().TrimEnd() -split '\r?\n') }
+        finally { $manifestReader.Dispose() }
+        if (Compare-Object $entries $zipManifest -SyncWindow 0) { throw 'The ZIP manifest differs from the staged package.' }
+        $sha = [Security.Cryptography.SHA256]::Create()
+        try {
+            foreach ($row in ($entries | Select-Object -Skip 1)) {
+                $expected, $relative = $row -split "`t", 2
+                $entry = $zipFiles["BazzarSpectate/$relative"]
+                if (!$entry) { throw "Missing ZIP entry: $relative" }
+                $stream = $entry.Open()
+                try { $hash = [BitConverter]::ToString($sha.ComputeHash($stream)).Replace('-', '').ToLowerInvariant() }
+                finally { $stream.Dispose() }
+                if ($hash -cne $expected) { throw "ZIP hash mismatch: $relative" }
+            }
+        } finally { $sha.Dispose() }
+    } finally { $zip.Dispose() }
+}
 
 $channel = [IO.Path]::GetFullPath($ChannelPath)
 if ($channel.Equals($stage, 'OrdinalIgnoreCase') -or
@@ -29,19 +76,20 @@ if (Test-Path -LiteralPath $manifest) {
 $objects = Join-Path $channel 'objects'
 New-Item -ItemType Directory -Path $objects -Force | Out-Null
 
-$entries = @($version) + @(Get-ChildItem -LiteralPath $stage -File -Recurse | Sort-Object FullName | ForEach-Object {
-    $file = $_
-    $relative = $file.FullName.Substring($stage.Length + 1).Replace('\', '/')
-    $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+foreach ($row in ($entries | Select-Object -Skip 1)) {
+    $hash, $relative = $row -split "`t", 2
     $object = Join-Path $objects $hash
-    if (!(Test-Path -LiteralPath $object)) {
+    if (Test-Path -LiteralPath $object) {
+        if ((Get-FileHash -LiteralPath $object -Algorithm SHA256).Hash -ne $hash) {
+            throw "A channel object has the wrong hash: $hash"
+        }
+    } else {
         $partial = "$object.$([Guid]::NewGuid().ToString('N')).pending"
-        Copy-Item -LiteralPath $file.FullName -Destination $partial
+        Copy-Item -LiteralPath (Join-Path $stage $relative) -Destination $partial
         try { [IO.File]::Move($partial, $object) }
         finally { if (Test-Path -LiteralPath $partial) { Remove-Item -LiteralPath $partial } }
     }
-    "$hash`t$relative"
-})
+}
 
 if ($prior -and $published -eq $release -and (Compare-Object $prior $entries -SyncWindow 0)) {
     throw 'Increment -TestVersion before publishing a different build.'
