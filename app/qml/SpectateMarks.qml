@@ -106,7 +106,7 @@ Item {
                     cardSnapshots = cardSnapshots.concat([snapshot]).slice(-20)
                 }
                 for (const event of packet.events) {
-                    if (!allowed(event)) continue
+                    if (event.color === localColor || !allowed(event)) continue
                     const member = memberName(event.peer)
                     const key = event.peer + "/" + event.stroke
                     event.label = recentStrokes.includes(key) ? "" : (member || (event.color === 0 ? "房主" : "观众"))
@@ -132,12 +132,14 @@ Item {
     function sendMark(kind, frame, points, stroke) {
         const stamp = Date.now()
         if (!ready || (!hosting && !guestsEnabled) || frame <= 0 || !points.length ||
-                stamp - lastSend < 55) return
+                stamp - lastSend < 55) return false
         lastSend = stamp
         request("POST", "", { kind, frame, points, stroke })
-        const item = { local: true, color: localColor, kind, points, label: "",
-            until: stamp + (kind === "point" ? 1850 : 430) }
-        visibleMarks = visibleMarks.concat([item]).slice(-64)
+        if (kind === "point") {
+            const item = { local: true, color: localColor, kind, points, label: "", until: stamp + 1850 }
+            visibleMarks = visibleMarks.concat([item]).slice(-64)
+        }
+        return true
     }
 
     function sendCards(snapshot) {
@@ -181,11 +183,13 @@ Item {
                 waiting.push(mark)
                 continue
             }
-            if (frame - mark.frame > (hosting ? 440 : 320)) {
+            const latestLayout = cardSnapshots[cardSnapshots.length - 1]
+            const sameLayout = latestLayout && layoutSince <= mark.frame && Math.abs(frame - latestLayout.frame) < 1450
+            if (frame - mark.frame > (sameLayout ? 1050 : hosting ? 440 : 320)) {
                 ++discarded
                 continue
             }
-            mark.until = now + (mark.kind === "point" ? 1850 : 430)
+            mark.until = now + (mark.kind === "point" ? 1850 : 950)
             next.push(mark)
             ++shown
             delayTotal += now - mark.received + mark.age

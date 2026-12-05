@@ -112,4 +112,18 @@
 
 房主切到虚拟观众时，游戏会退到后台。共享期间仍采集可见物品快照。用显式 JSON 序列化保留完整的物品数组，并用 Windows 性能计数器对齐快照和媒体捕获时间。播放器按当前画面时间匹配并显示说明。
 
-虚拟观众接收正式共享流，使用 Qt 观看界面。普通观众在游戏中加入后使用 Unity 观看面板。界面统一另列 SP-091。
+`0.3.0-dev.22` 将普通观众与虚拟观众接到同一个游戏内 Qt 播放器。普通观众从 Unity 菜单输入房间号，虚拟观众从房主设置加入。两边共用控制条、聊天、成员和设置。虚拟观众额外提供「切回房主」，隐藏视角后继续留在房间。播放器和互动层沿用 Windows 采集排除。
+
+按住左键拖动时，本地即时画出亮芯光线，松开后短暂停留再淡出。坐标按房间事件的频率限制分批发送，接收端按共享帧和画面布局筛选过期轨迹。[PowerPoint Live 激光指示](https://support.microsoft.com/en-us/teams/meetings/laser-point-or-draw-on-powerpoint-slides-in-microsoft-teams-meetings) · [tldraw 临时轨迹](https://tldraw.dev/sdk-features/scribble)
+
+观众鼠标在画面上由播放层绘制。悬停说明固定在对应物品旁，用独立标题、品质边缘和按段换行展示当前局的效果。仅对已识别的效果词着色，所有文本来自游戏当前物品数据。[BazaarPlusPlus 游戏内设计](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/master/design/README.md#in-game)
+
+## 9. 品质变化、附魔和物品信息
+
+视图先显示当前物品的品质和对局实效，再显示各品质间确实发生变化的效果或冷却。相同句式中只有一个数值变化时，用同一行呈现数值序列并标出当前品质。某品质才有的效果单独列出并标明适用品质。英文副标题来自游戏物品模板，有对应内容时显示。
+
+参照 Bazaar++ 图鉴的实现，房主端用游戏当前版本的模板和物品副本生成各品质的原生说明。持有 Shift 时显示对照，持有 Ctrl 时按行查看附魔及其效果，当前附魔排在首行并带文字标记。放开按键恢复当前对局效果。右侧分辨率或较小窗口放不下全部内容时，鼠标保持在物品上即可滚动提示。[Bazaar++ 分品质提示实现](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Patches/CollectionPanel/CollectionTierTooltipPreview.cs) · [附魔文本渲染](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Game/ItemEnchantPreview/Preview/ItemEnchantPreviewRenderer.cs)
+
+尺寸和类型沿用 CardDetail 的标签布局。所属英雄显示名称，冷却从 Tooltip 属性读取，显示秒数。对照按物品、当前品质、附魔和属性缓存，分批计算，随已有物品快照发送。无法生成对照时，观众仍能查看当前对局效果。旧版房主发送的快照也可以正常显示。[Bazaar++ CardDetail 组件](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/packages/ui/src/game/CardDetail.tsx)
+
+复核逐项记录在 [问题记录](SPECTATE-ISSUES.md)。双向激光笔按房主、画线观众和第二位观众三个身份跟踪，区分服务器转发、播放器渲染和实机画面。

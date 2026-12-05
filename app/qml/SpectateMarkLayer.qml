@@ -1,13 +1,16 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Shapes
 
 Item {
-    id: layer
+    id: overlay
     required property rect videoRect
     required property var marks
     required property var frameNow
     required property bool drawing
     property bool canInspect: false
+    property bool showViewerPointer: false
+    property int inspectionModifier: 0
     property point cursor: Qt.point(-1, -1)
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
     readonly property point pointed: normalized(cursor.x, cursor.y)
@@ -15,10 +18,11 @@ Item {
     property point lastCursor: Qt.point(-1, -1)
     property double movedAt: 0
     property var points: []
+    property var localTrail: []
+    readonly property bool hasLocalTrail: localTrail.length > 1
     property bool dragging: false
     property bool moved: false
     property double stroke: 0
-    property double sentAt: 0
     readonly property color laserColor: "#ff674e"
 
     function normalized(x, y) {
@@ -33,62 +37,98 @@ Item {
     function addPoint(x, y) {
         const point = normalized(x, y)
         if (!inside(point)) {
+            flushTrail()
             points = []
+            localTrail = []
             return
         }
-        const previous = points.length ? points[points.length - 1] : null
-        if (previous && Math.hypot(point.x - previous[0], point.y - previous[1]) < .005) return
-        points = points.concat([[point.x, point.y]]).slice(-12)
+        const previous = localTrail[localTrail.length - 1]
+        if (previous && Math.hypot((point.x - previous[0]) * videoRect.width,
+                (point.y - previous[1]) * videoRect.height) < 2) return
+        const next = [point.x, point.y]
+        localTrail = localTrail.concat([next]).slice(-96)
+        points = points.length < 12 ? points.concat([next]) : points.slice(0, -1).concat([next])
     }
 
-    function trail(eager) {
-        const now = Date.now()
-        if (points.length < 2 || now - sentAt < (eager ? 56 : 80)) return
-        marks.sendMark("trail", frameNow(), points, stroke)
-        sentAt = now
-        points = [points[points.length - 1]]
+    function flushTrail() {
+        if (points.length > 1 && marks.sendMark("trail", frameNow(), points, stroke))
+            points = [points[points.length - 1]]
+    }
+
+    function finishTrail() {
+        if (!dragging) return
+        dragging = false
+        if (moved) {
+            flushTrail()
+            if (points.length > 1) relayTrail.restart()
+        } else if (points.length) {
+            marks.sendMark("point", frameNow(), points, stroke)
+            points = []
+        }
+        fadeTrail.restart()
     }
 
     onDrawingChanged: if (!drawing) {
-        points = []
-        dragging = false
+        finishTrail()
     } else inspectedCard = null
+    Timer {
+        id: relayTrail
+        interval: 80
+        onTriggered: {
+            overlay.flushTrail()
+            if (!overlay.dragging) overlay.points = []
+        }
+    }
+    Timer { id: fadeTrail; interval: 720; onTriggered: localInk.opacity = 0 }
     onCanInspectChanged: if (!canInspect) inspectedCard = null
     onCursorChanged: {
         if (Math.hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) >= 3) {
             lastCursor = cursor
             movedAt = Date.now()
-            inspectedCard = null
+            const hovered = normalized(cursor.x, cursor.y)
+            if (inspectedCard && marks.cardAt(hovered, frameNow())?.id !== inspectedCard.id)
+                inspectedCard = null
         }
     }
     Timer {
         interval: 75
         repeat: true
-        running: layer.canInspect && !layer.drawing && layer.inside(layer.pointed)
+        running: overlay.canInspect && !overlay.drawing && overlay.inside(overlay.pointed)
         onTriggered: {
-            if (Date.now() - layer.movedAt < 230) return
-            layer.inspectedCard = layer.marks.cardAt(layer.pointed, layer.frameNow())
+            if (Date.now() - overlay.movedAt < 230) return
+            overlay.inspectedCard = overlay.marks.cardAt(overlay.pointed, overlay.frameNow())
         }
-        onRunningChanged: if (!running) layer.inspectedCard = null
+        onRunningChanged: if (!running) overlay.inspectedCard = null
     }
 
     Item {
-        x: layer.videoRect.x
-        y: layer.videoRect.y
-        width: layer.videoRect.width
-        height: layer.videoRect.height
+        x: overlay.videoRect.x
+        y: overlay.videoRect.y
+        width: overlay.videoRect.width
+        height: overlay.videoRect.height
         clip: true
+        LaserTrace {
+            id: localInk
+            anchors.fill: parent
+            points: overlay.localTrail
+            ink: overlay.laserColor
+            onOpacityChanged: if (opacity === 0) overlay.localTrail = []
+            Behavior on opacity {
+                enabled: !overlay.dragging
+                NumberAnimation { duration: 340; easing.type: Easing.OutQuad }
+            }
+        }
         Repeater {
-            model: layer.marks.visibleMarks
+            model: overlay.marks.visibleMarks
             delegate: Item {
                 id: event
                 required property var modelData
                 readonly property var points: modelData.points
-                readonly property color ink: layer.marks?.colors[modelData.color] || "#ffbe62"
+                readonly property color ink: overlay.marks?.colors[modelData.color] || "#ffbe62"
                 readonly property bool dot: modelData.kind === "point"
                 readonly property var tip: points[points.length - 1]
                 anchors.fill: parent
-                opacity: Math.max(0, Math.min(1, (modelData.until - (layer.marks?.now || modelData.until)) / (dot ? 400 : 350)))
+                opacity: Math.max(0, Math.min(1, (modelData.until - (overlay.marks?.now || modelData.until)) / (dot ? 400 : 340)))
                 Rectangle {
                     visible: event.dot
                     x: event.tip[0] * event.width - width / 2
@@ -100,23 +140,10 @@ Item {
                     border.width: 2
                     border.color: event.ink
                 }
-                Repeater {
-                    model: event.dot ? 0 : Math.max(0, event.points.length - 1)
-                    delegate: Rectangle {
-                        required property int index
-                        readonly property var first: event.points[index]
-                        readonly property var second: event.points[index + 1]
-                        readonly property real dx: (second[0] - first[0]) * event.width
-                        readonly property real dy: (second[1] - first[1]) * event.height
-                        x: first[0] * event.width
-                        y: first[1] * event.height - height / 2
-                        width: Math.hypot(dx, dy) + 2
-                        height: 3
-                        radius: 1.5
-                        color: event.ink
-                        transformOrigin: Item.Left
-                        rotation: Math.atan2(dy, dx) * 180 / Math.PI
-                    }
+                LaserTrace {
+                    anchors.fill: parent
+                    points: event.dot ? [] : event.points
+                    ink: event.ink
                 }
                 Label {
                     visible: event.modelData.label.length > 0
@@ -133,13 +160,38 @@ Item {
         }
     }
 
+    component LaserTrace: Shape {
+        id: trace
+        required property var points
+        required property color ink
+        readonly property string route: points.length > 1
+            ? "M " + points.map(p => `${(p[0] * width).toFixed(1)},${(p[1] * height).toFixed(1)}`).join(" L ") : ""
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeWidth: 6
+            strokeColor: Qt.alpha(trace.ink, .26)
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: trace.route }
+        }
+        ShapePath {
+            strokeWidth: 2.4
+            strokeColor: Qt.lighter(trace.ink, 1.35)
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: trace.route }
+        }
+    }
+
     Item {
-        x: layer.videoRect.x
-        y: layer.videoRect.y
-        width: layer.videoRect.width
-        height: layer.videoRect.height
+        x: overlay.videoRect.x
+        y: overlay.videoRect.y
+        width: overlay.videoRect.width
+        height: overlay.videoRect.height
         clip: true
-        visible: layer.drawing && pointer.containsMouse
+        visible: overlay.drawing && pointer.containsMouse
         Rectangle {
             x: pointer.mouseX - width / 2
             y: pointer.mouseY - height / 2
@@ -154,92 +206,341 @@ Item {
                 height: width
                 radius: width / 2
                 color: "#fff5d9"
-                border.color: layer.laserColor
+                border.color: overlay.laserColor
             }
         }
     }
 
     MouseArea {
         id: pointer
-        x: layer.videoRect.x
-        y: layer.videoRect.y
-        width: layer.videoRect.width
-        height: layer.videoRect.height
-        enabled: layer.drawing
+        x: overlay.videoRect.x
+        y: overlay.videoRect.y
+        width: overlay.videoRect.width
+        height: overlay.videoRect.height
+        enabled: overlay.drawing
         hoverEnabled: enabled
         preventStealing: true
         acceptedButtons: Qt.AllButtons
         cursorShape: Qt.BlankCursor
         onPressed: mouse => {
-            layer.points = []
-            layer.stroke = Date.now()
-            layer.moved = false
-            layer.dragging = mouse.button === Qt.LeftButton
-            if (layer.dragging) layer.addPoint(x + mouse.x, y + mouse.y)
+            if (mouse.button !== Qt.LeftButton) return
+            overlay.dragging = true
+            relayTrail.stop()
+            fadeTrail.stop()
+            localInk.opacity = 1
+            overlay.localTrail = []
+            overlay.points = []
+            overlay.stroke = Date.now()
+            overlay.moved = false
+            overlay.addPoint(x + mouse.x, y + mouse.y)
         }
         onPositionChanged: mouse => {
-            if (!layer.dragging) return
-            layer.addPoint(x + mouse.x, y + mouse.y)
-            if (layer.points.length > 1) {
-                layer.moved = true
-                layer.trail(false)
+            if (!overlay.dragging) return
+            overlay.addPoint(x + mouse.x, y + mouse.y)
+            if (overlay.hasLocalTrail) {
+                overlay.moved = true
+                if (!relayTrail.running) {
+                    overlay.flushTrail()
+                    relayTrail.start()
+                }
             }
         }
         onReleased: mouse => {
-            if (mouse.button !== Qt.LeftButton || !layer.dragging) return
-            layer.addPoint(x + mouse.x, y + mouse.y)
-            if (layer.moved) layer.trail(true)
-            else if (layer.points.length) layer.marks.sendMark("point", layer.frameNow(), layer.points, layer.stroke)
-            layer.dragging = false
-            layer.points = []
+            if (mouse.button !== Qt.LeftButton || !overlay.dragging) return
+            overlay.addPoint(x + mouse.x, y + mouse.y)
+            overlay.moved = overlay.moved || overlay.hasLocalTrail
+            overlay.finishTrail()
         }
-        onCanceled: {
-            layer.dragging = false
-            layer.points = []
-        }
+        onCanceled: overlay.finishTrail()
         onWheel: wheel => wheel.accepted = true
     }
 
-    Rectangle {
-        visible: layer.canInspect && !layer.drawing && !!layer.inspectedCard
-        width: Math.min(300, Math.max(1, layer.width - 16))
-        height: note.implicitHeight + 24
-        x: Math.max(8, Math.min(layer.width - width - 8, layer.cursor.x + 16))
-        y: Math.max(8, Math.min(layer.height - height - 8, layer.cursor.y + 20))
-        radius: 6
-        color: "#f225180e"
-        border.color: "#a47343"
+    WheelHandler {
+        enabled: cardNote.visible && cardNote.scrollLimit > 0
+        onWheel: event => cardNote.scrollOffset = Math.min(cardNote.scrollLimit,
+            Math.max(0, cardNote.scrollOffset - event.angleDelta.y / 2))
+    }
+
+    Item {
+        id: cardNote
+        objectName: "spectateCardNote"
+        visible: overlay.canInspect && !overlay.drawing && !!overlay.inspectedCard
+        readonly property var card: overlay.inspectedCard
+        readonly property string cardId: card?.id || ""
+        // CardData.Tier is ETier: Bronze is 0 and Legendary is 4.
+        readonly property int tier: card?.tier ?? 0
+        readonly property color rim: ["#bb7c45", "#bac7df", "#f7c36a", "#97d8ed", "#f0864d"][tier] ?? "#a5784c"
+        readonly property color glint: tier === 3 ? "#e8f8ff" : tier === 4 ? "#ffe29c" : Qt.lighter(rim, 1.28)
+        readonly property color rimShade: tier === 4 ? "#a23928" : Qt.darker(rim, 2.25)
+        readonly property var upgrades: Array.isArray(card?.upgrades) ? card.upgrades.slice(0, 6) : []
+        readonly property var enchants: Array.isArray(card?.enchantments) ? card.enchantments.slice(0, 24) : []
+        readonly property bool showEnchants: overlay.inspectionModifier === 1
+        readonly property bool showUpgrades: overlay.inspectionModifier === 2
+        readonly property string cooldown: typeof card?.cooldown === "string" ? card.cooldown.slice(0, 10) : ""
+        readonly property var chips: [card?.size].concat(Array.isArray(card?.types) ? card.types.slice(0, 6) : [])
+            .filter(label => typeof label === "string" && label.length > 0)
+        readonly property string heroes: (Array.isArray(card?.heroes) ? card.heroes.slice(0, 4) : [])
+            .filter(label => typeof label === "string" && label.length > 0).join(" / ").slice(0, 70)
+        readonly property real scrollLimit: Math.max(0, note.implicitHeight + 24 - height)
+        property real scrollOffset: 0
+        onCardIdChanged: scrollOffset = 0
+        onShowEnchantsChanged: scrollOffset = 0
+        onShowUpgradesChanged: scrollOffset = 0
+        onScrollLimitChanged: scrollOffset = Math.min(scrollLimit, scrollOffset)
+        readonly property real cardLeft: overlay.videoRect.x + (card?.rect[0] ?? 0) * overlay.videoRect.width
+        readonly property real cardRight: cardLeft + (card?.rect[2] ?? 0) * overlay.videoRect.width
+        readonly property real cardTop: overlay.videoRect.y + (card?.rect[1] ?? 0) * overlay.videoRect.height
+        width: Math.min(350, Math.max(1, overlay.width - 16))
+        height: Math.min(note.implicitHeight + 24, Math.max(1, overlay.height - 16))
+        x: Math.max(8, Math.min(overlay.width - width - 8,
+            cardRight + width + 16 < overlay.width ? cardRight + 12 : cardLeft - width - 12))
+        y: Math.max(8, Math.min(overlay.height - height - 8, cardTop))
+        clip: true
+
+        function outline(inset) {
+            const right = width - inset, bottom = height - inset
+            const cut = Math.min(11 - inset, width / 2, height / 2)
+            return `M ${inset + cut},${inset} L ${right - cut},${inset} ${right},${inset + cut} `
+                + `${right},${bottom - cut} ${right - cut},${bottom} ${inset + cut},${bottom} `
+                + `${inset},${bottom - cut} ${inset},${inset + cut} Z`
+        }
+
+        function escaped(text) {
+            return typeof text === "string"
+                ? text.slice(0, 500).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : ""
+        }
+
+        function formatEffect(effect) {
+            const accents = { "伤害": "#ff735b", "暴击率": "#ff735b", "暴击": "#ff735b", "加速": "#59ded2", "冷却时间": "#59ded2",
+                "飞行": "#ffdb65", "弹药": "#ffad58", "装填": "#ffad58", "怒火": "#ff659e", "暴怒": "#ff659e",
+                "治疗": "#a3e86c", "生命值": "#a3e86c" }
+            return escaped(effect).replace(/(?:\d+(?:\.\d+)?%?\s*)?(伤害|暴击率|暴击|加速|冷却时间|飞行|弹药|装填|怒火|暴怒|治疗|生命值)/g,
+                (text, keyword) => '<font color="' + accents[keyword] + '">' + text + '</font>')
+        }
+
+        function formatUpgrade(row) {
+            if (!row || !Array.isArray(row.tiers)) return ""
+            const hasValues = Array.isArray(row.values)
+            const stages = row.tiers.slice(0, 5).map((stage, index) => {
+                if (!Number.isInteger(stage) || stage < 0 || stage > 4) return ""
+                const colors = ["#df9e6e", "#d2dcea", "#ffd768", "#81eaff", "#ff9a67"]
+                const labels = ["青铜", "白银", "黄金", "钻石", "传说"]
+                const value = hasValues ? escaped(row.values[index]) : labels[stage]
+                const highlighted = stage === tier ? '<u><b>' + value + '</b></u>' : value
+                return '<font color="' + colors[stage] + '">' + highlighted + '</font>'
+            }).filter(value => value.length)
+            if (!hasValues) return stages.join(" / ") + "　" + formatEffect(row.before)
+            return formatEffect(row.before) + " " + stages.join(' <font color="#acd0cf">›</font> ')
+                + " " + formatEffect(row.after)
+        }
+
+        Shape {
+            anchors.fill: parent
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeColor: "#251409"
+                strokeWidth: 2
+                fillGradient: LinearGradient {
+                    y2: cardNote.height
+                    GradientStop { position: 0; color: "#f9402a15" }
+                    GradientStop { position: .43; color: "#fa2b1e12" }
+                    GradientStop { position: 1; color: "#fc181008" }
+                }
+                PathSvg { path: cardNote.outline(1) }
+            }
+            ShapePath {
+                strokeColor: cardNote.rimShade
+                strokeWidth: 1
+                fillColor: "transparent"
+                PathSvg { path: cardNote.outline(6) }
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillRule: ShapePath.OddEvenFill
+                fillGradient: LinearGradient {
+                    y2: cardNote.height
+                    GradientStop { position: 0; color: cardNote.glint }
+                    GradientStop { position: .18; color: cardNote.rimShade }
+                    GradientStop { position: .68; color: cardNote.rim }
+                    GradientStop { position: 1; color: cardNote.glint }
+                }
+                PathSvg { path: cardNote.outline(2) + " " + cardNote.outline(cardNote.tier === 3 || cardNote.tier === 4 ? 5 : 3.5) }
+            }
+        }
         Column {
             id: note
-            x: 12
-            y: 12
-            spacing: 6
-            width: parent.width - 24
-            Text {
-                visible: !!layer.inspectedCard
-                width: parent.width
-                text: ["铜", "银", "金", "钻石", "传说"][layer.inspectedCard?.tier] || ""
-                textFormat: Text.PlainText
-                color: "#e6a871"
-                font.pixelSize: 12
-            }
+            x: 16
+            y: 12 - cardNote.scrollOffset
+            spacing: 9
+            width: parent.width - 32
             Text {
                 width: parent.width
-                text: layer.inspectedCard?.name || ""
+                text: cardNote.card?.name || ""
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
-                color: "#ffd19a"
-                font.pixelSize: 17
+                color: "#ffe0b6"
+                style: Text.Outline
+                styleColor: "#170e08"
+                font.pixelSize: 23
                 font.bold: true
             }
             Text {
+                visible: typeof cardNote.card?.subtitle === "string" && cardNote.card.subtitle.length > 0
                 width: parent.width
-                text: layer.inspectedCard?.details || ""
+                text: visible ? cardNote.card.subtitle.slice(0, 100) : ""
                 textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: "#f5dfbf"
-                font.pixelSize: 14
+                elide: Text.ElideRight
+                color: "#e4c6a0"
+                font.pixelSize: 13
+                font.bold: true
             }
+            Item {
+                visible: cardNote.chips.length > 0 || cardNote.heroes.length > 0 || cardNote.cooldown.length > 0
+                width: parent.width
+                height: Math.max(metadata.implicitHeight, cooldownBadge.visible ? cooldownBadge.height : 0)
+                Column {
+                    id: metadata
+                    width: parent.width - (cooldownBadge.visible ? cooldownBadge.width + 12 : 0)
+                    spacing: 5
+                    Flow {
+                        width: parent.width
+                        visible: cardNote.chips.length > 0
+                        spacing: 5
+                        Repeater {
+                            model: cardNote.chips
+                            delegate: Label {
+                                required property string modelData
+                                text: modelData.slice(0, 24)
+                                textFormat: Text.PlainText
+                                color: "#d8d3ee"
+                                font.pixelSize: 12
+                                leftPadding: 6
+                                rightPadding: 6
+                                topPadding: 3
+                                bottomPadding: 3
+                                background: Rectangle { radius: 4; color: "#523c354f" }
+                            }
+                        }
+                    }
+                    Text {
+                        visible: cardNote.heroes.length > 0
+                        width: parent.width
+                        text: cardNote.heroes
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        color: "#e0b781"
+                        font.pixelSize: 12
+                    }
+                }
+                Rectangle {
+                    id: cooldownBadge
+                    visible: cardNote.cooldown.length > 0
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(42, cooldownText.implicitWidth + 14)
+                    height: 32
+                    radius: 16
+                    border.color: cardNote.rim
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#61462d" }
+                        GradientStop { position: .55; color: "#271c15" }
+                        GradientStop { position: 1; color: "#120e12" }
+                    }
+                    Text {
+                        id: cooldownText
+                        anchors.centerIn: parent
+                        text: cardNote.cooldown + " 秒"
+                        color: "#ffe5bf"
+                        font.pixelSize: 14
+                        font.bold: true
+                    }
+                }
+            }
+            Rectangle {
+                visible: !!cardNote.card?.details || cardNote.showEnchants || cardNote.showUpgrades
+                width: parent.width
+                height: 1
+                color: Qt.darker(cardNote.rim, 1.4)
+            }
+            Repeater {
+                model: cardNote.showEnchants ? [] : (cardNote.card?.details || "").split(/\n+/).filter(line => line.trim().length)
+                delegate: Text {
+                    required property string modelData
+                    width: note.width
+                    text: cardNote.formatEffect(modelData)
+                    textFormat: Text.StyledText
+                    wrapMode: Text.Wrap
+                    color: "#ffdaae"
+                    style: Text.Outline
+                    styleColor: "#1b110a"
+                    font.pixelSize: 15
+                    font.bold: true
+                }
+            }
+            Rectangle { visible: cardNote.showUpgrades; width: parent.width; height: 1; color: "#815b35" }
+            Text {
+                visible: cardNote.showUpgrades || cardNote.showEnchants
+                text: cardNote.showUpgrades ? "品质变化" : "附魔效果"
+                color: "#d5ad77"
+                font.pixelSize: 13
+                font.bold: true
+            }
+            Repeater {
+                model: cardNote.showUpgrades ? cardNote.upgrades : []
+                delegate: Text {
+                    required property var modelData
+                    width: note.width
+                    text: cardNote.formatUpgrade(modelData)
+                    textFormat: Text.StyledText
+                    wrapMode: Text.Wrap
+                    color: "#f0d1ab"
+                    font.pixelSize: 14
+                }
+            }
+            Repeater {
+                model: cardNote.showEnchants ? cardNote.enchants : []
+                delegate: Text {
+                    required property var modelData
+                    width: note.width
+                    text: '<font color="#edc283"><b>' + cardNote.escaped(modelData?.name)
+                        + (modelData?.current ? " · 当前" : "") + '</b></font>　' + cardNote.formatEffect(modelData?.effect)
+                    textFormat: Text.StyledText
+                    wrapMode: Text.Wrap
+                    color: "#f0d1ab"
+                    font.pixelSize: 14
+                }
+            }
+            Text {
+                visible: (cardNote.showUpgrades && !cardNote.upgrades.length) || (cardNote.showEnchants && !cardNote.enchants.length)
+                text: cardNote.showEnchants ? "暂无可显示的附魔效果" : "暂无可显示的品质变化"
+                color: "#d2b08a"
+                font.pixelSize: 13
+            }
+            Text {
+                visible: !cardNote.showUpgrades && !cardNote.showEnchants && (cardNote.upgrades.length > 0 || cardNote.enchants.length > 0)
+                text: [cardNote.enchants.length ? "Ctrl 附魔" : "", cardNote.upgrades.length ? "Shift 升级" : ""].filter(Boolean).join(" · ")
+                color: "#d2b08a"
+                font.pixelSize: 12
+            }
+        }
+    }
+
+    Shape {
+        visible: overlay.showViewerPointer && !overlay.drawing
+        x: overlay.cursor.x - 1
+        y: overlay.cursor.y - 1
+        width: 23
+        height: 24
+        preferredRendererType: Shape.CurveRenderer
+        ShapePath {
+            strokeColor: "#321d0a"
+            strokeWidth: 1.8
+            fillGradient: LinearGradient {
+                y2: 22
+                GradientStop { position: 0; color: "#fff8df" }
+                GradientStop { position: 1; color: "#dfab59" }
+            }
+            PathSvg { path: "M 1.5,1.5 L 21,10.5 L 13.5,11.8 L 14.5,19 L 10.4,21 L 8.6,14.1 L 4.2,18.7 Z" }
         }
     }
 }

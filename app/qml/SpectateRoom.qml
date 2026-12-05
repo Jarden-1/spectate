@@ -41,9 +41,8 @@ ApplicationWindow {
     readonly property list<int> laserKeyCodes: preferences.laserShortcut.length
         ? preferences.laserShortcut.split("+").map(Number)
         : /^F[6-9]$/.test(preferences.laserKey) ? [111 + Number(preferences.laserKey.slice(1))] : [18]
-    property var embeddedView: ({ frame: 0, x: 0, y: 0, w: 0, h: 0, overControls: false })
-    property double embeddedViewAt: 0
     property point gamePointer: Qt.point(-1, -1)
+    property int inspectionModifier: 0
     property bool standalonePictureReady: false
     property bool motionEnabled: true
     property bool gameFocused: false
@@ -105,6 +104,8 @@ ApplicationWindow {
     property Item hoveredCommand: null
     readonly property real toolbarHintCenter: hoveredCommand
         ? hoveredCommand.mapToItem(null, hoveredCommand.width / 2, 0).x : 0
+    readonly property real toolbarHintBottom: hoveredCommand
+        ? hoveredCommand.mapToItem(null, 0, hoveredCommand.height).y : 0
     property int panelWidth: 520
     property int panelHeight: 230
     readonly property int compactWidth: 164
@@ -114,9 +115,11 @@ ApplicationWindow {
     property string watchedPeer: ""
     readonly property bool joined: call.state === CallController.InRoom
     readonly property bool watching: joined && !hosting
+    readonly property bool viewerVisible: watching && visible && !settingsOpen
+    readonly property bool viewerPointerInside: viewerVisible && pictureHover.hovered && !laserActive
     readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
-        (embedded || hosting ? annotationProtected : true) &&
-        (hosting ? call.sharing : watching && roomMarks.guestsEnabled && viewFrame() > 0)
+        (!hosting || annotationProtected) &&
+        (hosting ? call.sharing : viewerVisible && roomMarks.guestsEnabled && viewFrame() > 0)
     readonly property string toolbarNotice: (!toastProtected && copied ? "房间号已复制" : "")
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
@@ -137,11 +140,11 @@ ApplicationWindow {
         NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
     }
     minimumWidth: settingsOpen && settingsPage !== "main" ? Math.min(360, gameWidth)
-        : hosting ? Math.min(compactWidth, gameWidth) : 420
+        : hosting ? Math.min(compactWidth, gameWidth) : Math.min(420, gameWidth)
     minimumHeight: hosting ? 40 : 44
-    flags: (practiceMode ? Qt.Tool : Qt.Window) | Qt.FramelessWindowHint
-    visible: practiceMode ? overlayProtected && practiceShown :
-        (!embedded || (gameFocused && overlayProtected && (hostControlsVisible || settingsOpen)))
+    flags: Qt.Window | Qt.FramelessWindowHint
+    visible: overlayProtected && gameFocused &&
+        (practiceMode ? practiceShown : !embedded || hostControlsVisible || watching || settingsOpen)
     title: "Bazzar Spectate · 观战"
     color: "transparent"
     Material.theme: Material.Dark
@@ -176,7 +179,6 @@ ApplicationWindow {
 
     function viewFrame() {
         if (hosting) return call.annotationClock()
-        if (embedded) return Date.now() - embeddedViewAt < 400 ? embeddedView.frame : 0
         return standalonePictureReady ? picture.submittedCaptureMs() : 0
     }
 
@@ -275,20 +277,10 @@ ApplicationWindow {
         }
     }
 
-    Timer {
-        interval: 100
-        running: root.embedded && root.watching && root.embeddedView.frame > 0
-        repeat: true
-        onTriggered: {
-            if (Date.now() - root.embeddedViewAt >= 400)
-                root.embeddedView = Object.assign({}, root.embeddedView, { frame: 0 })
-        }
-    }
-
     onLaserAvailableChanged: if (!laserAvailable && laserActive) cancelLaser()
     onLaserActiveChanged: {
         ++placementRevision
-        if (laserActive && (embedded || hosting)) Qt.callLater(function() {
+        if (laserActive && hosting) Qt.callLater(function() {
             if (root.laserActive && annotationSurface.visible) annotationSurface.requestActivate()
         })
     }
@@ -318,29 +310,28 @@ ApplicationWindow {
         objectName: "spectateAnnotation"
         flags: Qt.Window | Qt.FramelessWindowHint | Qt.Tool
         color: root.laserActive ? "#01000000" : "transparent"
-        visible: (root.embedded || root.hosting) && root.annotationProtected && root.gameFocused && root.joined &&
-            !root.settingsOpen && (root.hosting ? root.laserActive || roomMarks.visibleMarks.length > 0 :
-                root.laserActive || (preferences.inspectCards && roomMarks.cardSnapshots.length > 0) ||
-                roomMarks.visibleMarks.length > 0)
+        visible: root.hostControlsVisible && root.annotationProtected && !root.settingsOpen &&
+            (root.laserActive || hostMarks.hasLocalTrail || roomMarks.visibleMarks.length > 0)
         SpectateMarkLayer {
+            id: hostMarks
             anchors.fill: parent
             marks: roomMarks
             frameNow: root.viewFrame
             drawing: root.laserActive
-            canInspect: root.watching && preferences.inspectCards && annotationSurface.visible &&
-                !root.embeddedView.overControls
             cursor: Qt.point(root.gamePointer.x * width, root.gamePointer.y * height)
-            videoRect: root.hosting ? Qt.rect(0, 0, width, height) :
-                Qt.rect(root.embeddedView.x * width, root.embeddedView.y * height,
-                        root.embeddedView.w * width, root.embeddedView.h * height)
+            videoRect: Qt.rect(0, 0, width, height)
         }
     }
 
     function requestRoom(asHost, requestedCode) {
         if (opening || hostReady || call.state !== CallController.Idle)
             return
-        if (asHost && !overlayProtected) {
-            status = "无法隔离房主控件，未开始共享。"
+        if (!asHost && !overlayProtected) {
+            status = "无法打开受保护的观战界面"
+            return
+        }
+        if (!overlayProtected) {
+            status = asHost ? "无法隔离房主控件，未开始共享。" : "无法打开游戏内播放器。"
             return
         }
         const number = (requestedCode || invite.text).trim().toUpperCase()
@@ -473,7 +464,6 @@ ApplicationWindow {
         status = ""
         call.muted = true
         call.camera = false
-        if (embedded) call.setEmbeddedOutputEnabled(!asHost)
         call.openSpectateRoom(link, asHost, true)
         pollRoom()
         if (call.state === CallController.Idle) {
@@ -528,12 +518,6 @@ ApplicationWindow {
                 close()
             }
             break
-        case "viewFrame":
-            if (watching) {
-                embeddedView = JSON.parse(request.value)
-                embeddedViewAt = Date.now()
-            }
-            break
         case "visibleCards":
             if (hosting && call.sharing && roomMarks.ready) roomMarks.sendCards(JSON.parse(request.value))
             break
@@ -544,7 +528,7 @@ ApplicationWindow {
         case "focusToolbar": focusToolbar(); break
         case "focusSpeaker": focusSpeaker(); break
         case "copyPanel":
-            if (root.hostControlsVisible || root.settingsOpen) ++root.panelCaptureRevision
+            if (root.hostControlsVisible || root.watching || root.settingsOpen) ++root.panelCaptureRevision
             break
         case "startShare":
             if (hostReady) {
@@ -574,12 +558,10 @@ ApplicationWindow {
         case "openSettings": openSharedSettings(); break
         case "mic": call.muted = !call.muted; break
         case "camera": call.camera = !call.camera; break
-        case "cameraPeer": call.setEmbeddedCamera(request.value); break
         case "chat":
             chatSent = request.value.trim().length > 0 && request.value.length <= 500 && call.say(request.value)
             ++chatReply
             break
-        case "reading": call.chat.reading = request.value === "true"; break
         case "micDevice": call.microphoneDevice = request.value; break
         case "speakerDevice": call.speakerDevice = request.value; break
         case "cameraDevice": call.cameraDevice = request.value; break
@@ -725,7 +707,6 @@ ApplicationWindow {
         }
     }
 
-    Component.onCompleted: if (embedded) call.setEmbeddedFrames(embeddedKey)
     Timer {
         running: root.embedded || root.practiceMode
         interval: 100
@@ -746,7 +727,13 @@ ApplicationWindow {
                 practiceShown: root.practiceMode && root.practiceShown, practiceSlot: root.practiceSlot,
                 inspectionCards: roomMarks.cardSnapshots.length
                     ? roomMarks.cardSnapshots[roomMarks.cardSnapshots.length - 1].items.length : 0,
-                inspectionVisible: root.practiceMode && !!pictureMarks.inspectedCard,
+                inspectionVisible: root.watching && !!pictureMarks.inspectedCard,
+                inspectionUpgradeRows: pictureMarks.inspectedCard?.upgrades?.length || 0,
+                inspectionEnchantRows: pictureMarks.inspectedCard?.enchantments?.length || 0,
+                inspectionModifier: root.inspectionModifier,
+                annotationShown: roomMarks.shown,
+                viewerVisible: root.viewerVisible,
+                laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : pictureMarks.hasLocalTrail,
                 companionPid: root.companionPid,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
                 chatReply: root.chatReply, chatSent: root.chatSent,
@@ -814,8 +801,8 @@ ApplicationWindow {
             panelWidth = collapsed ? Math.min(gameWidth, compactWidth) : expandedWidth
             panelHeight = collapsed ? 40 : 52 + controlsFlow.implicitHeight + (membersVisible ? 170 : 0)
         } else if (call.state !== CallController.Idle) {
-            panelWidth = Math.min(1140, Screen.desktopAvailableWidth - 60)
-            panelHeight = Math.min(770, Screen.desktopAvailableHeight - 60)
+            panelWidth = Math.min(1140, gameWidth)
+            panelHeight = Math.min(770, Math.max(240, placementArea.height - 28))
         } else {
             panelWidth = 520
             panelHeight = 230
@@ -825,7 +812,7 @@ ApplicationWindow {
 
     onChatVisibleChanged: {
         ++placementRevision
-        if (chatVisible && hosting)
+        if (chatVisible)
             Qt.callLater(function() { if (root.chatVisible) chatWindow.requestActivate() })
     }
     onMembersVisibleChanged: positionRoom()
@@ -836,7 +823,8 @@ ApplicationWindow {
     }
     onToolbarShouldCollapseChanged: updateToolbar()
     onQuickPointerInsideChanged: quickChat.scheduleCollapse()
-    onGameWidthChanged: if (hosting) positionRoom()
+    onGameWidthChanged: if (hosting || watching) positionRoom()
+    onPlacementAreaChanged: if (watching || settingsOpen) positionRoom()
     onExpandedWidthChanged: if (hosting && !collapsed && !settingsOpen) positionRoom()
     onCollapsedChanged: if (hosting) {
         if (collapsed) hoveredCommand = null
@@ -957,10 +945,9 @@ ApplicationWindow {
     }
 
     Binding {
-        when: root.hosting || !root.embedded
         target: call.chat
         property: "reading"
-        value: root.chatVisible && (root.hosting ? chatWindow.visible : root.active)
+        value: chatWindow.visible && (root.hosting || chatWindow.active)
     }
 
     function openLink(link) {
@@ -1051,7 +1038,7 @@ ApplicationWindow {
         }
     }
     Timer {
-        running: root.watching && !root.embedded
+        running: root.watching
         interval: 1000
         repeat: true
         onRunningChanged: {
@@ -1091,10 +1078,10 @@ ApplicationWindow {
         id: call
         gameCompanion: true
         muted: true
-        video: root.embedded ? null : picture
+        video: picture
         preview: camera && root.joined
             ? (root.hosting ? (speakerDock.showingCamera && speakerDock.showingSelf ? dockSelf : null)
-                            : (!root.embedded ? selfPicture : null))
+                            : selfPicture)
             : null
         onCameraChanged: {
             if (!camera) {
@@ -1103,8 +1090,11 @@ ApplicationWindow {
             }
         }
         onStateChanged: {
-            if (state === CallController.InRoom && !root.hosting)
-                root.status = root.embedded ? "" : "等待房主画面…"
+            if (state === CallController.InRoom && !root.hosting) {
+                root.status = "等待房主画面…"
+                root.positionRoom()
+                Qt.callLater(function() { if (root.watching && root.visible) root.requestActivate() })
+            }
             if (state !== CallController.Idle)
                 return
             root.closeRoom()
@@ -1127,8 +1117,6 @@ ApplicationWindow {
             root.speakerNames = []
             cameraSwitch.stop()
             toolbarTimer.stop()
-            call.setEmbeddedOutputEnabled(false)
-            call.clearEmbeddedFrames()
             root.watchedPeer = ""
             root.arrivalNotice = ""
             root.copied = false
@@ -1139,7 +1127,6 @@ ApplicationWindow {
         }
         onWatchingChanged: {
             if (watching.length) root.watchedPeer = watching
-            else if (root.embedded) call.clearEmbeddedVideo()
         }
         onSharingChanged: {
             Qt.callLater(function() {
@@ -1175,13 +1162,13 @@ ApplicationWindow {
 
     Shortcut {
         sequence: "Esc"
-        enabled: !root.opening
+        enabled: !root.opening && !root.laserActive
         onActivated: {
             if (root.settingsOpen)
                 root.closeSettingsPage()
-            else if (root.hosting && root.chatVisible)
+            else if (root.chatVisible)
                 root.chatVisible = false
-            else if (root.hosting && root.membersVisible)
+            else if (root.membersVisible)
                 root.membersVisible = false
             else if (root.hosting && root.joined && !root.collapsed)
             {
@@ -1207,7 +1194,7 @@ ApplicationWindow {
     Shortcut {
         sequence: "Alt+Shift+P"
         context: Qt.ApplicationShortcut
-        enabled: root.hostControlsVisible || root.settingsOpen
+        enabled: root.hostControlsVisible || root.watching || root.settingsOpen
         onActivated: ++root.panelCaptureRevision
     }
 
@@ -1486,7 +1473,7 @@ ApplicationWindow {
     }
 
     header: ToolBar {
-        implicitHeight: root.hosting && !root.settingsOpen ? 40 : 44
+        implicitHeight: (root.hosting || root.watching) && !root.settingsOpen ? 40 : 44
         background: Item {}
         RowLayout {
             anchors.centerIn: parent
@@ -1499,19 +1486,13 @@ ApplicationWindow {
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
                 color: root.settingsOpen ? "#ffe2bb" : "#ffda96"
-                font.pixelSize: root.settingsOpen ? 27 : root.hosting ? 13 : 17
+                font.pixelSize: root.settingsOpen ? 27 : root.hosting || root.watching ? 13 : 17
                 font.bold: true
                 text: root.settingsOpen ? (root.settingsPage === "main" ? "观战设置" : "观战更新")
                     : root.hosting && root.joined
                     ? roster.count + " 人观看" +
                         (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
-                    : root.practiceMode ? "虚拟观众 " + root.practiceSlot + " · " + root.practiceRoom
-                    : root.joined ? "观战 · " + root.roomCode : "观战"
-                DragHandler {
-                    target: null
-                    enabled: !root.hosting && !root.practiceMode
-                    onActiveChanged: if (active) root.startSystemMove()
-                }
+                    : root.watching ? "正在观战" : "观战"
             }
             Label {
                 visible: !root.collapsed && !root.settingsOpen && call.recording.length > 0
@@ -1519,24 +1500,26 @@ ApplicationWindow {
                 color: "#ff8d76"
             }
             RoomIcon {
-                visible: !root.hosting && !root.settingsOpen
+                visible: !root.hosting && !root.watching && !root.settingsOpen
                 glyph: "settings"
                 compactIcon: true
                 text: "设置"
                 onClicked: root.openSharedSettings()
             }
             SpectateButton {
+                visible: root.practiceMode && !root.settingsOpen
+                text: "切回房主"
+                onClicked: root.returnFromPractice()
+            }
+            SpectateButton {
                 id: shareEnd
-                visible: !root.settingsOpen && (root.practiceMode || call.state !== CallController.Idle)
-                text: root.practiceMode ? "切回房主" : root.hosting ? "结束共享" : "离开房间"
-                destructive: !root.practiceMode
+                visible: !root.settingsOpen && call.state !== CallController.Idle
+                text: root.hosting ? "结束共享" : "离开房间"
+                destructive: true
                 Layout.alignment: Qt.AlignVCenter
                 leftPadding: root.collapsed ? 8 : 12
                 rightPadding: leftPadding
-                onClicked: {
-                    if (root.practiceMode) root.returnFromPractice()
-                    else call.leave()
-                }
+                onClicked: call.leave()
             }
             RoomIcon {
                 visible: !root.practiceMode && !root.settingsOpen && call.state === CallController.Idle
@@ -1562,7 +1545,7 @@ ApplicationWindow {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.margins: root.hosting ? 6 : 12
+        anchors.margins: root.hosting || root.watching ? 6 : 12
         visible: !root.settingsOpen
         spacing: 7
         clip: true
@@ -1619,56 +1602,9 @@ ApplicationWindow {
             Item { Layout.fillHeight: true }
         }
 
-        RowLayout {
-            visible: root.joined && !root.collapsed && !root.hosting
-            Layout.fillWidth: true
-            spacing: 3
-            Label {
-                text: root.roomCode
-                font.bold: true
-                font.pixelSize: root.hosting ? 15 : 19
-                font.letterSpacing: 1
-                color: "#ffda96"
-            }
-            RoomIcon {
-                glyph: root.copied ? "check" : "copy"
-                text: root.copied ? "已复制" : "复制房间号"
-                compactIcon: root.hosting
-                toolbarAction: root.hosting
-                onClicked: root.copyRoomCode()
-            }
-            Item { Layout.fillWidth: true }
-            RoomIcon {
-                glyph: "users"
-                text: "成员 · " + root.roomCount + " / " + root.roomLimit
-                caption: "成员 " + root.roomCount
-                compactIcon: root.hosting
-                toolbarAction: root.hosting
-                selected: root.membersVisible
-                onClicked: root.membersVisible = !root.membersVisible
-            }
-            RoomIcon {
-                glyph: "message-square"
-                text: call.chat.unread > 0 ? "聊天 " + call.chat.unread : "聊天"
-                enabled: !root.hosting || root.chatProtected
-                compactIcon: root.hosting
-                toolbarAction: root.hosting
-                selected: root.chatVisible
-                onClicked: root.chatVisible = !root.chatVisible
-            }
-            RoomIcon {
-                visible: !root.embedded
-                glyph: "laser"
-                text: "激光笔"
-                enabled: root.laserAvailable
-                selected: root.laserActive
-                onClicked: root.toggleLaser()
-            }
-        }
-
         Flickable {
             id: controlsFlow
-            visible: root.hosting && root.joined && (!root.collapsed || opacity > 0)
+            visible: root.joined && (!root.collapsed || opacity > 0)
             enabled: !root.collapsed
             opacity: root.collapsed ? 0 : 1
             Layout.fillWidth: true
@@ -1707,7 +1643,7 @@ ApplicationWindow {
                 }
                 RoomActions {}
                 RoomIcon {
-                    visible: root.annotationProtected
+                    visible: !root.hosting || root.annotationProtected
                     glyph: "laser"
                     text: "激光笔"
                     compactIcon: true
@@ -1759,15 +1695,20 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 clip: true
                 VideoView { id: picture; anchors.fill: parent }
-                HoverHandler { id: pictureHover; enabled: !root.embedded && !root.laserActive }
+                HoverHandler {
+                    id: pictureHover
+                    enabled: root.viewerVisible && !root.laserActive
+                    cursorShape: Qt.BlankCursor
+                }
                 SpectateMarkLayer {
                     id: pictureMarks
                     anchors.fill: parent
-                    visible: !root.embedded
                     marks: roomMarks
                     frameNow: root.viewFrame
                     drawing: root.laserActive
-                    canInspect: preferences.inspectCards && pictureHover.hovered && root.watching
+                    canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible
+                    showViewerPointer: root.viewerPointerInside
+                    inspectionModifier: root.inspectionModifier
                     cursor: pictureHover.point.position
                     videoRect: {
                         const size = picture.pictureSize
@@ -1796,7 +1737,7 @@ ApplicationWindow {
             }
 
             ColumnLayout {
-                visible: root.hosting || root.membersVisible || root.chatVisible
+                visible: root.membersVisible
                 Layout.fillHeight: true
                 Layout.fillWidth: root.hosting
                 Layout.preferredWidth: 255
@@ -1866,15 +1807,10 @@ ApplicationWindow {
                 Label {
                     visible: root.membersVisible && roster.count === 0
                     color: "#ceb08b"
-                    text: "暂无观众"
+                    text: root.hosting ? "暂无观众" : "等待成员信息"
                 }
 
-                ChatBody {
-                    visible: root.watching && root.chatVisible
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                }
-                Item { visible: root.hosting || !root.chatVisible; Layout.fillHeight: true }
+                Item { Layout.fillHeight: true }
             }
 
             ColumnLayout {
@@ -1911,10 +1847,6 @@ ApplicationWindow {
             }
         }
 
-        RoomActions {
-            visible: root.watching
-            Layout.fillWidth: true
-        }
     }
 
     Window {
@@ -1924,7 +1856,8 @@ ApplicationWindow {
         color: "transparent"
         width: toolbarHintText.implicitWidth
         height: toolbarHintText.implicitHeight
-        visible: root.toolbarHintProtected && root.hostControlsVisible && !root.settingsOpen && !root.collapsed &&
+        visible: root.toolbarHintProtected && (root.hostControlsVisible || root.viewerVisible) &&
+            !root.settingsOpen && !root.collapsed &&
             root.toolbarEngaged && !!root.hoveredCommand && armedFor === root.hoveredCommand
         property Item armedFor: null
         onVisibleChanged: ++root.placementRevision
@@ -1957,7 +1890,7 @@ ApplicationWindow {
             glyph: call.muted ? "mic-off" : "mic"
             text: call.muted ? "打开麦克风" : "关闭麦克风"
             compactIcon: true
-            toolbarAction: root.hosting
+            toolbarAction: true
             microphoneLevel: call.muted ? 0 : call.microphoneLevel
             selected: !call.muted
             onClicked: call.muted = !call.muted
@@ -1966,7 +1899,7 @@ ApplicationWindow {
             glyph: call.camera ? "video" : "video-off"
             text: call.camera ? "关闭摄像头" : "打开摄像头"
             compactIcon: true
-            toolbarAction: root.hosting
+            toolbarAction: true
             selected: call.camera
             onClicked: {
                 call.camera = !call.camera
@@ -1980,7 +1913,6 @@ ApplicationWindow {
             }
         }
         Rectangle {
-            visible: root.hosting
             Layout.preferredWidth: 1
             Layout.preferredHeight: 22
             Layout.leftMargin: 4
@@ -1991,7 +1923,7 @@ ApplicationWindow {
             glyph: call.recording.length ? "square" : "circle-dot"
             text: call.recording.length ? "停止录制 · " + call.recordingTime + " 秒" : "开始录制"
             compactIcon: true
-            toolbarAction: root.hosting
+            toolbarAction: true
             selected: call.recording.length > 0
             enabled: !!call.recording.length || call.sharing || !!picture.pictureSize.width
             onClicked: call.recording.length ? call.stopRecording()
@@ -2011,7 +1943,7 @@ ApplicationWindow {
             glyph: "folder-open"
             text: "打开录制目录"
             compactIcon: true
-            toolbarAction: root.hosting
+            toolbarAction: true
             onClicked: call.showRecorded()
         }
     }
@@ -2124,7 +2056,7 @@ ApplicationWindow {
         id: chatWindow
         objectName: "spectateChat"
         flags: Qt.Tool | Qt.FramelessWindowHint
-        visible: root.hostControlsVisible && root.chatProtected && root.chatVisible
+        visible: (root.hostControlsVisible || root.viewerVisible) && root.chatProtected && root.chatVisible
         title: "房间聊天"
         color: "transparent"
         width: Math.min(468, root.screen.width - 36)
