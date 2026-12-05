@@ -35,7 +35,12 @@ ApplicationWindow {
     property int companionPid: 0
     property bool laserActive: false
     property bool laserHold: false
-    readonly property string laserHoldKey: /^F[6-9]$/.test(preferences.laserKey) ? preferences.laserKey : "Alt"
+    property bool laserCaptureArmed: false
+    property bool laserCaptureError: false
+    property string laserCaptureResult: ""
+    readonly property list<int> laserKeyCodes: preferences.laserShortcut.length
+        ? preferences.laserShortcut.split("+").map(Number)
+        : /^F[6-9]$/.test(preferences.laserKey) ? [111 + Number(preferences.laserKey.slice(1))] : [18]
     property var embeddedView: ({ frame: 0, x: 0, y: 0, w: 0, h: 0, overControls: false })
     property double embeddedViewAt: 0
     property point gamePointer: Qt.point(-1, -1)
@@ -163,6 +168,7 @@ ApplicationWindow {
         property string roomClientKey
         property int roomLimit: 4
         property string laserKey: "Alt"
+        property string laserShortcut: ""
         property bool practiceNamed: false
         property bool showRoomMarks: true
         property bool inspectCards: true
@@ -190,6 +196,43 @@ ApplicationWindow {
         if (!laserHold) return
         laserHold = false
         laserActive = false
+    }
+
+    function cancelLaser() {
+        if (laserCaptureArmed) {
+            laserCaptureArmed = false
+            laserCaptureError = false
+        }
+        laserHold = false
+        laserActive = false
+    }
+
+    function finishLaserCapture(keys) {
+        if (!laserCaptureArmed || !keys.length) return
+        if (keys.length > 2) {
+            laserCaptureError = true
+            return
+        }
+        preferences.laserShortcut = Array.from(keys).join("+")
+        laserCaptureArmed = false
+        laserCaptureError = false
+    }
+
+    onLaserCaptureResultChanged: {
+        if (!laserCaptureResult.length) return
+        finishLaserCapture(laserCaptureResult.split("+"))
+        laserCaptureResult = ""
+    }
+
+    function laserKeyName(key) {
+        if (key >= 48 && key <= 57 || key >= 65 && key <= 90) return String.fromCharCode(key)
+        if (key >= 112 && key <= 135) return "F" + (key - 111)
+        if (key >= 96 && key <= 105) return "小键盘 " + (key - 96)
+        return ({8:"Backspace", 9:"Tab", 13:"Enter", 16:"Shift", 17:"Ctrl", 18:"Alt", 32:"空格",
+            33:"Page Up", 34:"Page Down", 35:"End", 36:"Home", 37:"←", 38:"↑", 39:"→", 40:"↓",
+            45:"Insert", 46:"Delete", 106:"小键盘 *", 107:"小键盘 +", 108:"小键盘分隔",
+            109:"小键盘 -", 110:"小键盘 .", 111:"小键盘 /", 186:";", 187:"=", 188:",", 189:"-",
+            190:".", 191:"/", 192:"`", 219:"[", 220:"\\", 221:"]", 222:"'"})[key] || ""
     }
 
     function openPracticeViewer(slot) {
@@ -242,7 +285,7 @@ ApplicationWindow {
         }
     }
 
-    onLaserAvailableChanged: if (!laserAvailable) laserActive = false
+    onLaserAvailableChanged: if (!laserAvailable && laserActive) cancelLaser()
     onLaserActiveChanged: {
         ++placementRevision
         if (laserActive && (embedded || hosting)) Qt.callLater(function() {
@@ -253,7 +296,7 @@ ApplicationWindow {
         sequence: "Escape"
         context: Qt.ApplicationShortcut
         enabled: root.laserActive
-        onActivated: root.laserActive = false
+        onActivated: root.cancelLaser()
     }
 
     SpectateMarks {
@@ -697,8 +740,13 @@ ApplicationWindow {
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
                 roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
-                laserAvailable: root.laserAvailable, laserActive: root.laserActive, laserKey: root.laserHoldKey,
+                laserAvailable: root.laserAvailable, laserActive: root.laserActive,
+                laserKeys: Array.from(root.laserKeyCodes),
+                laserKey: Array.from(root.laserKeyCodes).map(root.laserKeyName).join(" + "),
                 practiceShown: root.practiceMode && root.practiceShown, practiceSlot: root.practiceSlot,
+                inspectionCards: roomMarks.cardSnapshots.length
+                    ? roomMarks.cardSnapshots[roomMarks.cardSnapshots.length - 1].items.length : 0,
+                inspectionVisible: root.practiceMode && !!pictureMarks.inspectedCard,
                 companionPid: root.companionPid,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
                 chatReply: root.chatReply, chatSent: root.chatSent,
@@ -782,6 +830,7 @@ ApplicationWindow {
     }
     onMembersVisibleChanged: positionRoom()
     onSettingsOpenChanged: {
+        if (!settingsOpen) laserCaptureArmed = false
         if (!settingsOpen && nicknameSave.running) saveNickname()
         positionRoom()
     }
@@ -1712,6 +1761,7 @@ ApplicationWindow {
                 VideoView { id: picture; anchors.fill: parent }
                 HoverHandler { id: pictureHover; enabled: !root.embedded && !root.laserActive }
                 SpectateMarkLayer {
+                    id: pictureMarks
                     anchors.fill: parent
                     visible: !root.embedded
                     marks: roomMarks
@@ -3199,12 +3249,17 @@ ApplicationWindow {
             RowLayout {
                 Layout.fillWidth: true
                 SettingsLabel { text: "激光笔快捷键" }
-                SettingsPicker {
+                SpectateButton {
                     Layout.fillWidth: true
-                    Accessible.name: "激光笔快捷键"
-                    choices: ["Alt", "F6", "F7", "F8", "F9"].map(key => ({id: key, name: "按住 " + key}))
-                    selected: root.laserHoldKey
-                    onChosen: key => preferences.laserKey = key
+                    Accessible.name: "激光笔快捷键 " + text
+                    text: root.laserCaptureArmed
+                        ? (root.laserCaptureError ? "最多两个键，请重试" : "按下 1–2 个键，松开保存")
+                        : Array.from(root.laserKeyCodes).map(root.laserKeyName).join(" + ")
+                    onClicked: {
+                        root.laserCaptureArmed = !root.laserCaptureArmed
+                        root.laserCaptureError = false
+                        if (root.laserCaptureArmed) forceActiveFocus()
+                    }
                 }
             }
             SettingsCheck {

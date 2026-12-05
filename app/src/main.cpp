@@ -179,8 +179,49 @@ public:
     bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
         if (type != "windows_generic_MSG") return false;
         const auto& event = *static_cast<MSG*>(message);
+        auto* room = overlays_[0].window;
+        const bool binding = room->property("laserCaptureArmed").toBool();
+        if (!binding) {
+            binding_down_.clear();
+            binding_peak_.clear();
+        } else if (event.hwnd == overlays_[0].handle) {
+            const bool pressed = event.message == WM_KEYDOWN || event.message == WM_SYSKEYDOWN;
+            const bool released = event.message == WM_KEYUP || event.message == WM_SYSKEYUP;
+            const auto key = static_cast<int>(event.wParam);
+            if (pressed || released) {
+                if (key == VK_ESCAPE && pressed)
+                    QMetaObject::invokeMethod(room, "cancelLaser", Qt::QueuedConnection);
+                if (bindableKey(key)) {
+                    if (pressed && !binding_down_.contains(key)) binding_down_.push_back(key);
+                    if (released) binding_down_.removeAll(key);
+                    if (binding_down_.size() > binding_peak_.size()) binding_peak_ = binding_down_;
+                    if (binding_down_.isEmpty() && !binding_peak_.isEmpty()) {
+                        QStringList keys;
+                        for (const auto& virtual_key : binding_peak_) keys.push_back(virtual_key.toString());
+                        QTimer::singleShot(0, room, [room, keys] {
+                            room->setProperty("laserCaptureResult", keys.join(u'+'));
+                        });
+                        binding_peak_.clear();
+                    }
+                }
+                if (result) *result = 0;
+                return true;
+            }
+        }
+        if (event.hwnd == overlays_[6].handle && event.message == WM_NCHITTEST) {
+            const POINT point{static_cast<short>(LOWORD(event.lParam)), static_cast<short>(HIWORD(event.lParam))};
+            // The annotation can temporarily own keyboard focus. Leave the room controls
+            // above the game reachable even if activation changes the native stacking order.
+            for (size_t i = 0; i < 4; ++i) {
+                RECT bounds{};
+                const auto handle = overlays_[i].handle;
+                if (IsWindowVisible(handle) && GetWindowRect(handle, &bounds) && PtInRect(&bounds, point)) {
+                    *result = HTTRANSPARENT;
+                    return true;
+                }
+            }
+        }
         if (event.message == WM_MOUSEACTIVATE) {
-            auto* room = overlays_[0].window;
             const bool sharing = event.hwnd == overlays_[0].handle &&
                 room->property("hosting").toBool() && !room->property("settingsOpen").toBool();
             if (sharing || event.hwnd == overlays_[1].handle) {
@@ -189,6 +230,11 @@ public:
             }
         }
         if (event.message != WM_SETCURSOR || LOWORD(event.lParam) != HTCLIENT) return false;
+        if (event.hwnd == overlays_[6].handle && room->property("laserActive").toBool()) {
+            SetCursor(nullptr);
+            *result = TRUE;
+            return true;
+        }
         for (const auto& surface : overlays_) {
             if (surface.handle != event.hwnd || !surface.window ||
                 surface.window->cursor().shape() != Qt::ArrowCursor) continue;
@@ -205,9 +251,18 @@ public:
     }
 
 private:
+    static bool bindableKey(int key) {
+        return key == VK_CONTROL || key == VK_SHIFT || key == VK_MENU || key == VK_BACK ||
+            key == VK_TAB || key == VK_RETURN || (key >= VK_SPACE && key <= VK_DOWN) ||
+            key == VK_INSERT || key == VK_DELETE || (key >= '0' && key <= '9') ||
+            (key >= 'A' && key <= 'Z') || (key >= VK_NUMPAD0 && key <= VK_F24) ||
+            (key >= VK_OEM_1 && key <= VK_OEM_3) || (key >= VK_OEM_4 && key <= VK_OEM_7);
+    }
+
     void prepareFallback(qreal scale);
 
     const std::array<SpectateOverlay, 7>& overlays_;
+    QVariantList binding_down_, binding_peak_;
     HCURSOR game_cursor_ = nullptr;
     HCURSOR invisible_game_cursor_ = nullptr;
     HCURSOR fallback_ = nullptr;
@@ -571,7 +626,7 @@ int main(int argc, char* argv[]) {
         auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
                             capture_revision = 0, previous_cursor = POINT{}, laser_state = false,
-                            key_held = false,
+                            key_held = false, escape_held = false,
                             pointer_states = std::array<bool, 3>{}]() mutable {
             DWORD owner_pid = 0;
             if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
@@ -599,12 +654,18 @@ int main(int argc, char* argv[]) {
                         SetWindowPos(surface.handle, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
-            const QString laser_key = room->property("laserHoldKey").toString();
-            const int key_number = laser_key.startsWith(u'F') ? laser_key.mid(1).toInt() : 0;
-            const int virtual_key = (key_number >= 6 && key_number <= 9) ? VK_F1 + key_number - 1 : VK_MENU;
             const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-            const bool holding = on_top && down(virtual_key) &&
-                !down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_LWIN) && !down(VK_RWIN);
+            const bool binding = on_top && room->property("laserCaptureArmed").toBool();
+            const bool escape = on_top && down(VK_ESCAPE);
+            if (std::exchange(escape_held, escape) != escape && escape)
+                QMetaObject::invokeMethod(room, "cancelLaser");
+            const auto keys = room->property("laserKeyCodes").toList();
+            const bool holding = on_top && !binding && !escape && !keys.isEmpty() &&
+                !down(VK_LWIN) && !down(VK_RWIN) &&
+                std::ranges::all_of(keys, [&](const QVariant& key) { return down(key.toInt()); }) &&
+                std::ranges::none_of(std::array{VK_CONTROL, VK_SHIFT, VK_MENU}, [&](int modifier) {
+                    return down(modifier) && !keys.contains(modifier);
+                });
             if (std::exchange(key_held, holding) != holding) {
                 if (!holding && focused == overlays[6].handle && room->property("laserHold").toBool())
                     SetForegroundWindow(game);
@@ -622,7 +683,7 @@ int main(int argc, char* argv[]) {
                 RECT bounds{};
                 const bool inside = on_top && have_cursor && IsWindowVisible(handle) &&
                     GetWindowRect(handle, &bounds) && PtInRect(&bounds, cursor) &&
-                    (under_cursor == handle || under_cursor == game);
+                    (under_cursor == handle || under_cursor == game || under_cursor == overlays[6].handle);
                 if (std::exchange(pointer_states[i], inside) != inside)
                     room->setProperty(pointer_properties[i], inside);
             }
@@ -669,7 +730,8 @@ int main(int argc, char* argv[]) {
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
                 }
                 if (laser && (laser_changed || focused == game)) SetForegroundWindow(annotation);
-                const bool over_picture = on_top && have_cursor && under_cursor == game && PtInRect(&game_rect, cursor);
+                const bool over_picture = on_top && have_cursor &&
+                    (under_cursor == game || under_cursor == annotation) && PtInRect(&game_rect, cursor);
                 const auto point = over_picture
                     ? QPointF(double(cursor.x - game_rect.left) / (game_rect.right - game_rect.left),
                               double(cursor.y - game_rect.top) / (game_rect.bottom - game_rect.top))

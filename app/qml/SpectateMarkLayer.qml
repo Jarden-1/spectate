@@ -19,6 +19,7 @@ Item {
     property bool moved: false
     property double stroke: 0
     property double sentAt: 0
+    readonly property color laserColor: "#ff674e"
 
     function normalized(x, y) {
         return showingPicture ? Qt.point((x - videoRect.x) / videoRect.width,
@@ -132,22 +133,53 @@ Item {
         }
     }
 
+    Item {
+        x: layer.videoRect.x
+        y: layer.videoRect.y
+        width: layer.videoRect.width
+        height: layer.videoRect.height
+        clip: true
+        visible: layer.drawing && pointer.containsMouse
+        Rectangle {
+            x: pointer.mouseX - width / 2
+            y: pointer.mouseY - height / 2
+            width: 21
+            height: width
+            radius: width / 2
+            color: "#48ff412d"
+            border.color: "#eaff644d"
+            Rectangle {
+                anchors.centerIn: parent
+                width: 7
+                height: width
+                radius: width / 2
+                color: "#fff5d9"
+                border.color: layer.laserColor
+            }
+        }
+    }
+
     MouseArea {
-        anchors.fill: parent
+        id: pointer
+        x: layer.videoRect.x
+        y: layer.videoRect.y
+        width: layer.videoRect.width
+        height: layer.videoRect.height
         enabled: layer.drawing
+        hoverEnabled: enabled
         preventStealing: true
         acceptedButtons: Qt.AllButtons
-        cursorShape: Qt.CrossCursor
+        cursorShape: Qt.BlankCursor
         onPressed: mouse => {
             layer.points = []
             layer.stroke = Date.now()
             layer.moved = false
             layer.dragging = mouse.button === Qt.LeftButton
-            if (layer.dragging) layer.addPoint(mouse.x, mouse.y)
+            if (layer.dragging) layer.addPoint(x + mouse.x, y + mouse.y)
         }
         onPositionChanged: mouse => {
             if (!layer.dragging) return
-            layer.addPoint(mouse.x, mouse.y)
+            layer.addPoint(x + mouse.x, y + mouse.y)
             if (layer.points.length > 1) {
                 layer.moved = true
                 layer.trail(false)
@@ -155,7 +187,7 @@ Item {
         }
         onReleased: mouse => {
             if (mouse.button !== Qt.LeftButton || !layer.dragging) return
-            layer.addPoint(mouse.x, mouse.y)
+            layer.addPoint(x + mouse.x, y + mouse.y)
             if (layer.moved) layer.trail(true)
             else if (layer.points.length) layer.marks.sendMark("point", layer.frameNow(), layer.points, layer.stroke)
             layer.dragging = false
