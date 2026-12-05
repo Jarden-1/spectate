@@ -2316,11 +2316,12 @@ ApplicationWindow {
         id: picker
         required property var choices
         required property string selected
+        property string defaultChoice: choices.length ? choices[0].id : ""
         signal chosen(string deviceId)
         model: choices
         textRole: "name"
         valueRole: "id"
-        currentIndex: Math.max(0, indexOfValue(selected))
+        currentValue: choices.some(choice => choice.id === selected) ? selected : defaultChoice
         implicitHeight: 40
         leftPadding: 11
         rightPadding: 35
@@ -2594,6 +2595,7 @@ ApplicationWindow {
                     Accessible.name: "房主录制分辨率"
                     enabled: !call.recording.length
                     choices: [{id: "720", name: "720p"}, {id: "1080", name: "1080p"}, {id: "1440", name: "1440p"}]
+                    defaultChoice: "1080"
                     selected: preferences.recordingResolution
                     onChosen: id => preferences.recordingResolution = id
                 }
@@ -2603,6 +2605,7 @@ ApplicationWindow {
                     Accessible.name: "录像格式"
                     enabled: !call.recording.length
                     choices: [{id: "mkv", name: "MKV"}, {id: "mp4", name: "MP4"}]
+                    defaultChoice: "mp4"
                     selected: preferences.recordingFileType
                     onChosen: id => preferences.recordingFileType = id
                 }
