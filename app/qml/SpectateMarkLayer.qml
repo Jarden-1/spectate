@@ -87,7 +87,11 @@ Item {
             if (!overlay.dragging) overlay.points = []
         }
     }
-    Timer { id: fadeTrail; interval: 720; onTriggered: localInk.opacity = 0 }
+    Timer {
+        id: fadeTrail
+        interval: overlay.marks.trailDurationMs - overlay.marks.fadeDurationMs
+        onTriggered: localInk.opacity = 0
+    }
     onCanInspectChanged: if (!canInspect) inspectedCard = null
     onCanInspectMonsterChanged: if (!canInspectMonster) monsterBoard.close()
     onCursorChanged: {
@@ -124,7 +128,7 @@ Item {
             onOpacityChanged: if (opacity === 0) overlay.localTrail = []
             Behavior on opacity {
                 enabled: !overlay.dragging
-                NumberAnimation { duration: 340; easing.type: Easing.OutQuad }
+                NumberAnimation { duration: overlay.marks.fadeDurationMs; easing.type: Easing.OutQuad }
             }
         }
         Repeater {
@@ -138,7 +142,7 @@ Item {
                 readonly property bool dot: modelData.kind === "point"
                 readonly property var tip: points[points.length - 1]
                 anchors.fill: parent
-                opacity: Math.max(0, Math.min(1, (modelData.until - (overlay.marks?.now || modelData.until)) / (dot ? 400 : 340)))
+                opacity: Math.max(0, Math.min(1, (modelData.until - overlay.marks.now) / overlay.marks.fadeDurationMs))
                 Rectangle {
                     visible: event.dot
                     x: event.tip[0] * event.width - width / 2

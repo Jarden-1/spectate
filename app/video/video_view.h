@@ -40,6 +40,8 @@ class VideoView : public QQuickItem {
     QML_ELEMENT
     /// The size of the picture drawn now; empty before the first.
     Q_PROPERTY(QSize pictureSize READ pictureSize NOTIFY pictureSizeChanged)
+    Q_PROPERTY(bool upscaleClarity READ upscaleClarity WRITE setUpscaleClarity NOTIFY
+                   upscaleClarityChanged)
 
 public:
     using Sink = std::function<void(VideoFrame picture)>;
@@ -57,9 +59,12 @@ public:
     Q_INVOKABLE double submittedCaptureMs() const { return double(submitted_capture_ms_.load()); }
 
     QSize pictureSize() const { return picture_size_; }
+    bool upscaleClarity() const { return upscale_clarity_; }
+    void setUpscaleClarity(bool enabled);
 
 Q_SIGNALS:
     void pictureSizeChanged();
+    void upscaleClarityChanged();
 
 protected:
     QSGNode* updatePaintNode(QSGNode* old, UpdatePaintNodeData* data) override;
@@ -88,6 +93,7 @@ private:
 
     std::shared_ptr<Inbox> inbox_;
     QSize picture_size_;
+    bool upscale_clarity_ = false;
     std::atomic_uint64_t submitted_frames_{0};
     std::atomic_int64_t submitted_capture_ms_{0};
 };

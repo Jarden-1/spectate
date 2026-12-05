@@ -9,6 +9,8 @@ layout(std140, binding = 0) uniform buf {
     mat4 yuv_to_rgb;
     float qt_Opacity;
     int nv12;
+    float clarity;
+    vec2 lumaStep;
 };
 
 void main() {

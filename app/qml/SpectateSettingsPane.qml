@@ -263,6 +263,11 @@ Flickable {
             onToggled: next => preferences.showFps = next
         }
         SettingsCheck {
+            text: "放大画面时增强文字清晰度"
+            checked: preferences.textClarity
+            onToggled: next => preferences.textClarity = next
+        }
+        SettingsCheck {
             text: "镜像本地摄像头画面"
             checked: preferences.mirrorSelf
             onToggled: next => preferences.mirrorSelf = next

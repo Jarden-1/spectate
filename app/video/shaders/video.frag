@@ -11,6 +11,8 @@ layout(std140, binding = 0) uniform buf {
     mat4 yuv_to_rgb;
     float qt_Opacity;
     int nv12;
+    float clarity;
+    vec2 lumaStep;
 };
 
 layout(binding = 1) uniform sampler2D yPlane;
@@ -19,6 +21,15 @@ layout(binding = 3) uniform sampler2D vPlane;
 
 void main() {
     float y = texture(yPlane, texCoord).r;
+    if (clarity > 0.0) {
+        vec2 horizontal = vec2(lumaStep.x, 0.0);
+        vec2 vertical = vec2(0.0, lumaStep.y);
+        float average = (texture(yPlane, texCoord + horizontal).r +
+                         texture(yPlane, texCoord - horizontal).r +
+                         texture(yPlane, texCoord + vertical).r +
+                         texture(yPlane, texCoord - vertical).r) * 0.25;
+        y += clarity * clamp(y - average, -0.12, 0.12);
+    }
     vec2 uv = nv12 != 0 ? texture(uPlane, texCoord).rg
                         : vec2(texture(uPlane, texCoord).r, texture(vPlane, texCoord).r);
     vec3 rgb = clamp((yuv_to_rgb * vec4(y, uv, 1.0)).rgb, 0.0, 1.0);

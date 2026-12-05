@@ -47,6 +47,13 @@ void VideoView::clear() {
     update();
 }
 
+void VideoView::setUpscaleClarity(bool enabled) {
+    if (upscale_clarity_ == enabled) return;
+    upscale_clarity_ = enabled;
+    Q_EMIT upscaleClarityChanged();
+    update();
+}
+
 void VideoView::picture_arrived() {
     QSize size;
     {
@@ -87,7 +94,12 @@ QSGNode* VideoView::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         delete node;
         return nullptr;
     }
-    if (node) node->place(placed(node->picture_size()));
+    if (node) {
+        const QRectF target = placed(node->picture_size());
+        const qreal scale = window() ? window()->effectiveDevicePixelRatio() : 1.0;
+        node->setClarity(upscale_clarity_ && target.width() * scale > node->picture_size().width());
+        node->place(target);
+    }
     return node;
 }
 

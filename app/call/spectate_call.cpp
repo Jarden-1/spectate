@@ -10,6 +10,7 @@
 #include <QUuid>
 
 #include <algorithm>
+#include <chrono>
 #include <map>
 #include <utility>
 
@@ -23,6 +24,8 @@ namespace ratcast::app {
 
 #ifdef Q_OS_WIN
 namespace {
+
+constexpr auto kSpectateDeliveryWindow = std::chrono::milliseconds(300);
 
 uint32_t display_refresh_rate(HWND window) {
     MONITORINFOEXW monitor{};
@@ -102,6 +105,8 @@ void CallController::shareGameWindow(const QString& window) {
         // Keep the 1080-line stream and its bitrate ceiling stable at high refresh rates.
         config.adapt_size = false;
         config.bitrate_by_size = false;
+        // Allow another repair round on a relayed connection before a frame expires.
+        config.latency = kSpectateDeliveryWindow;
         config.video.frame_rate_num = display_refresh_rate(hwnd);
         auto source =
             wgc::capture_window(hwnd, {.monitors = false, .gpu = true, .max_frame_rate = 0});
@@ -155,7 +160,9 @@ void CallController::setGameSound(bool enabled) {
         auto sound = open_audio_capture({.format = {48'000, 2},
                                          .node = uint32_t(game_process_),
                                          .source = AudioCaptureSource::Applications});
-        if (!sound || !publish_screen_sound(*call_, std::move(*sound))) {
+        ScreenShareConfig config;
+        config.latency = kSpectateDeliveryWindow;
+        if (!sound || !publish_screen_sound(*call_, std::move(*sound), config)) {
             set_notice(QStringLiteral("此设备无法采集游戏声音。"));
             return;
         }

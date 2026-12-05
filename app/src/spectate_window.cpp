@@ -37,6 +37,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -461,6 +462,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer,
                         &practice_viewer, closing = false, revision = -1, previous_game = RECT{},
                         previous_capture = RECT{}, topmost = false, capture_revision = 0,
+                        previous_foreground = HWND{},
+                        last_focus = std::chrono::steady_clock::time_point{},
                         previous_cursor = POINT{}, laser_state = false, key_held = false,
                         escape_held = false, pointer_states = std::array<bool, 3>{}]() mutable {
         DWORD owner_pid = 0;
@@ -475,18 +478,29 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         DWORD focused_pid = 0;
         if (focused) GetWindowThreadProcessId(focused, &focused_pid);
         const bool minimized = IsIconic(game);
-        bool on_top = false;
         const bool focused_practice = practice_viewer.ownsProcess(focused_pid);
-        for (HWND owner = focused; owner && !minimized && !focused_practice;
+        const DWORD companion_pid = GetCurrentProcessId();
+        bool foreground = !minimized && !focused_practice &&
+                          (focused_pid == game_pid || focused_pid == companion_pid);
+        for (HWND owner = focused; owner && !foreground && !minimized && !focused_practice;
              owner = GetWindow(owner, GW_OWNER)) {
             if (owner == game ||
                 std::ranges::any_of(overlays, [owner](const SpectateOverlay& surface) {
                     return owner == surface.handle;
                 })) {
-                on_top = true;
+                foreground = true;
                 break;
             }
         }
+        const auto now = std::chrono::steady_clock::now();
+        if (foreground) last_focus = now;
+        // A focus handoff may briefly leave no foreground window. Keep the viewer
+        // intact through that gap, without accepting keyboard input outside the game.
+        const bool on_top =
+            foreground || (!minimized && !focused && room->property("watching").toBool() &&
+                           now - last_focus < std::chrono::milliseconds(180));
+        if (std::exchange(previous_foreground, focused) != focused && foreground)
+            placement_dirty = true;
         if (std::exchange(topmost, on_top) != on_top) {
             room->setProperty("gameFocused", on_top);
             for (const auto& surface : std::views::reverse(overlays))
@@ -495,12 +509,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
         }
         const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-        const bool binding = on_top && room->property("laserCaptureArmed").toBool();
-        const bool escape = on_top && down(VK_ESCAPE);
+        const bool binding = foreground && room->property("laserCaptureArmed").toBool();
+        const bool escape = foreground && down(VK_ESCAPE);
         if (std::exchange(escape_held, escape) != escape && escape)
             QMetaObject::invokeMethod(room, "cancelLaser");
         const auto chord_down = [&](const QVariantList& keys) {
-            return on_top && !binding && !escape && !keys.isEmpty() && !down(VK_LWIN) &&
+            return foreground && !binding && !escape && !keys.isEmpty() && !down(VK_LWIN) &&
                    !down(VK_RWIN) &&
                    std::ranges::all_of(keys,
                                        [&](const QVariant& key) { return down(key.toInt()); }) &&
@@ -532,9 +546,10 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         for (size_t i = 0; i < watched_surfaces.size(); ++i) {
             const HWND handle = overlays[watched_surfaces[i]].handle;
             RECT bounds{};
-            const bool inside = on_top && have_cursor && IsWindowVisible(handle) &&
+            const bool inside = foreground && have_cursor && IsWindowVisible(handle) &&
                                 GetWindowRect(handle, &bounds) && PtInRect(&bounds, cursor) &&
                                 (under_cursor == handle || under_cursor == game ||
+                                 under_cursor == overlays[kViewerOverlay].handle ||
                                  under_cursor == overlays[kAnnotationOverlay].handle);
             if (std::exchange(pointer_states[i], inside) != inside)
                 room->setProperty(pointer_properties[i], inside);
