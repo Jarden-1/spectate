@@ -71,7 +71,7 @@ namespace BazzarSpectate
             return texture;
         }
 
-        public static Texture2D Plate(Color top, Color bottom, bool highlighted, int cut)
+        public static Texture2D Plate(Color top, Color bottom, bool highlighted, int cut, bool enamel = false)
         {
             const int size = 48;
             var texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
@@ -87,10 +87,27 @@ namespace BazzarSpectate
                 if (edge < 0) continue;
                 float shade = y / (size - 1f);
                 Color color = Color.Lerp(bottom, top, shade);
-                if (edge == 0) color = new Color(.24f, .13f, .045f);
-                else if (edge == 1) color = Color.Lerp(new Color(.42f, .25f, .08f), new Color(.92f, .72f, .32f), shade);
-                else if (edge == 2) color = highlighted ? new Color(.88f, .61f, .25f) : new Color(.58f, .39f, .18f);
-                else if (edge == 3) color = Color.Lerp(color, new Color(.90f, .65f, .28f), shade * .3f);
+                if (edge == 0) color = new Color(.31f, .17f, .07f);
+                else if (edge == 1)
+                    color = Color.Lerp(new Color(.65f, .38f, .16f), new Color(1, .90f, .65f),
+                        Mathf.Max(shade, (1 - shade) * .64f));
+                else if (edge == 2)
+                    color = highlighted ? new Color(.90f, .64f, .29f) : new Color(.64f, .42f, .19f);
+                else if (enamel)
+                {
+                    if (edge < 5) color = new Color(.047f, .088f, .14f);
+                    else if (edge == 5) color = new Color(.27f, .76f, .90f);
+                    else if (shade < .48f)
+                        color = Color.Lerp(new Color(.23f, .75f, .86f), bottom, Mathf.SmoothStep(0, 1, shade / .48f));
+                    else
+                        color = Color.Lerp(bottom, top, Mathf.SmoothStep(0, 1, (shade - .48f) / .52f));
+                }
+                else if (highlighted && edge < 15)
+                {
+                    float falloff = (15 - edge) / 12f;
+                    int grain = ((x * 277 + y * 419 + x * y * 113) ^ (x * 137 + y * 71)) & 31;
+                    color = Color.Lerp(color, new Color(.95f, .70f, .35f), (.075f + grain / 255f) * falloff * falloff);
+                }
                 pixels[y * size + x] = color;
             }
             texture.SetPixels32(pixels);
