@@ -24,6 +24,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
+#include <QProcess>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -33,6 +34,7 @@
 #include <QString>
 #include <QSvgRenderer>
 #include <QSysInfo>
+#include <QTemporaryDir>
 #include <QTimer>
 #include <QUrl>
 #include <QVariant>
@@ -69,6 +71,97 @@ namespace {
 struct SpectateOverlay {
     QQuickWindow* window;
     HWND handle;
+};
+
+class PracticeViewer final : public QObject {
+    Q_OBJECT
+
+public:
+    PracticeViewer(QString game_window, QString api)
+        : game_window_(std::move(game_window)), api_(std::move(api)) {
+        for (auto& seat : seats_) {
+            connect(&seat.process, &QProcess::started, this, [&seat] {
+                AllowSetForegroundWindow(static_cast<DWORD>(seat.process.processId()));
+            });
+            connect(&seat.process, &QProcess::errorOccurred, this, [this, &seat](QProcess::ProcessError error) {
+                if (error == QProcess::FailedToStart) {
+                    seat.channel.reset();
+                    Q_EMIT failed();
+                }
+            });
+            connect(&seat.process, &QProcess::finished, this, [this, &seat](int code, QProcess::ExitStatus status) {
+                seat.channel.reset();
+                if (status == QProcess::NormalExit && code != EXIT_SUCCESS) Q_EMIT failed();
+            });
+        }
+    }
+
+    Q_INVOKABLE void start(const QString& code, int slot) {
+        static const QRegularExpression valid_code(QStringLiteral("\\A[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}\\z"));
+        if (slot < 1 || slot > int(seats_.size()) || !valid_code.match(code).hasMatch()) return;
+        auto& seat = seats_[size_t(slot - 1)];
+        if (seat.process.state() != QProcess::NotRunning) {
+            if (seat.room == code) {
+                AllowSetForegroundWindow(static_cast<DWORD>(seat.process.processId()));
+                command(seat, "practiceShow");
+            }
+            return;
+        }
+        seat.channel = std::make_unique<QTemporaryDir>(QDir::temp().filePath("BazzarSpectate-practice-XXXXXX"));
+        if (!seat.channel->isValid()) {
+            seat.channel.reset();
+            Q_EMIT failed();
+            return;
+        }
+        seat.room = code;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert(QStringLiteral("SPECTATE_ROOM_API"), api_);
+        seat.process.setProcessEnvironment(environment);
+        seat.process.start(QCoreApplication::applicationFilePath(),
+            {QStringLiteral("--profile"), QStringLiteral("practice-viewer-") + QString::number(slot),
+             QStringLiteral("--game-window"), game_window_, QStringLiteral("--practice-room"), code,
+             QStringLiteral("--practice-channel"), QFileInfo(seat.channel->path()).fileName(),
+             QStringLiteral("--practice-slot"), QString::number(slot)});
+    }
+
+    Q_INVOKABLE void stop() {
+        for (auto& seat : seats_) {
+            if (seat.process.state() == QProcess::NotRunning) continue;
+            command(seat, "practiceStop");
+            const QString channel = seat.channel ? seat.channel->path() : QString{};
+            QTimer::singleShot(5500, this, [&seat, channel] {
+                if (seat.channel && seat.channel->path() == channel && seat.process.state() != QProcess::NotRunning)
+                    seat.process.kill();
+            });
+        }
+    }
+
+    Q_INVOKABLE void focusGame() const {
+        const auto handle = reinterpret_cast<HWND>(quintptr(game_window_.toULongLong()));
+        if (IsWindow(handle)) SetForegroundWindow(handle);
+    }
+
+Q_SIGNALS:
+    void failed();
+
+private:
+    struct Seat {
+        std::unique_ptr<QTemporaryDir> channel;
+        QString room;
+        QProcess process;
+        quint64 command = 0;
+    };
+    static void command(Seat& seat, const QByteArray& action) {
+        if (!seat.channel) return;
+        QSaveFile file(QDir(seat.channel->path()).filePath(
+            QStringLiteral("command-%1.json").arg(++seat.command, 10, 10, u'0')));
+        if (!file.open(QIODevice::WriteOnly)) return;
+        file.write("{\"action\":\"" + action + "\"}");
+        file.commit();
+    }
+
+    std::array<Seat, 3> seats_;
+    QString game_window_, api_;
 };
 
 class SpectatePointer final : public QAbstractNativeEventFilter {
@@ -314,7 +407,14 @@ int main(int argc, char* argv[]) {
         QStringLiteral("Open the game companion for a window."), QStringLiteral("handle"));
     const QCommandLineOption game_session_option(QStringLiteral("game-session"),
         QStringLiteral("An in-game session channel."), QStringLiteral("key"));
-    options.addOptions({stats, stats_every, profile_option, game_window_option, game_session_option});
+    const QCommandLineOption practice_room_option(QStringLiteral("practice-room"),
+        QStringLiteral("Join a room using an isolated local spectator profile."), QStringLiteral("code"));
+    const QCommandLineOption practice_channel_option(QStringLiteral("practice-channel"),
+        QStringLiteral("The local control channel for a practice viewer."), QStringLiteral("name"));
+    const QCommandLineOption practice_slot_option(QStringLiteral("practice-slot"),
+        QStringLiteral("The local profile number of a practice viewer."), QStringLiteral("number"));
+    options.addOptions({stats, stats_every, profile_option, game_window_option, game_session_option,
+                        practice_room_option, practice_channel_option, practice_slot_option});
     options.addPositionalArgument(QStringLiteral("link"),
                                   QStringLiteral("A link to a room, to join at once."),
                                   QStringLiteral("[link]"));
@@ -323,6 +423,15 @@ int main(int argc, char* argv[]) {
     const QString game_window = options.value(game_window_option);
     const QString game_session = options.value(game_session_option);
     const bool separate_profile = options.isSet(profile_option);
+    const QString practice_room = options.value(practice_room_option);
+    const QString practice_channel = options.value(practice_channel_option);
+    const int practice_slot = options.value(practice_slot_option).toInt();
+    if (!practice_room.isEmpty()) {
+        const QRegularExpression valid_channel(QStringLiteral("\\ABazzarSpectate-practice-[A-Za-z0-9]{6}\\z"));
+        if (!separate_profile || game_window.isEmpty() || !game_session.isEmpty() ||
+            practice_slot < 1 || practice_slot > 3 || !valid_channel.match(practice_channel).hasMatch())
+            return EXIT_FAILURE;
+    }
     if (separate_profile) {
         const QString profile = options.value(profile_option);
         const QRegularExpression valid_name(QStringLiteral("\\A[a-z0-9][a-z0-9-]{0,31}\\z"));
@@ -394,22 +503,30 @@ int main(int argc, char* argv[]) {
         if (!numeric || !GetWindowThreadProcessId(game, &game_pid)) return EXIT_FAILURE;
         const bool embedded = !game_session.isEmpty();
         const QString channel_path = QDir(QDir::tempPath()).filePath("BazzarSpectate-" + game_session);
+        const QString practice_path = QDir::temp().filePath(practice_channel);
         if (embedded && (!QRegularExpression(QStringLiteral("\\A[a-f0-9]{32}\\z"))
                                .match(game_session).hasMatch() || !QDir(channel_path).exists()))
             return EXIT_FAILURE;
         if (embedded) app.setQuitOnLastWindowClosed(false);
-        engine.rootContext()->setContextProperty(QStringLiteral("gameChannel"),
-                                               embedded ? new GameChannel(channel_path, &engine) : nullptr);
+        if (!practice_room.isEmpty() && !QDir(practice_path).exists()) return EXIT_FAILURE;
+        engine.rootContext()->setContextProperty(QStringLiteral("gameChannel"), embedded
+            ? new GameChannel(channel_path, &engine)
+            : !practice_room.isEmpty() ? new GameChannel(practice_path, &engine) : nullptr);
         QFile version(QDir(QCoreApplication::applicationDirPath()).filePath("../test-version.txt"));
         const QString test_version = version.open(QIODevice::ReadOnly)
             ? QString::fromUtf8(version.readLine()).trimmed() : QStringLiteral("本地测试版");
+        const QString room_api = qEnvironmentVariable("SPECTATE_ROOM_API",
+            "https://api.zhanghaoyang.cn/spectate");
+        PracticeViewer practice_viewer(game_window, room_api);
         engine.setInitialProperties({
             {QStringLiteral("gameWindow"), game_window},
             {QStringLiteral("embeddedKey"), game_session},
             {QStringLiteral("testVersion"), test_version},
             {QStringLiteral("companionPid"), QCoreApplication::applicationPid()},
-            {QStringLiteral("roomApi"), qEnvironmentVariable("SPECTATE_ROOM_API",
-                                 "https://api.zhanghaoyang.cn/spectate")},
+            {QStringLiteral("roomApi"), room_api},
+            {QStringLiteral("practiceRoom"), practice_room},
+            {QStringLiteral("practiceSlot"), practice_slot},
+            {QStringLiteral("practiceViewer"), QVariant::fromValue<QObject*>(&practice_viewer)},
         });
         engine.loadFromModule("Ratcast", "SpectateRoom");
         if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
@@ -438,6 +555,8 @@ int main(int argc, char* argv[]) {
             protect(find("spectateToolbarHint"), "toolbarHintProtected"),
             protect(find("spectateAnnotation"), "annotationProtected"),
         };
+        if (!practice_room.isEmpty() && !room->property("overlayProtected").toBool())
+            return EXIT_FAILURE;
         SpectatePointer pointer(overlays);
         qApp->installNativeEventFilter(&pointer);
         BOOL animations = TRUE;
@@ -452,6 +571,7 @@ int main(int argc, char* argv[]) {
         auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
                             capture_revision = 0, previous_cursor = POINT{}, laser_state = false,
+                            key_held = false,
                             pointer_states = std::array<bool, 3>{}]() mutable {
             DWORD owner_pid = 0;
             if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
@@ -478,6 +598,17 @@ int main(int argc, char* argv[]) {
                     if (surface.handle)
                         SetWindowPos(surface.handle, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+            const QString laser_key = room->property("laserHoldKey").toString();
+            const int key_number = laser_key.startsWith(u'F') ? laser_key.mid(1).toInt() : 0;
+            const int virtual_key = (key_number >= 6 && key_number <= 9) ? VK_F1 + key_number - 1 : VK_MENU;
+            const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+            const bool holding = on_top && down(virtual_key) &&
+                !down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_LWIN) && !down(VK_RWIN);
+            if (std::exchange(key_held, holding) != holding) {
+                if (!holding && focused == overlays[6].handle && room->property("laserHold").toBool())
+                    SetForegroundWindow(game);
+                QMetaObject::invokeMethod(room, holding ? "beginLaserHold" : "endLaserHold");
             }
             RECT game_rect{};
             POINT cursor{};
@@ -537,10 +668,7 @@ int main(int argc, char* argv[]) {
                     SetWindowPos(annotation, nullptr, 0, 0, 0, 0,
                         SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
                 }
-                if (laser && (laser_changed || focused == game)) {
-                    if (!SetForegroundWindow(annotation) && GetForegroundWindow() == game)
-                        room->setProperty("laserActive", false);
-                }
+                if (laser && (laser_changed || focused == game)) SetForegroundWindow(annotation);
                 const bool over_picture = on_top && have_cursor && under_cursor == game && PtInRect(&game_rect, cursor);
                 const auto point = over_picture
                     ? QPointF(double(cursor.x - game_rect.left) / (game_rect.right - game_rect.left),
@@ -641,7 +769,7 @@ int main(int argc, char* argv[]) {
             QObject::connect(surface.window, &QWindow::heightChanged, &place_after_resize, schedule_placement);
             QObject::connect(surface.window, &QWindow::visibleChanged, &place_after_resize, schedule_placement);
         }
-        follow.start(32);
+        follow.start(16);
         const int result = QGuiApplication::exec();
         qApp->removeNativeEventFilter(&pointer);
         if (embedded) QDir(channel_path).removeRecursively();

@@ -16,6 +16,15 @@ ApplicationWindow {
     required property string roomApi
     required property string testVersion
     property string embeddedKey: ""
+    property string practiceRoom: ""
+    property int practiceSlot: 0
+    property var practiceViewer: null
+    readonly property bool practiceMode: practiceRoom.length > 0
+    property bool practiceStarted: false
+    property bool practiceShown: true
+    property bool practiceExiting: false
+    property int practiceCreated: 0
+    property int selectedPractice: 1
     property bool overlayProtected: false
     property bool speakerProtected: false
     property bool chatProtected: false
@@ -25,6 +34,8 @@ ApplicationWindow {
     property bool annotationProtected: false
     property int companionPid: 0
     property bool laserActive: false
+    property bool laserHold: false
+    readonly property string laserHoldKey: /^F[6-9]$/.test(preferences.laserKey) ? preferences.laserKey : "Alt"
     property var embeddedView: ({ frame: 0, x: 0, y: 0, w: 0, h: 0, overControls: false })
     property double embeddedViewAt: 0
     property point gamePointer: Qt.point(-1, -1)
@@ -123,8 +134,9 @@ ApplicationWindow {
     minimumWidth: settingsOpen && settingsPage !== "main" ? Math.min(360, gameWidth)
         : hosting ? Math.min(compactWidth, gameWidth) : 420
     minimumHeight: hosting ? 40 : 44
-    flags: Qt.Window | Qt.FramelessWindowHint
-    visible: !embedded || (gameFocused && overlayProtected && (hostControlsVisible || settingsOpen))
+    flags: (practiceMode ? Qt.Tool : Qt.Window) | Qt.FramelessWindowHint
+    visible: practiceMode ? overlayProtected && practiceShown :
+        (!embedded || (gameFocused && overlayProtected && (hostControlsVisible || settingsOpen)))
     title: "Bazzar Spectate · 观战"
     color: "transparent"
     Material.theme: Material.Dark
@@ -150,7 +162,8 @@ ApplicationWindow {
         property point quickChatPosition: Qt.point(0, 1)
         property string roomClientKey
         property int roomLimit: 4
-        property string laserKey: "L"
+        property string laserKey: "Alt"
+        property bool practiceNamed: false
         property bool showRoomMarks: true
         property bool inspectCards: true
     }
@@ -163,7 +176,60 @@ ApplicationWindow {
 
     function toggleLaser() {
         if (!laserAvailable) return
+        laserHold = false
         laserActive = !laserActive
+    }
+
+    function beginLaserHold() {
+        if (!laserAvailable || laserActive) return
+        laserHold = true
+        laserActive = true
+    }
+
+    function endLaserHold() {
+        if (!laserHold) return
+        laserHold = false
+        laserActive = false
+    }
+
+    function openPracticeViewer(slot) {
+        if (!practiceViewer || !hosting || !joined || !call.sharing || slot < 1 || slot > 3) return
+        practiceCreated = Math.max(practiceCreated, slot)
+        selectedPractice = slot
+        if (settingsOpen) closeSettingsPage()
+        practiceViewer.start(roomCode, slot)
+    }
+
+    function returnFromPractice() {
+        if (!practiceMode) return
+        laserActive = false
+        if (settingsOpen) closeSettingsPage()
+        practiceViewer.focusGame()
+        practiceShown = false
+    }
+
+    onHostingChanged: if (!hosting && practiceViewer) {
+        practiceViewer.stop()
+        practiceCreated = 0
+        selectedPractice = 1
+    }
+    Connections {
+        target: root.practiceViewer
+        function onFailed() { root.status = "无法启动本机测试观众" }
+    }
+    Timer {
+        interval: 120
+        running: root.practiceMode && root.overlayProtected && !root.practiceStarted
+        onTriggered: {
+            root.practiceStarted = true
+            if (!preferences.practiceNamed) {
+                root.saveNickname("虚拟观众 " + root.practiceSlot)
+                preferences.practiceNamed = true
+            }
+            root.raise()
+            root.requestActivate()
+            root.requestRoom(false, root.practiceRoom)
+        }
     }
 
     Timer {
@@ -182,12 +248,6 @@ ApplicationWindow {
         if (laserActive && (embedded || hosting)) Qt.callLater(function() {
             if (root.laserActive && annotationSurface.visible) annotationSurface.requestActivate()
         })
-    }
-    Shortcut {
-        sequence: "Alt+Shift+" + preferences.laserKey
-        context: Qt.ApplicationShortcut
-        enabled: root.laserAvailable
-        onActivated: root.toggleLaser()
     }
     Shortcut {
         sequence: "Escape"
@@ -410,6 +470,21 @@ ApplicationWindow {
     function command(request) {
         switch (request.action) {
         case "toggleLaser": toggleLaser(); break
+        case "practiceViewer": if (hosting) openPracticeViewer(Number(request.value) || 1); break
+        case "practiceShow":
+            if (practiceMode) {
+                practiceShown = true
+                raise()
+                requestActivate()
+            }
+            break
+        case "practiceReturn": if (practiceMode) returnFromPractice(); break
+        case "practiceStop":
+            if (practiceMode) {
+                practiceExiting = true
+                close()
+            }
+            break
         case "viewFrame":
             if (watching) {
                 embeddedView = JSON.parse(request.value)
@@ -558,7 +633,7 @@ ApplicationWindow {
     property bool manualUpdateCheck: false
     Timer {
         interval: 1000
-        running: root.gameFocused && !root.autoChecked
+        running: root.gameFocused && !root.practiceMode && !root.autoChecked
         onTriggered: {
             root.autoChecked = true
             if (!root.embedded || root.overlayProtected) root.checkUpdate(false)
@@ -609,7 +684,7 @@ ApplicationWindow {
 
     Component.onCompleted: if (embedded) call.setEmbeddedFrames(embeddedKey)
     Timer {
-        running: root.embedded
+        running: root.embedded || root.practiceMode
         interval: 100
         repeat: true
         onTriggered: {
@@ -622,7 +697,8 @@ ApplicationWindow {
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
                 roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
-                laserAvailable: root.laserAvailable, laserActive: root.laserActive, laserKey: preferences.laserKey,
+                laserAvailable: root.laserAvailable, laserActive: root.laserActive, laserKey: root.laserHoldKey,
+                practiceShown: root.practiceMode && root.practiceShown, practiceSlot: root.practiceSlot,
                 companionPid: root.companionPid,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
                 chatReply: root.chatReply, chatSent: root.chatSent,
@@ -848,15 +924,22 @@ ApplicationWindow {
     function finishClose() {
         exitTimer.stop()
         mayClose = true
-        if (gameShutdown) Qt.callLater(Qt.quit)
+        if (gameShutdown || practiceMode) Qt.callLater(Qt.quit)
         else Qt.callLater(root.close)
     }
 
     onClosing: event => {
+        if (practiceMode && !practiceExiting) {
+            event.accepted = false
+            returnFromPractice()
+            return
+        }
         if (nicknameSave.running) saveNickname()
         if (mayClose || (!quitting && !opening && !hostReady && !pendingRoomClose &&
-                        call.state === CallController.Idle))
+                        call.state === CallController.Idle)) {
+            if (practiceMode) Qt.callLater(Qt.quit)
             return
+        }
         event.accepted = false
         if (quitting)
             return
@@ -1373,10 +1456,11 @@ ApplicationWindow {
                     : root.hosting && root.joined
                     ? roster.count + " 人观看" +
                         (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
+                    : root.practiceMode ? "虚拟观众 " + root.practiceSlot + " · " + root.practiceRoom
                     : root.joined ? "观战 · " + root.roomCode : "观战"
                 DragHandler {
                     target: null
-                    enabled: !root.hosting
+                    enabled: !root.hosting && !root.practiceMode
                     onActiveChanged: if (active) root.startSystemMove()
                 }
             }
@@ -1394,16 +1478,19 @@ ApplicationWindow {
             }
             SpectateButton {
                 id: shareEnd
-                visible: !root.settingsOpen && call.state !== CallController.Idle
-                text: root.hosting ? "结束共享" : "离开房间"
-                destructive: true
+                visible: !root.settingsOpen && (root.practiceMode || call.state !== CallController.Idle)
+                text: root.practiceMode ? "切回房主" : root.hosting ? "结束共享" : "离开房间"
+                destructive: !root.practiceMode
                 Layout.alignment: Qt.AlignVCenter
                 leftPadding: root.collapsed ? 8 : 12
                 rightPadding: leftPadding
-                onClicked: call.leave()
+                onClicked: {
+                    if (root.practiceMode) root.returnFromPractice()
+                    else call.leave()
+                }
             }
             RoomIcon {
-                visible: !root.settingsOpen && call.state === CallController.Idle
+                visible: !root.practiceMode && !root.settingsOpen && call.state === CallController.Idle
                 glyph: "x"
                 compactIcon: true
                 text: "关闭"
@@ -1447,7 +1534,7 @@ ApplicationWindow {
             text: root.speakerNames.length ? "正在说话　" + root.speakerNames.join("、") : ""
         }
         ColumnLayout {
-            visible: call.state === CallController.Idle
+            visible: !root.practiceMode && call.state === CallController.Idle
             Layout.fillWidth: true
             Label { text: "你的昵称" }
             TextField {
@@ -3083,13 +3170,40 @@ ApplicationWindow {
             }
             SettingsHeading { text: "观看" }
             RowLayout {
+                visible: root.hostControlsVisible && !!root.practiceViewer
+                Layout.fillWidth: true
+                SettingsLabel { text: "单机联调"; Layout.fillWidth: true }
+                SpectateButton {
+                    text: "新增虚拟观众"
+                    enabled: root.practiceCreated < 3 && root.roomCount < root.roomLimit
+                    onClicked: root.openPracticeViewer(root.practiceCreated + 1)
+                }
+            }
+            RowLayout {
+                visible: root.hostControlsVisible && root.practiceCreated > 0
+                Layout.fillWidth: true
+                SettingsLabel { text: "观众身份" }
+                SettingsPicker {
+                    Layout.fillWidth: true
+                    Accessible.name: "虚拟观众身份"
+                    choices: Array.from({length: root.practiceCreated}, (_, index) =>
+                        ({ id: String(index + 1), name: "虚拟观众 " + (index + 1) }))
+                    selected: String(root.selectedPractice)
+                    onChosen: slot => root.selectedPractice = Number(slot)
+                }
+                SpectateButton {
+                    text: "切换视角"
+                    onClicked: root.openPracticeViewer(root.selectedPractice)
+                }
+            }
+            RowLayout {
                 Layout.fillWidth: true
                 SettingsLabel { text: "激光笔快捷键" }
                 SettingsPicker {
                     Layout.fillWidth: true
                     Accessible.name: "激光笔快捷键"
-                    choices: ["L", "M", "F6", "F7", "F8", "F9"].map(key => ({id: key, name: "Alt + Shift + " + key}))
-                    selected: preferences.laserKey
+                    choices: ["Alt", "F6", "F7", "F8", "F9"].map(key => ({id: key, name: "按住 " + key}))
+                    selected: root.laserHoldKey
                     onChosen: key => preferences.laserKey = key
                 }
             }

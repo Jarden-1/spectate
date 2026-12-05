@@ -16,6 +16,8 @@ namespace BazzarSpectate
         private const string RoomInput = "SpectateRoomCode";
         [DllImport("user32.dll")]
         private static extern bool AllowSetForegroundWindow(uint processId);
+        [DllImport("user32.dll")]
+        private static extern short GetAsyncKeyState(int key);
         private GameMenu menu;
         private Process companion;
         private string directory;
@@ -83,7 +85,7 @@ namespace BazzarSpectate
             public bool settingsOpen, settingsProtected, updateAvailable;
             public bool laserActive, laserAvailable;
             public uint companionPid;
-            public string laserKey = "L";
+            public string laserKey = "Alt";
             public string updateMessage = "";
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
@@ -200,6 +202,13 @@ namespace BazzarSpectate
             {
                 pollAt = now + .1f;
                 ReadState();
+            }
+            if (state.laserAvailable && gameFocused && state.companionPid != 0)
+            {
+                int key = state.laserKey.Length == 2 && state.laserKey[0] == 'F'
+                    ? 0x70 + state.laserKey[1] - '1' : 0x12;
+                if ((GetAsyncKeyState(key) & 0x8000) != 0)
+                    AllowSetForegroundWindow(state.companionPid);
             }
             if (state.joined && !Application.runInBackground)
             {
@@ -394,13 +403,6 @@ namespace BazzarSpectate
 
         private void OnGUI()
         {
-            if (state.laserAvailable && Event.current.type == EventType.KeyDown && Event.current.alt &&
-                Event.current.shift && Event.current.keyCode.ToString() == state.laserKey)
-            {
-                if (state.companionPid != 0) AllowSetForegroundWindow(state.companionPid);
-                Send("toggleLaser");
-                Event.current.Use();
-            }
             if (state.hosting && Event.current.type == EventType.KeyDown &&
                 Event.current.alt && Event.current.shift)
             {
