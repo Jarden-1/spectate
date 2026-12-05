@@ -484,7 +484,7 @@ namespace BazzarSpectate
             GUILayout.Space(12);
             var divider = GUILayoutUtility.GetRect(0, 1, GUILayout.ExpandWidth(true));
             if (Event.current.type == EventType.Repaint) GUI.DrawTexture(divider, rail);
-            GUILayout.Space(8);
+            GUILayout.Space(16);
             GUILayout.BeginHorizontal();
             GUILayout.Label("自动共享当前游戏窗口", rowLabel, GUILayout.Height(44));
             GUILayout.FlexibleSpace();

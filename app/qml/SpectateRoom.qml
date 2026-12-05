@@ -1365,6 +1365,7 @@ ApplicationWindow {
             }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
+                Layout.topMargin: 8
                 RoomLimitPicker { live: false }
                 SpectateButton {
                     Layout.preferredHeight: 40
@@ -1527,11 +1528,12 @@ ApplicationWindow {
                     visible: root.membersVisible
                     Layout.fillWidth: true
                     Label {
-                        Layout.fillWidth: true
+                        visible: !root.hosting
                         text: "成员 " + root.roomCount + " / " + root.roomLimit
-                        color: "#ffd18f"
+                        color: root.settingsInk
                     }
                     RoomLimitPicker { visible: root.hosting; live: true }
+                    Item { Layout.fillWidth: true }
                 }
 
                 ListView {
@@ -2594,41 +2596,54 @@ ApplicationWindow {
         required property var choices
         required property string selected
         property string defaultChoice: choices.length ? choices[0].id : ""
-        readonly property int optionHeight: 36
+        property bool quiet: false
+        property int minimumMenuWidth: 0
+        readonly property int optionHeight: quiet ? 30 : 36
         signal chosen(string deviceId)
         model: choices
         textRole: "name"
         valueRole: "id"
         currentValue: choices.some(choice => choice.id === selected) ? selected : defaultChoice
-        implicitHeight: 40
-        leftPadding: 11
-        rightPadding: 35
+        implicitHeight: quiet ? 32 : 40
+        leftPadding: quiet ? 4 : 11
+        rightPadding: quiet ? 23 : 35
         font.family: "Microsoft YaHei UI"
         font.pixelSize: 15
-        font.weight: Font.Bold
+        font.weight: quiet ? Font.Medium : Font.Bold
         contentItem: Text {
             text: picker.displayText
-            color: picker.enabled ? "#ffdbad" : "#9d8b77"
+            color: !picker.enabled ? "#9d8b77" : picker.quiet ? root.settingsInk : "#ffdbad"
             font: picker.font
-            style: Text.Outline
+            style: picker.quiet ? Text.Normal : Text.Outline
             styleColor: "#4b2310"
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
-        background: GamePlate {
-            corner: 6
-            lit: picker.hovered || picker.visualFocus || picker.popup.visible
-            faceLight: picker.hovered ? "#66543f" : "#b5333031"
-            faceDark: "#ed201b1b"
+        background: Item {
+            GamePlate {
+                anchors.fill: parent
+                visible: !picker.quiet
+                corner: 6
+                lit: picker.hovered || picker.visualFocus || picker.popup.visible
+                faceLight: picker.hovered ? "#66543f" : "#b5333031"
+                faceDark: "#ed201b1b"
+            }
+            Rectangle {
+                anchors.fill: parent
+                visible: picker.quiet && (picker.hovered || picker.visualFocus || picker.popup.visible)
+                radius: 4
+                color: "#57402c"
+                border.color: picker.visualFocus ? "#c19058" : "transparent"
+            }
         }
         indicator: IconImage {
-            x: picker.width - width - 10
+            x: picker.width - width - (picker.quiet ? 5 : 10)
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
+            width: picker.quiet ? 12 : 16
+            height: width
             source: Qt.resolvedUrl("icons/chevron.svg")
             rotation: picker.popup.visible ? 180 : 0
-            color: root.gameGold
+            color: picker.quiet ? "#ceb08b" : root.gameGold
         }
         delegate: ItemDelegate {
             id: option
@@ -2671,7 +2686,7 @@ ApplicationWindow {
             readonly property bool opensAbove: desiredHeight > below && above > below
             margins: 4
             padding: 3
-            width: picker.width
+            width: Math.max(picker.minimumMenuWidth, picker.width)
             height: Math.min(desiredHeight, opensAbove ? above : below)
             y: opensAbove ? -height : picker.height
             contentItem: ListView {
@@ -2711,14 +2726,19 @@ ApplicationWindow {
     component RoomLimitPicker: SettingsPicker {
         id: limitPicker
         required property bool live
+        quiet: live
+        displayText: live ? "成员 " + root.roomCount + " / " + root.roomLimit : currentText
         implicitWidth: Math.ceil(limitText.advanceWidth) + leftPadding + rightPadding + 2
-        Accessible.name: "房间人数上限（含房主）"
+        minimumMenuWidth: live ? Math.ceil(optionText.advanceWidth) + 42 : 0
+        Accessible.name: live ? "成员 " + root.roomCount + " 人，调整房间人数上限，当前 " + root.roomLimit + " 人（含房主）"
+                              : "房间人数上限（含房主）"
         enabled: !root.opening && !root.roomChange
         choices: [{ id: "1", name: "上限 1 人" }, { id: "2", name: "上限 2 人" },
                   { id: "3", name: "上限 3 人" }, { id: "4", name: "上限 4 人" }]
         defaultChoice: "4"
         selected: String(live ? root.roomLimit : preferences.roomLimit)
-        TextMetrics { id: limitText; text: "上限 4 人"; font: limitPicker.font }
+        TextMetrics { id: limitText; text: limitPicker.live ? limitPicker.displayText : "上限 4 人"; font: limitPicker.font }
+        TextMetrics { id: optionText; text: "上限 4 人"; font: limitPicker.font }
         onChosen: id => root.setRoomLimit(Number(id))
     }
 
