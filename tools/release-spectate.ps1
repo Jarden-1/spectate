@@ -40,30 +40,15 @@ $staged = (Get-Content -LiteralPath "$packageRoot/BazzarSpectate/test-version.tx
 if ($staged -cne $Version) { throw "Staged package is $staged, expected $Version." }
 
 $page = Join-Path $release 'index.html'
-$previousEncoding = [Console]::OutputEncoding
-try {
-    [Console]::OutputEncoding = [Text.Encoding]::UTF8
-    $template = (& git -C $repo show "${commit}:website/spectate/index.html") -join "`n"
-    if ($LASTEXITCODE) { throw 'Cannot read the download page from the candidate source commit.' }
-} finally { [Console]::OutputEncoding = $previousEncoding }
+$siteArchive = Join-Path $release 'site-source.zip'
+$siteSource = Join-Path $release 'site-source'
+& git -C $repo archive --format=zip "--output=$siteArchive" $commit -- website/spectate
+if ($LASTEXITCODE) { throw 'Cannot read the download page from the candidate source commit.' }
+Expand-Archive -LiteralPath $siteArchive -DestinationPath $siteSource
+$template = Get-Content -LiteralPath "$siteSource/website/spectate/index.html" -Raw -Encoding utf8
 $marker = '<span class="version">测试版</span>'
 if ([regex]::Matches($template, [regex]::Escape($marker)).Count -ne 1) { throw 'Expected one download version marker.' }
-$asset = 'website/spectate/card-table.webp'
-$art = Join-Path $release 'card-table.webp'
-$assetInfo = [Diagnostics.ProcessStartInfo]::new('git')
-$assetInfo.UseShellExecute = $false
-$assetInfo.RedirectStandardOutput = $true
-foreach ($argument in @('-C', $repo, 'cat-file', 'blob', "${commit}:$asset")) {
-    $assetInfo.ArgumentList.Add($argument)
-}
-$assetProcess = [Diagnostics.Process]::Start($assetInfo)
-try {
-    $stream = [IO.File]::Create($art)
-    try { $assetProcess.StandardOutput.BaseStream.CopyTo($stream) }
-    finally { $stream.Dispose() }
-    $assetProcess.WaitForExit()
-    if ($assetProcess.ExitCode) { throw 'Cannot read the site image from the candidate source.' }
-} finally { $assetProcess.Dispose() }
+$art = Join-Path $siteSource 'website/spectate/card-table.webp'
 $inline = [Convert]::ToBase64String([IO.File]::ReadAllBytes($art))
 $template.Replace($marker, ('<span class="version">' + $Version + '</span>')).Replace(
     'src="card-table.webp"', ('src="data:image/webp;base64,' + $inline + '"')) |
