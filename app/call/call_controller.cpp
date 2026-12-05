@@ -1077,6 +1077,11 @@ void CallController::roomChime() {
 #endif
 }
 
+double CallController::annotationClock() const {
+    return double(std::chrono::duration_cast<std::chrono::milliseconds>(
+        SteadyClock::instance().now().time_since_epoch()).count());
+}
+
 QString CallController::prepareTestUpdater() {
     const QDir companion(QCoreApplication::applicationDirPath());
     const QFileInfo updater(companion.filePath("../../../BazzarSpectateUpdater.exe"));

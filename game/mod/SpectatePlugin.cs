@@ -3,6 +3,7 @@ using System;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using UnityEngine;
 
 namespace BazzarSpectate
@@ -13,6 +14,8 @@ namespace BazzarSpectate
         private const string DefaultApi = "https://api.zhanghaoyang.cn/spectate";
         private const string RoomAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
         private const string RoomInput = "SpectateRoomCode";
+        [DllImport("user32.dll")]
+        private static extern bool AllowSetForegroundWindow(uint processId);
         private GameMenu menu;
         private Process companion;
         private string directory;
@@ -26,6 +29,11 @@ namespace BazzarSpectate
         private Rect roomLimitAnchor;
         private Rect deviceAnchor, deviceViewport;
         private Rect lastStage;
+        private Rect laserViewport;
+        private long paintedCaptureFrame;
+        private bool pointerOverViewerControls, forcedBackgroundUpdates;
+        private float nextLaserFrame, nextCards;
+        private bool cardReadFailed;
         private Device[] menuDevices;
         private string selectedDevice;
         private Vector2 deviceScroll;
@@ -73,6 +81,9 @@ namespace BazzarSpectate
             public int roomCount, roomLimit = 4;
             public bool chatSent, copied, recordVoice = true;
             public bool settingsOpen, settingsProtected, updateAvailable;
+            public bool laserActive, laserAvailable;
+            public uint companionPid;
+            public string laserKey = "L";
             public string updateMessage = "";
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
@@ -84,6 +95,14 @@ namespace BazzarSpectate
         {
             public string id, name;
             public bool muted, speaking, camera, reconnecting, sharing;
+        }
+
+        [Serializable]
+        private sealed class PlaybackGeometry
+        {
+            public long frame;
+            public float x, y, w, h;
+            public bool overControls;
         }
 
         [Serializable]
@@ -182,6 +201,17 @@ namespace BazzarSpectate
                 pollAt = now + .1f;
                 ReadState();
             }
+            if (state.joined && !Application.runInBackground)
+            {
+                Application.runInBackground = true;
+                forcedBackgroundUpdates = true;
+            }
+            else if (!state.joined) RestoreBackgroundUpdates();
+            if (state.hosting && (gameFocused || state.laserActive) && now >= nextCards)
+            {
+                nextCards = now + .35f;
+                PublishVisibleCards();
+            }
             if ((hostPending || joinPending) && now - operationAt >= 18)
             {
                 Send("leave");
@@ -198,6 +228,20 @@ namespace BazzarSpectate
                 CloseView();
             if (!open || !state.joined || state.hosting) return;
             if (video.Update() && video.Texture != null) lastNewFrame = now;
+            if (now >= nextLaserFrame)
+            {
+                nextLaserFrame = now + .10f;
+                float scale = Mathf.Clamp(Screen.height / 1080f, .58f, 1.6f);
+                bool valid = !state.settingsOpen && !settings && (gameFocused || state.laserActive) && video.Texture != null &&
+                    now - lastNewFrame < .45f && laserViewport.width > 0;
+                Send("viewFrame", JsonUtility.ToJson(new PlaybackGeometry
+                {
+                    frame = valid ? paintedCaptureFrame : 0,
+                    x = laserViewport.x * scale / Screen.width, y = laserViewport.y * scale / Screen.height,
+                    w = laserViewport.width * scale / Screen.width, h = laserViewport.height * scale / Screen.height,
+                    overControls = pointerOverViewerControls
+                }));
+            }
             if (state.camera && !selfHidden && own.Update() && own.Texture != null)
                 cameraRequested = false;
             if (viewedPeer.Length != 0) remote.Update();
@@ -211,6 +255,17 @@ namespace BazzarSpectate
             {
                 reportAt = now + 5f;
                 Logger.LogInfo($"Spectate playback: {fps} new frames/s at {video.Texture.width}×{video.Texture.height}.");
+            }
+        }
+
+        private void PublishVisibleCards()
+        {
+            if (cardReadFailed) return;
+            try { Send("visibleCards", JsonUtility.ToJson(VisibleCards.Read())); }
+            catch (Exception error)
+            {
+                cardReadFailed = true;
+                Logger.LogWarning("Could not read visible cards: " + error.GetType().Name);
             }
         }
 
@@ -339,6 +394,13 @@ namespace BazzarSpectate
 
         private void OnGUI()
         {
+            if (state.laserAvailable && Event.current.type == EventType.KeyDown && Event.current.alt &&
+                Event.current.shift && Event.current.keyCode.ToString() == state.laserKey)
+            {
+                if (state.companionPid != 0) AllowSetForegroundWindow(state.companionPid);
+                Send("toggleLaser");
+                Event.current.Use();
+            }
             if (state.hosting && Event.current.type == EventType.KeyDown &&
                 Event.current.alt && Event.current.shift)
             {
@@ -593,6 +655,12 @@ namespace BazzarSpectate
             GUI.enabled = enabled && (video.Texture != null || state.recording);
             if (RoomButton(6, state.recording ? "停止录制" : "录制", state.recording)) Send("record");
             GUI.enabled = enabled;
+            if (state.laserAvailable && GUILayout.Button(new GUIContent(toolbarIcons[9], "激光笔"),
+                state.laserActive ? primaryButton : button, GUILayout.Width(46), GUILayout.Height(46)))
+            {
+                if (state.companionPid != 0) AllowSetForegroundWindow(state.companionPid);
+                Send("toggleLaser");
+            }
             GUILayout.EndHorizontal();
 
             var stage = GUILayoutUtility.GetRect(width, Mathf.Max(80, height - 61),
@@ -601,6 +669,8 @@ namespace BazzarSpectate
             float side = Mathf.Min(290, width * .48f);
             var sidebar = new Rect(lastStage.xMax - side - 8, lastStage.y + 38, side,
                 Mathf.Max(60, height - 110));
+            if (Event.current.type == EventType.Repaint)
+                pointerOverViewerControls = (chat || members) && sidebar.Contains(Event.current.mousePosition);
             enabled = GUI.enabled;
             if ((chat || members) && sidebar.Contains(Event.current.mousePosition)) GUI.enabled = false;
             DrawVideo(lastStage);
@@ -649,6 +719,8 @@ namespace BazzarSpectate
                 DrawPicture(stage, picture, false);
                 if (Event.current.type == EventType.Repaint && lastPaint != Time.frameCount)
                 {
+                    laserViewport = FitPicture(stage, picture);
+                    paintedCaptureFrame = video.CaptureFrame;
                     lastPaint = Time.frameCount;
                     if (displayedSequence != video.Sequence)
                     {
@@ -657,6 +729,7 @@ namespace BazzarSpectate
                     }
                 }
             }
+            else if (Event.current.type == EventType.Repaint) laserViewport = default;
             string playback = Array.Exists(state.members, member => member.sharing && member.reconnecting) ? "正在重连…"
                 : picture == null ? "等待房主画面…" : Time.unscaledTime - lastNewFrame > 2.5f ? "画面停滞"
                 : state.showFps ? fps + " FPS" : "";
@@ -669,6 +742,8 @@ namespace BazzarSpectate
             if ((state.camera || cameraRequested) && !selfHidden)
             {
                 Rect self = DrawCameraGrip(stage, selfCorner, ref selfCameraWidth, 1);
+                if (Event.current.type == EventType.Repaint && self.Contains(Event.current.mousePosition))
+                    pointerOverViewerControls = true;
                 GUI.Box(self, GUIContent.none, panel);
                 if (own.Texture != null) DrawPicture(self, own.Texture, state.mirror);
                 if (own.Texture == null)
@@ -691,6 +766,8 @@ namespace BazzarSpectate
             if (viewedPeer.Length != 0)
             {
                 Rect face = DrawCameraGrip(stage, remoteCorner, ref remoteCameraWidth, 2);
+                if (Event.current.type == EventType.Repaint && face.Contains(Event.current.mousePosition))
+                    pointerOverViewerControls = true;
                 GUI.Box(face, GUIContent.none, panel);
                 if (remote.Texture != null) DrawPicture(face, remote.Texture, false);
                 var member = Array.Find(state.members, entry => entry.id == viewedPeer);
@@ -755,12 +832,17 @@ namespace BazzarSpectate
                 GUI.Label(CameraGrip(rect, corner), corner % 2 == 0 ? "↘" : "↙", videoLabel);
         }
 
-        private static void DrawPicture(Rect available, Texture2D picture, bool mirror)
+        private static Rect FitPicture(Rect available, Texture2D picture)
         {
             float ratio = Mathf.Min(available.width / picture.width, available.height / picture.height);
             float width = picture.width * ratio, height = picture.height * ratio;
-            var target = new Rect(available.center.x - width / 2, available.center.y - height / 2, width, height);
-            GUI.DrawTextureWithTexCoords(target, picture, new Rect(mirror ? 1 : 0, 1, mirror ? -1 : 1, -1), false);
+            return new Rect(available.center.x - width / 2, available.center.y - height / 2, width, height);
+        }
+
+        private static void DrawPicture(Rect available, Texture2D picture, bool mirror)
+        {
+            GUI.DrawTextureWithTexCoords(FitPicture(available, picture),
+                picture, new Rect(mirror ? 1 : 0, 1, mirror ? -1 : 1, -1), false);
         }
 
         private void DrawSidebar(float width, float height)
@@ -1105,6 +1187,7 @@ namespace BazzarSpectate
 
         private void StopLocal()
         {
+            RestoreBackgroundUpdates();
             companion?.Dispose();
             companion = null;
             video?.Dispose();
@@ -1124,8 +1207,16 @@ namespace BazzarSpectate
             state = new State();
         }
 
+        private void RestoreBackgroundUpdates()
+        {
+            if (!forcedBackgroundUpdates) return;
+            forcedBackgroundUpdates = false;
+            Application.runInBackground = false;
+        }
+
         private void OnDestroy()
         {
+            RestoreBackgroundUpdates();
             Send("close");
             if (companion == null || companion.HasExited) StopLocal();
             else

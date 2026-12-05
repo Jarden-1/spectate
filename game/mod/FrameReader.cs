@@ -17,6 +17,7 @@ namespace BazzarSpectate
         private float nextAttach;
         public Texture2D Texture { get; private set; }
         public uint Sequence => sequence;
+        public long CaptureFrame { get; private set; }
 
         public void ClearTexture()
         {
@@ -56,13 +57,15 @@ namespace BazzarSpectate
                 if (width == 0 && height == 0)
                 {
                     sequence = latest;
+                    CaptureFrame = 0;
                     ClearTexture();
                     return true;
                 }
                 if (width <= 0 || width > 2560 || height <= 0 || height > 1440) return false;
                 int bytes = width * height * 4;
                 if (pixels == null || pixels.Length != bytes) pixels = new byte[bytes];
-                if (view.ReadArray(16, pixels, 0, bytes) != bytes) return false;
+                if (view.ReadArray(24, pixels, 0, bytes) != bytes) return false;
+                CaptureFrame = view.ReadInt64(16);
                 sequence = latest;
             }
             finally { mutex.ReleaseMutex(); }

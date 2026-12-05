@@ -49,6 +49,7 @@
 #endif
 
 #include <algorithm>
+#include <ranges>
 #include <array>
 #include <cmath>
 #include <clocale>
@@ -72,7 +73,7 @@ struct SpectateOverlay {
 
 class SpectatePointer final : public QAbstractNativeEventFilter {
 public:
-    explicit SpectatePointer(const std::array<SpectateOverlay, 6>& overlays)
+    explicit SpectatePointer(const std::array<SpectateOverlay, 7>& overlays)
         : overlays_(overlays) {}
 
     ~SpectatePointer() override {
@@ -113,7 +114,7 @@ public:
 private:
     void prepareFallback(qreal scale);
 
-    const std::array<SpectateOverlay, 6>& overlays_;
+    const std::array<SpectateOverlay, 7>& overlays_;
     HCURSOR game_cursor_ = nullptr;
     HCURSOR invisible_game_cursor_ = nullptr;
     HCURSOR fallback_ = nullptr;
@@ -406,6 +407,7 @@ int main(int argc, char* argv[]) {
             {QStringLiteral("gameWindow"), game_window},
             {QStringLiteral("embeddedKey"), game_session},
             {QStringLiteral("testVersion"), test_version},
+            {QStringLiteral("companionPid"), QCoreApplication::applicationPid()},
             {QStringLiteral("roomApi"), qEnvironmentVariable("SPECTATE_ROOM_API",
                                  "https://api.zhanghaoyang.cn/spectate")},
         });
@@ -434,6 +436,7 @@ int main(int argc, char* argv[]) {
             protect(find("spectateQuickChat"), "quickChatProtected"),
             protect(find("spectateCopyToast"), "toastProtected"),
             protect(find("spectateToolbarHint"), "toolbarHintProtected"),
+            protect(find("spectateAnnotation"), "annotationProtected"),
         };
         SpectatePointer pointer(overlays);
         qApp->installNativeEventFilter(&pointer);
@@ -448,7 +451,7 @@ int main(int argc, char* argv[]) {
         bool placement_dirty = true;
         auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
-                            capture_revision = 0, previous_cursor = POINT{},
+                            capture_revision = 0, previous_cursor = POINT{}, laser_state = false,
                             pointer_states = std::array<bool, 3>{}]() mutable {
             DWORD owner_pid = 0;
             if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
@@ -471,7 +474,7 @@ int main(int argc, char* argv[]) {
             }
             if (std::exchange(topmost, on_top) != on_top) {
                 room->setProperty("gameFocused", on_top);
-                for (const auto& surface : overlays)
+                for (const auto& surface : std::views::reverse(overlays))
                     if (surface.handle)
                         SetWindowPos(surface.handle, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
@@ -520,11 +523,48 @@ int main(int argc, char* argv[]) {
             POINT origin{};
             if (!ClientToScreen(game, &origin)) return;
             OffsetRect(&game_rect, origin.x, origin.y);
+            const auto annotation = overlays[6].handle;
+            const bool laser = room->property("laserActive").toBool();
+            const bool laser_changed = std::exchange(laser_state, laser) != laser;
+            if (annotation && !laser && laser_changed && focused == annotation)
+                SetForegroundWindow(game);
+            if (annotation && IsWindowVisible(annotation)) {
+                const auto style = GetWindowLongPtrW(annotation, GWL_EXSTYLE);
+                const auto quiet = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
+                const auto next_style = laser ? style & ~LONG_PTR(quiet) : style | quiet;
+                if (style != next_style) {
+                    SetWindowLongPtrW(annotation, GWL_EXSTYLE, next_style);
+                    SetWindowPos(annotation, nullptr, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+                }
+                if (laser && (laser_changed || focused == game)) {
+                    if (!SetForegroundWindow(annotation) && GetForegroundWindow() == game)
+                        room->setProperty("laserActive", false);
+                }
+                const bool over_picture = on_top && have_cursor && under_cursor == game && PtInRect(&game_rect, cursor);
+                const auto point = over_picture
+                    ? QPointF(double(cursor.x - game_rect.left) / (game_rect.right - game_rect.left),
+                              double(cursor.y - game_rect.top) / (game_rect.bottom - game_rect.top))
+                    : QPointF(-1, -1);
+                if (room->property("gamePointer").toPointF() != point) room->setProperty("gamePointer", point);
+            } else if (room->property("gamePointer").toPointF() != QPointF(-1, -1)) {
+                room->setProperty("gamePointer", QPointF(-1, -1));
+            }
             const int next = room->property("placementRevision").toInt();
             if (!std::exchange(placement_dirty, false) && next == revision &&
                 EqualRect(&previous_game, &game_rect)) return;
             previous_game = game_rect;
             revision = next;
+            if (annotation && IsWindowVisible(annotation)) {
+                SetWindowPos(annotation, on_top ? HWND_TOPMOST : HWND_NOTOPMOST,
+                    game_rect.left, game_rect.top, game_rect.right - game_rect.left,
+                    game_rect.bottom - game_rect.top, SWP_NOACTIVATE);
+                if (on_top)
+                    for (size_t index = 0; index < 6; ++index)
+                        if (IsWindowVisible(overlays[index].handle))
+                            SetWindowPos(overlays[index].handle, HWND_TOPMOST, 0, 0, 0, 0,
+                                SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
+            }
             MONITORINFO monitor{sizeof(MONITORINFO)};
             RECT available = game_rect;
             if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor)) {

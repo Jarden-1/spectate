@@ -1,0 +1,64 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import test from 'node:test';
+
+process.env.SPECTATE_ROOM_PORT = '0';
+const { server } = await import('./index.mjs');
+if (!server.listening) await once(server, 'listening');
+const base = `http://127.0.0.1:${server.address().port}`;
+
+async function request(path, token, method = 'GET', body) {
+    const headers = token ? { authorization: `Bearer ${token}` } : {};
+    if (body) headers['Content-Type'] = 'application/json';
+    const response = await fetch(base + path, { method, headers, body: JSON.stringify(body) });
+    return { status: response.status, body: await response.json() };
+}
+
+test('room markers wake subscribers, authorize data, and clear revoked markers', async () => {
+    try {
+        const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
+        assert.equal(owner.status, 201);
+        const room = '/rooms/' + owner.body.code;
+        const guest = await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) });
+        const hostToken = owner.body.token, guestToken = guest.body.token;
+        const hostPeer = 'a'.repeat(64), guestPeer = 'b'.repeat(64);
+        assert.equal((await request(room + '/session', hostToken, 'POST', { peer: hostPeer })).status, 200);
+        assert.equal((await request(room + '/session', guestToken, 'POST', { peer: guestPeer })).status, 200);
+        const path = room + '/annotations';
+        const marker = { kind: 'point', frame: 123456, stroke: 1, points: [[.52, .42]] };
+        assert.equal((await request(path, null, 'POST', marker)).status, 403);
+        assert.equal((await request(path, guestToken, 'POST', { ...marker, points: [[1.2, .42]] })).status, 400);
+        assert.equal((await request(path, guestToken, 'POST', { kind: 'policy', enabled: false })).status, 403);
+        const start = await request(path, hostToken);
+        assert.equal(start.body.selfColor, 0);
+        const waiting = request(path + '?since=' + start.body.cursor, hostToken);
+        assert.equal((await request(path, guestToken, 'POST', marker)).status, 200);
+        const delivery = await waiting;
+        assert.equal(delivery.body.events.length, 1);
+        assert.equal(delivery.body.events[0].peer, guestPeer);
+        assert.equal(delivery.body.events[0].color, 1);
+        assert.deepEqual(delivery.body.events[0].points, marker.points);
+        assert.equal((await request(path, hostToken, 'POST', { kind: 'policy', enabled: false })).status, 200);
+        assert.equal((await request(path, guestToken, 'POST', marker)).body.error, 'annotations_disabled');
+        const cleared = await request(path, guestToken);
+        assert.equal(cleared.body.events.length, 0);
+        assert.equal(cleared.body.enabled, false);
+        assert.equal((await request(path, hostToken, 'POST', marker)).status, 200);
+        const cards = { kind: 'cards', frame: 123456, cards: [{ id: 'card_1', name: '卡牌',
+            details: '造成伤害', tier: 2, rect: [.12, .30, .18, .24] }] };
+        assert.equal((await request(path, guestToken, 'POST', cards)).status, 403);
+        assert.equal((await request(path, hostToken, 'POST', cards)).status, 200);
+        const snapshot = await request(path, guestToken);
+        assert.equal(snapshot.body.cards.items[0].name, '卡牌');
+        const pending = request(path + '?since=' + snapshot.body.cursor, guestToken);
+        assert.equal((await request(room + '/members/' + guestPeer, hostToken, 'DELETE')).status, 200);
+        assert.equal((await pending).status, 403);
+        const hostState = await request(path, hostToken);
+        const hostWaiting = request(path + '?since=' + hostState.body.cursor, hostToken);
+        assert.equal((await request(room, hostToken, 'DELETE')).status, 200);
+        assert.equal((await hostWaiting).status, 404);
+    } finally {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+    }
+});

@@ -163,6 +163,8 @@ qt_add_qml_module(ratcast_app
         qml/ImageViewer.qml
         qml/Main.qml
         qml/SpectateRoom.qml
+        qml/SpectateMarks.qml
+        qml/SpectateMarkLayer.qml
         qml/MessageView.qml
         qml/PeoplePanel.qml
         qml/RatLogo.qml
@@ -180,6 +182,7 @@ qt_add_qml_module(ratcast_app
         qml/icons/check.svg
         qml/icons/chevron.svg
         qml/icons/circle-dot.svg
+        qml/icons/laser.svg
         qml/icons/copy.svg
         qml/icons/download.svg
         qml/icons/ellipsis.svg
