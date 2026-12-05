@@ -299,8 +299,9 @@ Item {
         readonly property var lineup: Array.isArray(encounter?.lineup) ? encounter.lineup.slice(0, 20) : []
         readonly property var items: lineup.filter(entry => entry && !entry.skill)
         readonly property var skills: lineup.filter(entry => entry?.skill)
-        readonly property var rows: items.concat(skills)
         readonly property int slots: items.reduce((sum, item) => sum + cardSpan(item), 0)
+        readonly property var tierNames: ["青铜", "白银", "黄金", "钻石", "传说"]
+        readonly property var tierColors: ["#db9467", "#c6d2e7", "#ffe079", "#95e8fa", "#ff9e62"]
         readonly property var rewards: [
             { label: "金币", value: Number(encounter?.gold || 0), icon: "coins" },
             { label: "经验", value: Number(encounter?.experience || 0), icon: "xp" }
@@ -346,37 +347,44 @@ Item {
                 width: boardScroll.width
                 spacing: 13
                 GridLayout {
+                    id: encounterHeader
                     Layout.fillWidth: true
                     columns: width >= 470 ? 2 : 1
                     columnSpacing: 18
                     rowSpacing: 12
                     Rectangle {
                         Layout.fillWidth: true
-                        Layout.preferredWidth: parent.columns === 2 ? parent.width * .49 : parent.width
-                        Layout.preferredHeight: Math.min(216, parent.width * .37)
-                        radius: 6
-                        color: "#201710"
-                        border.color: "#936235"
-                        clip: true
-                        Image {
-                            anchors.fill: parent
-                            anchors.margins: 2
-                            source: monsterBoard.portraitBackground(monsterBoard.encounter?.artId)
-                            fillMode: Image.PreserveAspectCrop
-                            asynchronous: true
-                            clip: true
+                        Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .55 : encounterHeader.width
+                        Layout.preferredHeight: Math.min(298, width * (encounterHeader.columns === 2 ? .77 : .55))
+                        radius: 9
+                        border.color: "#e1b268"
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#a9743b" }
+                            GradientStop { position: .52; color: "#553622" }
+                            GradientStop { position: 1; color: "#ad753b" }
                         }
-                        Image {
+                        Item {
                             anchors.fill: parent
-                            anchors.margins: 2
-                            source: monsterBoard.portrait(monsterBoard.encounter?.artId)
-                            fillMode: Image.PreserveAspectFit
-                            asynchronous: true
+                            anchors.margins: 5
+                            clip: true
+                            Image {
+                                anchors.fill: parent
+                                source: monsterBoard.portraitBackground(monsterBoard.encounter?.artId)
+                                fillMode: Image.PreserveAspectCrop
+                                asynchronous: true
+                            }
+                            Image {
+                                anchors.fill: parent
+                                source: monsterBoard.portrait(monsterBoard.encounter?.artId)
+                                fillMode: Image.PreserveAspectFit
+                                asynchronous: true
+                            }
                         }
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        spacing: 6
+                        Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .41 : encounterHeader.width
+                        spacing: 9
                         RowLayout {
                             Layout.fillWidth: true
                             Label {
@@ -413,54 +421,66 @@ Item {
                             color: "#dcb995"
                             wrapMode: Text.Wrap
                         }
-                        RowLayout {
+                        Flow {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: implicitHeight
                             visible: monsterBoard.rewards.length > 0
-                            spacing: 15
+                            spacing: 8
                             Repeater {
                                 model: monsterBoard.rewards
-                                delegate: RowLayout {
+                                delegate: Rectangle {
                                     required property var modelData
-                                    spacing: 5
-                                    Image {
-                                        Layout.preferredWidth: 20
-                                        Layout.preferredHeight: 20
-                                        visible: status === Image.Ready
-                                        source: overlay.cardArt[parent.modelData.icon] || ""
-                                        fillMode: Image.PreserveAspectFit
-                                    }
-                                    Label {
-                                        text: parent.modelData.label + " " + parent.modelData.value
-                                        color: "#f4c58a"
+                                    width: rewardRow.implicitWidth + 14
+                                    height: 28
+                                    color: "#271c12"
+                                    radius: 4
+                                    border.color: "#654627"
+                                    Row {
+                                        id: rewardRow
+                                        anchors.centerIn: parent
+                                        spacing: 5
+                                        Image {
+                                            width: 18
+                                            height: 18
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            visible: status === Image.Ready
+                                            source: overlay.cardArt[parent.parent.modelData.icon] || ""
+                                            fillMode: Image.PreserveAspectFit
+                                        }
+                                        Label {
+                                            anchors.verticalCenter: parent.verticalCenter
+                                            text: parent.parent.modelData.label + " " + parent.parent.modelData.value
+                                            color: "#f4c58a"
+                                        }
                                     }
                                 }
                             }
                         }
-                        Label {
+                        Rectangle {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: 23
                             visible: monsterBoard.encounter?.health > 0
-                            text: visible ? "生命值  " + Number(monsterBoard.encounter.health) : ""
-                            color: "#bde2a8"
-                            font.bold: true
+                            radius: 4
+                            border.color: "#9bb376"
+                            gradient: Gradient {
+                                GradientStop { position: 0; color: "#375b36" }
+                                GradientStop { position: 1; color: "#203c26" }
+                            }
+                            Label {
+                                anchors.centerIn: parent
+                                text: parent.visible ? "生命值  " + Number(monsterBoard.encounter.health) : ""
+                                color: "#e6f1c6"
+                                font.bold: true
+                            }
                         }
-                    }
-                }
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 1
-                    color: "#775638"
-                }
-                RowLayout {
-                    Layout.fillWidth: true
-                    visible: monsterBoard.skills.length > 0
-                    Label { text: "技能"; color: "#eccc9f"; font.bold: true }
-                    Flow {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: implicitHeight
-                        spacing: 7
-                        Repeater {
-                            model: monsterBoard.skills
-                            delegate: MonsterTile {
-                                width: 46
-                                height: 46
+                        Flow {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: implicitHeight
+                            visible: monsterBoard.skills.length > 0
+                            spacing: 9
+                            Repeater {
+                                model: monsterBoard.skills
+                                delegate: MonsterTile { width: 54; height: 54 }
                             }
                         }
                     }
@@ -492,8 +512,8 @@ Item {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.minimumHeight: 38
                     spacing: 2
+                    visible: !!monsterBoard.detail
                     Label {
                         Layout.fillWidth: true
                         text: String(monsterBoard.detail?.name ?? "").slice(0, 100)
@@ -521,9 +541,10 @@ Item {
         id: tile
         required property var modelData
         readonly property bool skill: modelData?.skill === true
-        readonly property color rim: ["#bc8056", "#aab9d1", "#e9b869", "#8dd4ee", "#f19658"][modelData?.tier] || "#b79261"
+        readonly property string quality: monsterBoard.tierNames[modelData?.tier] ?? ""
+        readonly property color rim: monsterBoard.tierColors[modelData?.tier] ?? "#b79261"
         text: String(modelData?.name ?? "").slice(0, 100)
-        Accessible.name: text
+        Accessible.name: [text, quality].filter(Boolean).join("，")
         hoverEnabled: true
         onHoveredChanged: {
             if (hovered) monsterBoard.hovered = modelData
@@ -532,15 +553,26 @@ Item {
         onClicked: monsterBoard.selected = modelData
         background: Rectangle {
             radius: tile.skill ? width / 2 : 5
-            color: "#1b1510"
-            border.color: tile.hovered || tile.activeFocus ? "#ffeead" : tile.rim
+            border.color: tile.hovered || tile.activeFocus ? Qt.lighter(tile.rim, 1.2) : tile.rim
             border.width: tile.hovered || tile.activeFocus ? 2 : 1
+            gradient: Gradient {
+                GradientStop { position: 0; color: Qt.darker(tile.rim, 1.2) }
+                GradientStop { position: .52; color: Qt.darker(tile.rim, 3.2) }
+                GradientStop { position: 1; color: Qt.darker(tile.rim, 1.5) }
+            }
+            Rectangle {
+                anchors.fill: parent
+                anchors.margins: tile.skill ? 4 : 3
+                radius: tile.skill ? width / 2 : 3
+                color: "#1b1510"
+                border.color: Qt.darker(tile.rim, 1.7)
+            }
         }
         contentItem: Item {
             Image {
                 id: artwork
                 anchors.fill: parent
-                anchors.margins: tile.skill ? 6 : 3
+                anchors.margins: tile.skill ? 6 : 5
                 source: monsterBoard.portrait(tile.modelData?.artId)
                 fillMode: tile.skill ? Image.PreserveAspectFit : Image.PreserveAspectCrop
                 asynchronous: true
@@ -559,6 +591,21 @@ Item {
                 elide: Text.ElideRight
                 maximumLineCount: tile.skill ? 2 : 4
                 font.pixelSize: tile.skill ? 10 : 12
+            }
+            Label {
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.margins: 7
+                visible: !tile.skill && tile.quality.length > 0
+                text: tile.quality
+                leftPadding: 3
+                rightPadding: 3
+                topPadding: 1
+                bottomPadding: 1
+                font.pixelSize: 10
+                font.bold: true
+                color: tile.rim
+                background: Rectangle { color: "#ed171210"; radius: 2; border.color: Qt.darker(tile.rim, 1.7) }
             }
         }
     }
@@ -583,6 +630,7 @@ Item {
         readonly property var passiveLines: lines(card?.passive)
         readonly property var legacyLines: !activeLines.length && !passiveLines.length ? lines(card?.details) : []
         readonly property string cooldown: typeof card?.cooldown === "string" ? card.cooldown.slice(0, 10) : ""
+        readonly property string clockArt: artSource("clock-" + tier) || artSource("clock-face")
         readonly property var chips: [card?.size].concat(Array.isArray(card?.types) ? card.types.slice(0, 6) : [])
             .filter(label => typeof label === "string" && label.length > 0)
         readonly property string heroes: (Array.isArray(card?.heroes) ? card.heroes.slice(0, 4) : [])
@@ -765,21 +813,15 @@ Item {
                         font.bold: true
                     }
                 }
-                Rectangle {
+                Item {
                     id: affiliation
                     visible: heroEmblem.visible || cardNote.heroes.length > 0
-                    width: Math.min(heroText.implicitWidth + (heroEmblem.visible ? 37 : 16), parent.width * .38)
-                    height: 30
-                    radius: 4
-                    color: "#2b1d13"
-                    border.color: "#826044"
+                    width: heroEmblem.visible ? 50 : Math.min(heroText.implicitWidth, parent.width * .32)
+                    height: heroEmblem.visible ? 44 : 24
+                    Accessible.name: cardNote.heroes
                     Image {
                         id: heroEmblem
-                        anchors.left: parent.left
-                        anchors.leftMargin: 5
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 22
-                        height: 22
+                        anchors.fill: parent
                         visible: status === Image.Ready
                         source: cardNote.heroArt
                         fillMode: Image.PreserveAspectFit
@@ -787,12 +829,11 @@ Item {
                     Text {
                         id: heroText
                         anchors.fill: parent
-                        anchors.margins: 5
-                        anchors.leftMargin: heroEmblem.visible ? 30 : 5
+                        visible: !heroEmblem.visible
                         text: cardNote.heroes
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
-                        horizontalAlignment: Text.AlignHCenter
+                        horizontalAlignment: Text.AlignRight
                         verticalAlignment: Text.AlignVCenter
                         font.pixelSize: 12
                         color: "#e6c58c"
@@ -817,48 +858,47 @@ Item {
                 Rectangle {
                     id: cooldownBadge
                     visible: cardNote.cooldown.length > 0
-                    width: 52
-                    height: width
-                    radius: width / 2
+                    width: 70
+                    height: 63
+                    radius: height / 2
+                    color: "transparent"
                     border.width: clockFace.visible ? 0 : 1
                     border.color: cardNote.rim
                     gradient: Gradient {
-                        GradientStop { position: 0; color: "#61462d" }
-                        GradientStop { position: .55; color: "#271c15" }
-                        GradientStop { position: 1; color: "#120e12" }
+                        GradientStop { position: 0; color: clockFace.visible ? "transparent" : "#61462d" }
+                        GradientStop { position: .55; color: clockFace.visible ? "transparent" : "#271c15" }
+                        GradientStop { position: 1; color: clockFace.visible ? "transparent" : "#120e12" }
                     }
                     Image {
                         id: clockFace
                         anchors.fill: parent
-                        source: cardNote.artSource("clock-face")
+                        source: cardNote.clockArt
                         visible: status === Image.Ready
                         fillMode: Image.PreserveAspectFit
                     }
                     Column {
                         anchors.centerIn: parent
-                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: cardNote.cooldown; color: "#ffe5bf"; font.pixelSize: 15; font.bold: true }
-                        Row {
+                        anchors.horizontalCenterOffset: clockFace.visible && clockFace.sourceSize.width > clockFace.sourceSize.height * 1.07 ? -6 : 0
+                        spacing: -1
+                        Text {
                             anchors.horizontalCenter: parent.horizontalCenter
-                            spacing: 3
-                            Image {
-                                source: cardNote.artSource("cooldown")
-                                visible: status === Image.Ready && !clockFace.visible
-                                anchors.verticalCenter: parent.verticalCenter
-                                width: 13
-                                height: 13
-                                fillMode: Image.PreserveAspectFit
-                            }
-                            Text { text: "秒"; color: "#dbac66"; font.pixelSize: 10 }
+                            text: cardNote.cooldown
+                            color: "#fff9ee"
+                            style: Text.Outline
+                            styleColor: "#120e0a"
+                            font.pixelSize: 24
+                            font.bold: true
                         }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "秒"; color: "#edb46d"; font.pixelSize: 11; font.bold: true }
                     }
                 }
                 Column {
                     width: parent.width - (cooldownBadge.visible ? cooldownBadge.width + parent.spacing : 0)
                     spacing: 7
                     Text {
-                        visible: !!cardNote.card?.cooldownComparison
+                        visible: cooldownBadge.visible && !!cardNote.card?.cooldownComparison
                         width: parent.width
-                        text: visible ? cardNote.nativeEffect(cardNote.card.cooldownComparison) + " 秒" : ""
+                        text: visible ? "升级冷却  " + cardNote.nativeEffect(cardNote.card.cooldownComparison) + " 秒" : ""
                         textFormat: Text.StyledText
                         wrapMode: Text.Wrap
                         color: "#e2b978"

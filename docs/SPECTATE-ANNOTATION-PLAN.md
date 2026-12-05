@@ -126,6 +126,8 @@ BazaarDB 的卡详情使用带版本路径的站点图片，并提供分品质�
 
 边框显示当前物品品质。随品质改变的数值直接放在对应的效果句和冷却旁。某品质才有的效果标明适用品质。英文副标题来自游戏物品模板，有对应内容时显示。
 
+`0.3.0-dev.26` 的冷却表盘使用游戏的一位小数格式。升阶冷却使用游戏原生计算，同一可见值的连续品质只显示一次。所有品质的显示值相同或数据不完整时，仅显示可靠的当前冷却。怪物阵容的物品卡常显中文品质和对应框色，技能图标裁成圆形后嵌入品质外圈。
+
 从 `0.3.0-dev.23` 起，普通悬停就在主动和被动效果的原句中显示品质数值，例如 `20 » 30 » 40 » 50`。房主端用游戏当前版本的模板和物品副本生成各品质的原生说明，移植 Bazaar++ 图鉴的数值合并与配色规则。变化处按品质着色，未变化的数值只显示一次。默认按住 Ctrl 看附魔，当前附魔排在首行。附魔和激光笔都可在观战设置中自定义单键或双键。窗口较小时，鼠标保持在物品上即可滚动提示。[Bazaar++ 分品质提示实现](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Patches/CollectionPanel/CollectionTierTooltipPreview.cs) · [数值合并代码](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus.Core/Game/CollectionPanel/Tooltips/CollectionTierTooltipTextMerger.cs) · [附魔文本渲染](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Game/ItemEnchantPreview/Preview/ItemEnchantPreviewRenderer.cs)
 
 观众端使用观战插件的提示框呈现原生效果文本。标签位于顶部，中英文名称和所属英雄并排，左侧冷却徽章与主动效果同列，被动效果独立分区。原生图标标记映射为观战插件自己的符号。对照按物品、当前品质、附魔和属性缓存，随现有快照发送。无法生成对照时展示当前效果，旧版房主的快照也能正常显示。

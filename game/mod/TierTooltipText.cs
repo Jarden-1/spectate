@@ -18,6 +18,19 @@ namespace BazzarSpectate
         internal static string Skeleton(string text) => Parts.Replace(text,
             part => part.Value[0] == '<' ? part.Value : "\uE000");
 
+        internal static string MergeCooldown(IReadOnlyList<string> values, IReadOnlyList<int> tiers)
+        {
+            if (values.Count != tiers.Count || values.Any(string.IsNullOrEmpty) ||
+                tiers.Any(tier => tier < 0 || tier >= Colors.Length)) return null;
+            var changes = new List<string>();
+            for (int i = 0; i < values.Count; ++i)
+            {
+                if (i == 0 || values[i] != values[i - 1])
+                    changes.Add("<color=#" + Colors[tiers[i]] + ">" + values[i] + "</color>");
+            }
+            return changes.Count > 1 ? string.Join(Arrow, changes) : null;
+        }
+
         internal static string Merge(IReadOnlyList<string> variants, IReadOnlyList<int> tiers, string fallback)
         {
             if (variants.Count < 2 || variants.Count != tiers.Count || tiers.Any(tier => tier < 0 || tier >= Colors.Length))
