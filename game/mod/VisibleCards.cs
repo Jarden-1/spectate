@@ -32,7 +32,7 @@ namespace BazaarSpectate
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly double CounterToMilliseconds = CounterScale();
         private static readonly ConditionalWeakTable<Card, CachedPreview> CachedPreviews = new ConditionalWeakTable<Card, CachedPreview>();
-        private static readonly ConditionalWeakTable<Card, MonsterCard[]> MonsterLineups = new ConditionalWeakTable<Card, MonsterCard[]>();
+        private static readonly ConditionalWeakTable<Card, CachedLineup> MonsterLineups = new ConditionalWeakTable<Card, CachedLineup>();
 
         [DllImport("kernel32.dll")]
         private static extern bool QueryPerformanceCounter(out long counter);
@@ -86,7 +86,7 @@ namespace BazaarSpectate
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string artId;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-            public int level, gold, experience, health;
+            public int level, gold, experience, health, loot;
         }
 
         [Serializable]
@@ -95,7 +95,7 @@ namespace BazaarSpectate
             public string artId;
             public int span;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-            public bool skill;
+            public bool skill, effectUnavailable;
         }
 
         [Serializable]
@@ -128,6 +128,13 @@ namespace BazaarSpectate
         {
             public string[] active;
             public string[] passive;
+            public bool incomplete;
+        }
+
+        private sealed class CachedLineup
+        {
+            public MonsterCard[] cards;
+            public float retryAt;
         }
 
         private static string Kind(CardController view)
@@ -258,26 +265,31 @@ namespace BazaarSpectate
             {
                 entry.gold = Convert.ToInt32(combat.RewardCombatGold);
                 entry.experience = Convert.ToInt32(combat.RewardCombatXp);
+                // The game's monster reward tooltip lists one item or skill reward.
+                entry.loot = 1;
             }
             var player = tooltip.Monster?.Player;
             if (player == null || !Data.IsManagerCreated()) return;
             if (player.Attributes != null && player.Attributes.TryGetValue(EPlayerAttributeType.HealthMax, out var health))
                 entry.health = Convert.ToInt32(health);
-            if (MonsterLineups.TryGetValue(tooltip.CardInstance, out var known))
+            float now = Time.realtimeSinceStartup;
+            if (MonsterLineups.TryGetValue(tooltip.CardInstance, out var known) && now < known.retryAt)
             {
-                entry.lineup = known;
+                entry.lineup = known.cards;
                 return;
             }
+            entry.lineup = known?.cards;
             object source = Data.GetStatic();
             if (source is Task<JsonGameDataManager> pending)
                 source = pending.Status == TaskStatus.RanToCompletion ? pending.Result : null;
             if (!(source is JsonGameDataManager catalog)) return;
 
             var lineup = new List<MonsterCard>();
+            bool incomplete = false;
             void Add(TCardInstance instance, bool skill)
             {
                 var template = catalog.GetCardById(instance.TemplateId);
-                if (template == null) return;
+                if (template == null) { incomplete = true; return; }
                 var face = new MonsterCard
                 {
                     name = Plain(template.Localization?.Title?.Text, 100), details = "",
@@ -286,26 +298,7 @@ namespace BazaarSpectate
                 };
                 try
                 {
-                    var card = Data.GetCard(instance.InstanceId);
-                    if (card?.Template == null)
-                    {
-                        // Match CardPreviewBase: seed starting-tier attributes, then apply the
-                        // encounter card's tier and enchantment on a local copy.
-                        card = DTOUtils.CreateCard(instance.TemplateId.ToString(), template.Type);
-                        card.Template = template;
-                        card.Size = template.Size;
-                        card.Tags = template.Tags;
-                        card.Attributes = instance.Attributes == null ? new Dictionary<ECardAttributeType, int>()
-                            : new Dictionary<ECardAttributeType, int>(instance.Attributes);
-                        if (template is IHasTierData tierData)
-                            foreach (var stage in tierData.Tiers.Where(stage => stage.Key <= template.StartingTier).OrderBy(stage => stage.Key))
-                                foreach (var attribute in stage.Value.Attributes) card.Attributes[attribute.Key] = attribute.Value;
-                        card.Tier = instance.Tier;
-                        var attributes = TheBazaar.CardExtensions.BuildAttributeDictionaryForTier(card, template, instance.Tier);
-                        if (card is ItemCard item && template is TCardItem itemTemplate && instance is TCardInstanceItem encounterItem)
-                            TheBazaar.CardExtensions.ApplyPreviewEnchantment(itemTemplate, item, attributes, encounterItem.EnchantmentType);
-                        card.Attributes = attributes;
-                    }
+                    var card = EncounterPreview(instance, template);
                     var tooltipData = new CardTooltipData(card, template);
                     face.SetTitle(Plain(tooltipData.GetTitle(), 100), face.name);
                     face.SetHeroes(template.Heroes?.Select(hero => hero.ToString()).Take(4).ToArray());
@@ -315,12 +308,18 @@ namespace BazaarSpectate
                         face.types = template.Tags?.Select(tag => Localize(tag.ToString())).Where(label => label.Length > 0).Take(6).ToArray();
                         face.cooldown = FormatCooldown(tooltipData.GetCurrentAttributeValue(ECardAttributeType.CooldownMax));
                     }
-                    var effects = ReadEffects(tooltipData);
+                    var effects = ReadEffects(tooltipData, allowPartial: true);
                     face.active = MonsterEffectBlock(effects.active);
                     face.passive = MonsterEffectBlock(effects.passive);
                     face.details = PlainEffects(effects, 180);
+                    face.effectUnavailable = effects.incomplete && face.details.Length == 0;
+                    incomplete |= effects.incomplete;
                 }
-                catch (Exception) { /* The lineup can still display the known card art and tier. */ }
+                catch (Exception)
+                {
+                    incomplete = true;
+                    face.effectUnavailable = true;
+                }
                 if (face.name.Length > 0) lineup.Add(face);
             }
             if (player.Hand?.Items != null) foreach (var item in player.Hand.Items.Take(10)) Add(item, false);
@@ -328,8 +327,43 @@ namespace BazaarSpectate
             if (lineup.Count > 0)
             {
                 entry.lineup = lineup.ToArray();
-                MonsterLineups.Add(tooltip.CardInstance, entry.lineup);
+                MonsterLineups.Remove(tooltip.CardInstance);
+                MonsterLineups.Add(tooltip.CardInstance, new CachedLineup
+                {
+                    cards = entry.lineup,
+                    retryAt = incomplete ? now + 2 : float.PositiveInfinity
+                });
             }
+        }
+
+        private static Card EncounterPreview(TCardInstance instance, ITCard template)
+        {
+            Card live = null;
+            if (!string.IsNullOrEmpty(instance.InstanceId))
+            {
+                try { live = Data.GetCard(instance.InstanceId); }
+                catch (KeyNotFoundException) { /* Encounter-only instances may not have a live card. */ }
+            }
+            if (live?.Template != null && live.TemplateId == instance.TemplateId && live.Tier == instance.Tier)
+                return live;
+
+            // Use the game's preview rules for the same tier and enchantment.
+            var card = DTOUtils.CreateCard(instance.TemplateId.ToString(), template.Type);
+            card.Template = template;
+            card.Size = template.Size;
+            card.Tags = template.Tags;
+            card.Attributes = instance.Attributes == null ? new Dictionary<ECardAttributeType, int>()
+                : new Dictionary<ECardAttributeType, int>(instance.Attributes);
+            if (template is IHasTierData tierData && tierData.Tiers != null)
+                foreach (var stage in tierData.Tiers.Where(stage => stage.Key <= template.StartingTier).OrderBy(stage => stage.Key))
+                    if (stage.Value.Attributes != null)
+                        foreach (var attribute in stage.Value.Attributes) card.Attributes[attribute.Key] = attribute.Value;
+            card.Tier = instance.Tier;
+            var attributes = TheBazaar.CardExtensions.BuildAttributeDictionaryForTier(card, template, instance.Tier);
+            if (card is ItemCard item && template is TCardItem itemTemplate && instance is TCardInstanceItem encounterItem)
+                TheBazaar.CardExtensions.ApplyPreviewEnchantment(itemTemplate, item, attributes, encounterItem.EnchantmentType);
+            card.Attributes = attributes;
+            return card;
         }
 
         private static string MonsterEffectBlock(string[] lines)
@@ -342,25 +376,35 @@ namespace BazaarSpectate
         private static string PlainEffects(Effects effects, int length) =>
             Plain(string.Join("\n", effects.active.Concat(effects.passive)), length);
 
-        private static Effects ReadEffects(CardTooltipData tooltip)
+        private static Effects ReadEffects(CardTooltipData tooltip, bool allowPartial = false)
+        {
+            var effects = new Effects { active = Array.Empty<string>(), passive = Array.Empty<string>() };
+            try { effects.active = ReadActiveEffects(tooltip); }
+            catch (Exception) when (allowPartial) { effects.incomplete = true; }
+            try { effects.passive = ReadPassiveEffects(tooltip); }
+            catch (Exception) when (allowPartial) { effects.incomplete = true; }
+            if (effects.active.Length == 0 && effects.passive.Length == 0)
+            {
+                try { effects.passive = SplitEffect(tooltip.GetCardDescription().Item1).Take(8).ToArray(); }
+                catch (Exception) when (allowPartial) { effects.incomplete = true; }
+            }
+            return effects;
+        }
+
+        private static string[] ReadActiveEffects(CardTooltipData tooltip)
         {
             var active = tooltip.GetActiveAbilityTooltipBlock();
-            string[] activeLines = Array.Empty<string>();
-            if (active != null)
-            {
-                try { activeLines = active.SelectMany(segment => SplitEffect(segment.Text)).Take(8).ToArray(); }
-                finally { active.ReturnTooltipSegments(); }
-            }
+            if (active == null) return Array.Empty<string>();
+            try { return active.SelectMany(segment => SplitEffect(segment.Text)).Take(8).ToArray(); }
+            finally { active.ReturnTooltipSegments(); }
+        }
+
+        private static string[] ReadPassiveEffects(CardTooltipData tooltip)
+        {
             var passive = tooltip.GetPassiveTooltipBlock(tooltip.CardInstance).Item1;
-            string[] passiveLines = Array.Empty<string>();
-            if (passive != null)
-            {
-                try { passiveLines = SplitEffect(passive.ToString()).Take(8).ToArray(); }
-                finally { passive.ReturnStringBuilder(); }
-            }
-            if (activeLines.Length == 0 && passiveLines.Length == 0)
-                passiveLines = SplitEffect(tooltip.GetCardDescription().Item1).Take(8).ToArray();
-            return new Effects { active = activeLines, passive = passiveLines };
+            if (passive == null) return Array.Empty<string>();
+            try { return SplitEffect(passive.ToString()).Take(8).ToArray(); }
+            finally { passive.ReturnStringBuilder(); }
         }
 
         private static IEnumerable<string> SplitEffect(string text)

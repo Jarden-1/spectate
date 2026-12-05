@@ -115,6 +115,39 @@ test('room capacity includes the owner, and only the owner can change it', async
     assert.equal((await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) })).status, 200);
 });
 
+test('an unbound join can be retried only with the same attempt before its lease expires', async () => {
+    const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 3 });
+    const room = '/rooms/' + owner.body.code;
+    const path = room + '/join';
+    const body = { clientKey: '2'.repeat(32), joinAttempt: 'd'.repeat(32) };
+    const join = (details = body) => request(path, null, 'POST', details);
+    const first = await join();
+    assert.equal(first.status, 200);
+    assert.equal((await join({ clientKey: body.clientKey })).status, 409);
+    assert.equal((await join({ ...body, joinAttempt: 'e'.repeat(32) })).status, 409);
+
+    const replay = await join();
+    assert.equal(replay.status, 200);
+    assert.deepEqual(replay.body, first.body);
+    const peer = 'b'.repeat(64);
+    assert.equal((await request(room + '/session', replay.body.token, 'POST', { peer })).status, 200);
+    assert.equal((await join()).status, 409);
+    assert.equal((await request(room + '/members/' + peer, owner.body.token, 'DELETE')).status, 200);
+    assert.equal((await join()).status, 403);
+
+    const pending = { clientKey: '3'.repeat(32), joinAttempt: 'd'.repeat(32) };
+    const expired = await join(pending);
+    now += 30_000;
+    await request(room + '/session', owner.body.token, 'POST', { peer: 'a'.repeat(64) });
+    assert.equal((await join(pending)).body.token, expired.body.token);
+    now += 6_000;
+    const fresh = await join(pending);
+    assert.equal(fresh.status, 200);
+    assert.notEqual(fresh.body.token, expired.body.token);
+    assert.equal(fresh.body.count, 2);
+    await request(room, owner.body.token, 'DELETE');
+});
+
 test('kicking blocks reentry and keeps the remaining member active until the owner closes', async () => {
     const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
     const room = '/rooms/' + owner.body.code;
@@ -143,6 +176,7 @@ test('the shared Qt/Unity fixture survives HTTP transport and the UTF-8 ceiling 
     assert.equal((await request(path, owner.body.token, 'POST', { ...marker, futureField: '中'.repeat(22_000) })).status, 400);
     assert.equal((await request(path, owner.body.token, 'POST', marker)).status, 200);
     const delivered = (await request(path, guest.body.token)).body.cards.items;
+    assert.equal(delivered[0].loot, 1);
     assert.equal(delivered[0].lineup[0].cooldown, '4.0');
     assert.equal(delivered[0].lineup[1].skill, true);
     assert.equal(delivered[0].futureField, 'ignored');

@@ -23,6 +23,7 @@
         "name": "焚毁机器人",
         "details": "奖励4金币",
         "kind": "monster",
+        "loot": 1,
         "tier": 2,
         "rect": [0.12, 0.3, 0.18, 0.24],
         "lineup": [

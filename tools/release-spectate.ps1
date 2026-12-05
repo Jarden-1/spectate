@@ -4,32 +4,56 @@ param(
     [string] $Csc,
     [string] $CMake = 'cmake',
     [switch] $UseStagedBuild,
+    [string] $StagedArchive,
     [ValidatePattern('^[a-zA-Z0-9_.@-]+$')] [string] $PublishHost,
     [uri] $PublicBaseUrl = 'https://bazaar.zhanghaoyang.cn'
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+$commit = (& git -C $repo rev-parse --verify HEAD).Trim()
+if ($LASTEXITCODE -or $commit -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot identify the release source commit.' }
+if ($StagedArchive -and !$UseStagedBuild) { throw 'Use -StagedArchive together with -UseStagedBuild.' }
+$release = (New-Item -ItemType Directory -Path "$repo/out/releases/$Version/$([Guid]::NewGuid().ToString('N'))" -Force).FullName
+$archive = 'Bazaar-spectate-Windows-x64.zip'
+$archivePath = Join-Path $release $archive
 if (!$UseStagedBuild) {
     if (!$GamePath -or !$Csc) { throw 'Supply the game path and C# compiler to build the release.' }
-    & "$PSScriptRoot/build-game-mod.ps1" -GamePath $GamePath -Csc $Csc -CMake $CMake -TestVersion $Version
+    & "$PSScriptRoot/build-game-mod.ps1" -GamePath $GamePath -Csc $Csc -CMake $CMake -TestVersion $Version -ArtifactRoot $release
+} else {
+    if (!$StagedArchive) { $StagedArchive = Join-Path $repo "out/$archive" }
+    $inputStream = [IO.File]::Open((Resolve-Path -LiteralPath $StagedArchive).Path,
+        [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::Read)
+    try {
+        $outputStream = [IO.File]::Open($archivePath, [IO.FileMode]::CreateNew)
+        try { $inputStream.CopyTo($outputStream) }
+        finally { $outputStream.Dispose() }
+    } finally { $inputStream.Dispose() }
 }
-$staged = (Get-Content -LiteralPath "$repo/out/game-mod/BazzarSpectate/test-version.txt" -Raw).Trim()
+$packageRoot = Join-Path $release 'verified-package'
+Expand-Archive -LiteralPath $archivePath -DestinationPath $packageRoot
+$packageCommit = (Get-Content -LiteralPath "$packageRoot/source-commit.txt" -Raw).Trim()
+if ($packageCommit -cne $commit) { throw "Candidate source '$packageCommit' differs from the clean release commit '$commit'." }
+$staged = (Get-Content -LiteralPath "$packageRoot/BazzarSpectate/test-version.txt" -Raw).Trim()
 if ($staged -cne $Version) { throw "Staged package is $staged, expected $Version." }
 
-$release = (New-Item -ItemType Directory -Path "$repo/out/releases/$Version" -Force).FullName
 $page = Join-Path $release 'index.html'
-$template = Get-Content -LiteralPath "$repo/website/spectate/index.html" -Raw
+$previousEncoding = [Console]::OutputEncoding
+try {
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $template = (& git -C $repo show "${commit}:website/spectate/index.html") -join "`n"
+    if ($LASTEXITCODE) { throw 'Cannot read the download page from the candidate source commit.' }
+} finally { [Console]::OutputEncoding = $previousEncoding }
 $marker = '<span class="version">测试版</span>'
 if ([regex]::Matches($template, [regex]::Escape($marker)).Count -ne 1) { throw 'Expected one download version marker.' }
 $template.Replace($marker, ('<span class="version">' + $Version + '</span>')) |
     Set-Content -LiteralPath $page -Encoding utf8 -NoNewline
 $channel = Join-Path $release 'test-update'
-& "$PSScriptRoot/publish-test-update.ps1" -ChannelPath $channel -VerifyDownload -DownloadPage $page
-$archive = 'Bazaar-spectate-Windows-x64.zip'
-Copy-Item -LiteralPath "$repo/out/$archive" -Destination (Join-Path $release $archive)
-$archivePath = Join-Path $release $archive
+& "$PSScriptRoot/publish-test-update.ps1" -ChannelPath $channel -VerifyDownload -DownloadPage $page `
+    -PackageRoot $packageRoot -ArchivePath $archivePath
 $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+[ordered]@{ version = $Version; sourceCommit = $commit; archiveSha256 = $hash } |
+    ConvertTo-Json | Set-Content -LiteralPath "$release/release.json" -Encoding utf8
 
 if ($PublishHost) {
     if ($PublishHost.StartsWith('-')) { throw 'An SSH host must not begin with a dash.' }
@@ -41,7 +65,7 @@ if ($PublishHost) {
     $target = "${PublishHost}:${remote}/"
     & scp -o BatchMode=yes $archivePath $page "$channel/manifest.txt" "$PSScriptRoot/publish-spectate-site.py" $target
     if ($LASTEXITCODE) { throw "Upload failed. Remote staging directory: $remote" }
-    & ssh -o BatchMode=yes $PublishHost "python3 $remote/publish-spectate-site.py $remote $hash"
+    & ssh -o BatchMode=yes $PublishHost "python3 $remote/publish-spectate-site.py $remote $hash $commit"
     if ($LASTEXITCODE) { throw "Publication failed. Remote staging directory: $remote" }
 
     $base = $PublicBaseUrl.AbsoluteUri.TrimEnd('/')

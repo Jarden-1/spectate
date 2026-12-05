@@ -32,7 +32,7 @@
 
 1. 两边首次使用同一份完整安装包 `out/Bazaar-spectate-Windows-x64.zip`。测试版本号显示在「观战 → 设置」。
 2. 后续开发构建增大 `-TestVersion`，例如 `0.2.0-dev.3`，并加上 `-SkipArchive`。这会更新本机暂存文件，省去完整安装包压缩。
-3. 用 `tools/release-spectate.ps1 -Version <版本> -GamePath <游戏目录> -Csc <Roslyn 路径> -CMake <CMake 路径>` 一次生成下载页、ZIP 和测试渠道。已完成同版本构建时传入 `-UseStagedBuild`。发布目录位于 `out/releases/<版本>`，只有包内容、清单、页面版本及文件哈希一致才可发布。
+3. 用 `tools/release-spectate.ps1 -Version <版本> -GamePath <游戏目录> -Csc <Roslyn 路径> -CMake <CMake 路径>` 一次生成下载页、ZIP 和测试渠道。已完成同版本构建时传入 `-UseStagedBuild`，也可用 `-StagedArchive` 指定已验收的 ZIP。每次发布在 `out/releases/<版本>/<候选 ID>` 校验自己的 ZIP，并在 `release.json` 记录版本、源码提交和 ZIP SHA-256。候选必须来自当前提交，且包、清单和页面版本一致。
 4. 正式同步下载页和测试渠道时传入 `-PublishHost <SSH 主机>`。服务器先收齐并校验文件，再部署哈希对象、ZIP、下载页，最后替换测试版清单。已发布版本使用相同版本号重试时，清单必须一致。
 
 Qt、Node、C# 的共用回归数据和消息字段见 [协议说明](docs/SPECTATE-WIRE.md)。Windows CI 用 [安装更新验证脚本](tools/tests/test-spectate-install.ps1) 调用真实的安装器和更新器，通过临时游戏目录复核下载、正常退出后应用和防降级。本机可传入 `-Archive <完整 ZIP>` 复核同一流程。

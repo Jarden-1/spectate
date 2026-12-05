@@ -255,11 +255,12 @@ Item {
         }
         Rectangle { width: parent.width; height: 1; color: Qt.darker(cardNote.rim, 1.55) }
         Text {
-            visible: cardNote.isMonster && (cardNote.card.level > 0 || cardNote.card.gold > 0 || cardNote.card.experience > 0)
+            visible: cardNote.isMonster && (cardNote.card.level > 0 || cardNote.card.gold > 0 || cardNote.card.experience > 0 || cardNote.card.loot > 0)
             width: parent.width
             text: visible ? [cardNote.card.level > 0 ? "等级 " + Number(cardNote.card.level) : "",
                 cardNote.card.gold > 0 ? "金币 " + Number(cardNote.card.gold) : "",
-                cardNote.card.experience > 0 ? "经验 " + Number(cardNote.card.experience) : ""].filter(Boolean).join("   ·   ") : ""
+                cardNote.card.experience > 0 ? "经验 " + Number(cardNote.card.experience) : "",
+                cardNote.card.loot > 0 ? "战利品 " + Number(cardNote.card.loot) : ""].filter(Boolean).join("   ·   ") : ""
             color: "#ffd08a"
             font.pixelSize: 14
             wrapMode: Text.Wrap
@@ -348,6 +349,13 @@ Item {
         Repeater {
             model: cardNote.showEnchants ? [] : cardNote.legacyLines
             delegate: EffectLine { text: cardNote.legacyEffect(modelData) }
+        }
+        Text {
+            visible: !cardNote.showEnchants && cardNote.card?.effectUnavailable === true
+            width: parent.width
+            text: "暂无可显示的效果"
+            color: "#e4c6a0"
+            font.pixelSize: 14
         }
         Text {
             visible: cardNote.showEnchants
