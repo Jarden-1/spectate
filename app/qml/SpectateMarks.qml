@@ -28,6 +28,8 @@ Item {
     property double now: Date.now()
     property int shown: 0
     property int discarded: 0
+    property int layoutDrops: 0
+    property int timingDrops: 0
     property double delayTotal: 0
 
     onReceivingChanged: reset()
@@ -112,7 +114,7 @@ Item {
                     event.label = recentStrokes.includes(key) ? "" : (member || (event.color === 0 ? "房主" : "观众"))
                     recentStrokes = recentStrokes.concat([key]).slice(-80)
                     event.received = Date.now()
-                    event.expires = event.received + 1100 - event.age
+                    event.expires = event.received + 2200 - event.age
                     pending.push(event)
                 }
                 pending = pending.slice(-96)
@@ -177,6 +179,8 @@ Item {
         for (const mark of pending) {
             if (mark.expires <= now || (layoutSince > mark.frame && frame >= layoutSince)) {
                 ++discarded
+                if (mark.expires <= now) ++timingDrops
+                else ++layoutDrops
                 continue
             }
             if (frame < mark.frame - 80) {
@@ -185,8 +189,9 @@ Item {
             }
             const latestLayout = cardSnapshots[cardSnapshots.length - 1]
             const sameLayout = latestLayout && layoutSince <= mark.frame && Math.abs(frame - latestLayout.frame) < 1450
-            if (frame - mark.frame > (sameLayout ? 1050 : hosting ? 440 : 320)) {
+            if (frame - mark.frame > (sameLayout ? 2100 : hosting ? 440 : 320)) {
                 ++discarded
+                ++timingDrops
                 continue
             }
             mark.until = now + (mark.kind === "point" ? 1850 : 950)
@@ -214,9 +219,12 @@ Item {
         onTriggered: {
             if (marks.shown || marks.discarded)
                 console.info("Spectate marks: shown=" + marks.shown + ", discarded=" + marks.discarded
+                    + ", layout=" + marks.layoutDrops + ", timing=" + marks.timingDrops
                     + ", mean relay-to-render ms=" + (marks.shown ? Math.round(marks.delayTotal / marks.shown) : 0))
             marks.shown = 0
             marks.discarded = 0
+            marks.layoutDrops = 0
+            marks.timingDrops = 0
             marks.delayTotal = 0
         }
     }
