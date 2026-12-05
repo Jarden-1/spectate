@@ -23,7 +23,7 @@ public:
             if (commands.size() >= 32) break;
             QFile input(directory_.filePath(name));
             if (!input.open(QIODevice::ReadOnly)) continue;
-            const auto request = input.size() <= 8192 ? QJsonDocument::fromJson(input.readAll())
+            const auto request = input.size() <= 65536 ? QJsonDocument::fromJson(input.readAll())
                                                       : QJsonDocument{};
             input.close();
             if (!input.remove()) continue;

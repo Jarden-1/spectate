@@ -15,7 +15,7 @@ namespace spectate {
 
 constexpr DWORD max_width = 2560;
 constexpr DWORD max_height = 1440;
-constexpr DWORD header_bytes = 16;
+constexpr DWORD header_bytes = 24;
 constexpr DWORD mapping_bytes = header_bytes + max_width * max_height * 4;
 
 struct Handle {
@@ -48,6 +48,7 @@ public:
         header[0] = ++sequence_;
         header[1] = 0;
         header[2] = 0;
+        reinterpret_cast<int64_t*>(bytes_ + 16)[0] = 0;
         ReleaseMutex(mutex_.value);
     }
 
@@ -86,6 +87,8 @@ public:
             header[0] = ++sequence_;
             header[1] = output_width;
             header[2] = output_height;
+            reinterpret_cast<int64_t*>(bytes_ + 16)[0] =
+                std::chrono::duration_cast<std::chrono::milliseconds>(frame->capture_time().time_since_epoch()).count();
         }
         ReleaseMutex(mutex_.value);
     }

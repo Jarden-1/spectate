@@ -24,9 +24,9 @@ New-Item -ItemType Directory -Force $media, $companion | Out-Null
 
 $references = @(
     'mscorlib', 'System', 'System.Core', 'netstandard', 'UnityEngine',
-    'UnityEngine.CoreModule', 'UnityEngine.IMGUIModule', 'UnityEngine.TextRenderingModule',
+    'UnityEngine.CoreModule', 'UnityEngine.IMGUIModule', 'UnityEngine.TextRenderingModule', 'UnityEngine.PhysicsModule',
     'UnityEngine.JSONSerializeModule', 'UnityEngine.UnityWebRequestModule',
-    'UnityEngine.UI', 'Unity.TextMeshPro', 'TheBazaarRuntime'
+    'UnityEngine.UI', 'Unity.TextMeshPro', 'TheBazaarRuntime', 'BazaarGameClient', 'BazaarGameShared'
 ) | ForEach-Object { "/reference:$managed/$_.dll" }
 $sources = Get-ChildItem -LiteralPath "$repo/game/mod" -Filter '*.cs' | Select-Object -ExpandProperty FullName
 & $Csc /nologo /target:library /nostdlib "/out:$stage/BazzarSpectate.dll" @references `

@@ -355,6 +355,7 @@ public:
     Q_INVOKABLE void setSpectatePeers(const QStringList& peers);
     Q_INVOKABLE void shareGameWindow(const QString& window);
     Q_INVOKABLE void roomChime();
+    Q_INVOKABLE double annotationClock() const;
     Q_INVOKABLE void checkTestUpdate();
     Q_INVOKABLE bool launchTestUpdater();
     Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;

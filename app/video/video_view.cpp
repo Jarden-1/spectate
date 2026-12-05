@@ -75,12 +75,15 @@ QSGNode* VideoView::updatePaintNode(QSGNode* old, UpdatePaintNodeData*) {
         cleared = std::exchange(inbox_->cleared, false);
     }
     if (picture) {
+        submitted_capture_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+            picture->capture_time().time_since_epoch()).count();
         if (!node) node = new VideoNode;
         node->set_picture(std::move(*picture),
                           window() && window()->rendererInterface()->graphicsApi() ==
                                           QSGRendererInterface::OpenGL);
         if (fresh) ++submitted_frames_;
     } else if (cleared) {
+        submitted_capture_ms_ = 0;
         delete node;
         return nullptr;
     }

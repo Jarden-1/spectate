@@ -54,6 +54,7 @@ public:
     /// Draw nothing until the next picture.
     Q_INVOKABLE void clear();
     Q_INVOKABLE double submittedFrames() const { return double(submitted_frames_.load()); }
+    Q_INVOKABLE double submittedCaptureMs() const { return double(submitted_capture_ms_.load()); }
 
     QSize pictureSize() const { return picture_size_; }
 
@@ -88,6 +89,7 @@ private:
     std::shared_ptr<Inbox> inbox_;
     QSize picture_size_;
     std::atomic_uint64_t submitted_frames_{0};
+    std::atomic_int64_t submitted_capture_ms_{0};
 };
 
 }  // namespace ratcast::app

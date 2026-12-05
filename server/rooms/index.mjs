@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { createServer } from 'node:http';
+import { annotationState, annotations, clearAnnotations, closeAnnotations } from './annotations.mjs';
 
 const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const maxRooms = 256;
@@ -17,12 +18,12 @@ function reply(response, status, data) {
     response.end(JSON.stringify(data));
 }
 
-async function readBody(request) {
+async function readBody(request, limit = 4096) {
     const parts = [];
     let total = 0;
     for await (const part of request) {
         total += part.length;
-        if (total > 4096) return null;
+        if (total > limit) return null;
         parts.push(part);
     }
     if (total === 0) return {};
@@ -45,11 +46,16 @@ function validPeer(peer) {
 function cleanup(now) {
     for (const [code, room] of rooms) {
         if (room.expiresAt <= now || room.owner.expiresAt <= now) {
+            closeAnnotations(room.annotations);
             rooms.delete(code);
             continue;
         }
         for (const [key, member] of room.members) {
-            if (member.expiresAt <= now) room.members.delete(key);
+            if (member.expiresAt <= now) {
+                room.members.delete(key);
+                room.annotations.waiters.get(key)?.(403);
+                clearAnnotations(room.annotations, member.peer);
+            }
         }
     }
 }
@@ -62,8 +68,8 @@ function snapshot(room) {
     };
 }
 
-function newMember(key, now) {
-    return { key, token: randomBytes(32).toString('base64url'), expiresAt: now + memberLeaseMs, peer: '' };
+function newMember(key, now, color = 0) {
+    return { key, token: randomBytes(32).toString('base64url'), expiresAt: now + memberLeaseMs, peer: '', color };
 }
 
 function createRoom(body, response, now) {
@@ -82,6 +88,7 @@ function createRoom(body, response, now) {
         limit: body.limit,
         members: new Map(),
         removed: new Set(),
+        annotations: annotationState(),
         expiresAt: now + roomLifetimeMs,
     };
     rooms.set(code, room);
@@ -95,21 +102,23 @@ function joinRoom(room, body, response, now) {
     if (room.owner.key === key) return reply(response, 409, { error: 'already_joined' });
     if (room.members.has(key)) return reply(response, 409, { error: 'already_joined' });
     if (room.members.size + 1 >= room.limit) return reply(response, 409, { error: 'full' });
-    const member = newMember(key, now);
+    const usedColors = new Set([...room.members.values()].map(entry => entry.color));
+    const member = newMember(key, now, [1, 2, 3].find(color => !usedColors.has(color)));
     room.members.set(key, member);
     return reply(response, 200, { link: room.link, token: member.token, ...snapshot(room) });
 }
 
 async function handle(request, response) {
     const method = request.method;
-    const body = method === 'POST' ? await readBody(request) : {};
+    const url = new URL(request.url, 'http://localhost');
+    const body = method === 'POST' ? await readBody(request, url.pathname.endsWith('/annotations') ? 64 * 1024 : 4096) : {};
     if (!body) return reply(response, 400, { error: 'invalid_request' });
     const now = Date.now();
     cleanup(now);
     if (method === 'GET' && request.url === '/health') return reply(response, 200, { status: 'ok' });
     if (method === 'POST' && request.url === '/rooms') return createRoom(body, response, now);
 
-    const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|members\/[a-f0-9]{64}))?$/.exec(request.url ?? '');
+    const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|annotations|members\/[a-f0-9]{64}))?$/.exec(url.pathname);
     const room = path && rooms.get(path[1]);
     if (!room) return reply(response, 404, { error: 'not_found' });
     const action = path[2];
@@ -120,6 +129,9 @@ async function handle(request, response) {
     const owner = bearer === `Bearer ${room.owner.token}`;
     const member = owner ? room.owner : [...room.members.values()].find(entry => bearer === `Bearer ${entry.token}`);
     if (!member) return reply(response, 403, { error: 'removed' });
+    if (action === 'annotations')
+        return annotations(request, response, reply, room.annotations, member, owner,
+            Number(url.searchParams.get('since') ?? 0), body, now, () => snapshot(room).peers);
     if (action === 'session' && method === 'POST') {
         if (!validPeer(body.peer)) return reply(response, 400, { error: 'invalid_peer' });
         if ((member.peer && body.peer !== member.peer) ||
@@ -131,6 +143,8 @@ async function handle(request, response) {
     }
     if (action === 'session' && method === 'DELETE' && !owner) {
         room.members.delete(member.key);
+        room.annotations.waiters.get(member.key)?.(403);
+        clearAnnotations(room.annotations, member.peer);
         return reply(response, 200, snapshot(room));
     }
     if (!owner) return reply(response, 403, { error: 'owner_required' });
@@ -141,6 +155,7 @@ async function handle(request, response) {
     }
     if (!action && method === 'DELETE') {
         rooms.delete(path[1]);
+        closeAnnotations(room.annotations);
         return reply(response, 200, {});
     }
     if (action?.startsWith('members/') && method === 'DELETE') {
@@ -148,6 +163,8 @@ async function handle(request, response) {
         const removed = [...room.members.values()].find(entry => entry.peer === peer);
         if (!removed) return reply(response, 404, { error: 'member_not_found' });
         room.members.delete(removed.key);
+        room.annotations.waiters.get(removed.key)?.(403);
+        clearAnnotations(room.annotations, removed.peer);
         room.removed.add(removed.key);
         return reply(response, 200, snapshot(room));
     }

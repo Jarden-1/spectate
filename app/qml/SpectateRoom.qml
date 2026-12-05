@@ -22,6 +22,13 @@ ApplicationWindow {
     property bool quickChatProtected: false
     property bool toastProtected: false
     property bool toolbarHintProtected: false
+    property bool annotationProtected: false
+    property int companionPid: 0
+    property bool laserActive: false
+    property var embeddedView: ({ frame: 0, x: 0, y: 0, w: 0, h: 0, overControls: false })
+    property double embeddedViewAt: 0
+    property point gamePointer: Qt.point(-1, -1)
+    property bool standalonePictureReady: false
     property bool motionEnabled: true
     property bool gameFocused: false
     property bool toolbarPointerInside: false
@@ -91,6 +98,9 @@ ApplicationWindow {
     property string watchedPeer: ""
     readonly property bool joined: call.state === CallController.InRoom
     readonly property bool watching: joined && !hosting
+    readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
+        (embedded || hosting ? annotationProtected : true) &&
+        (hosting ? call.sharing : watching && roomMarks.guestsEnabled && viewFrame() > 0)
     readonly property string toolbarNotice: (!toastProtected && copied ? "房间号已复制" : "")
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
@@ -140,6 +150,87 @@ ApplicationWindow {
         property point quickChatPosition: Qt.point(0, 1)
         property string roomClientKey
         property int roomLimit: 4
+        property string laserKey: "L"
+        property bool showRoomMarks: true
+        property bool inspectCards: true
+    }
+
+    function viewFrame() {
+        if (hosting) return call.annotationClock()
+        if (embedded) return Date.now() - embeddedViewAt < 400 ? embeddedView.frame : 0
+        return standalonePictureReady ? picture.submittedCaptureMs() : 0
+    }
+
+    function toggleLaser() {
+        if (!laserAvailable) return
+        laserActive = !laserActive
+    }
+
+    Timer {
+        interval: 100
+        running: root.embedded && root.watching && root.embeddedView.frame > 0
+        repeat: true
+        onTriggered: {
+            if (Date.now() - root.embeddedViewAt >= 400)
+                root.embeddedView = Object.assign({}, root.embeddedView, { frame: 0 })
+        }
+    }
+
+    onLaserAvailableChanged: if (!laserAvailable) laserActive = false
+    onLaserActiveChanged: {
+        ++placementRevision
+        if (laserActive && (embedded || hosting)) Qt.callLater(function() {
+            if (root.laserActive && annotationSurface.visible) annotationSurface.requestActivate()
+        })
+    }
+    Shortcut {
+        sequence: "Alt+Shift+" + preferences.laserKey
+        context: Qt.ApplicationShortcut
+        enabled: root.laserAvailable
+        onActivated: root.toggleLaser()
+    }
+    Shortcut {
+        sequence: "Escape"
+        context: Qt.ApplicationShortcut
+        enabled: root.laserActive
+        onActivated: root.laserActive = false
+    }
+
+    SpectateMarks {
+        id: roomMarks
+        roomUrl: root.roomCode.length ? root.roomApi + "/rooms/" + root.roomCode + "/annotations" : ""
+        token: root.roomToken
+        receiving: root.joined && token.length > 0
+        hosting: root.hosting
+        showOthers: preferences.showRoomMarks
+        frameNow: root.viewFrame
+        memberName: function(peer) {
+            const member = call.embeddedMembers().find(item => item.id === peer)
+            return member ? member.name : ""
+        }
+    }
+
+    Window {
+        id: annotationSurface
+        objectName: "spectateAnnotation"
+        flags: Qt.Window | Qt.FramelessWindowHint | Qt.Tool
+        color: root.laserActive ? "#01000000" : "transparent"
+        visible: (root.embedded || root.hosting) && root.annotationProtected && root.gameFocused && root.joined &&
+            !root.settingsOpen && (root.hosting ? root.laserActive || roomMarks.visibleMarks.length > 0 :
+                root.laserActive || (preferences.inspectCards && roomMarks.cardSnapshots.length > 0) ||
+                roomMarks.visibleMarks.length > 0)
+        SpectateMarkLayer {
+            anchors.fill: parent
+            marks: roomMarks
+            frameNow: root.viewFrame
+            drawing: root.laserActive
+            canInspect: root.watching && preferences.inspectCards && annotationSurface.visible &&
+                !root.embeddedView.overControls
+            cursor: Qt.point(root.gamePointer.x * width, root.gamePointer.y * height)
+            videoRect: root.hosting ? Qt.rect(0, 0, width, height) :
+                Qt.rect(root.embeddedView.x * width, root.embeddedView.y * height,
+                        root.embeddedView.w * width, root.embeddedView.h * height)
+        }
     }
 
     function requestRoom(asHost, requestedCode) {
@@ -318,6 +409,16 @@ ApplicationWindow {
 
     function command(request) {
         switch (request.action) {
+        case "toggleLaser": toggleLaser(); break
+        case "viewFrame":
+            if (watching) {
+                embeddedView = JSON.parse(request.value)
+                embeddedViewAt = Date.now()
+            }
+            break
+        case "visibleCards":
+            if (hosting && call.sharing && roomMarks.ready) roomMarks.sendCards(JSON.parse(request.value))
+            break
         case "host":
             if (nicknameSave.running) saveNickname()
             requestRoom(true)
@@ -521,6 +622,8 @@ ApplicationWindow {
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
                 roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
+                laserAvailable: root.laserAvailable, laserActive: root.laserActive, laserKey: preferences.laserKey,
+                companionPid: root.companionPid,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
                 chatReply: root.chatReply, chatSent: root.chatSent,
                 mics: call.microphoneDevices, speakers: call.speakerDevices, cameras: call.cameraDevices,
@@ -824,6 +927,7 @@ ApplicationWindow {
             root.lastSample = Date.now()
             root.lastFrame = 0
             root.hasPicture = false
+            root.standalonePictureReady = false
             root.stalled = false
             root.fps = 0
             root.fpsSamples = 0
@@ -838,6 +942,7 @@ ApplicationWindow {
             }
             root.fps = Math.round(1000 * count / Math.max(1, now - root.lastSample))
             root.stalled = root.hasPicture && now - root.lastFrame > 2000
+            root.standalonePictureReady = root.hasPicture && !root.stalled && picture.pictureSize.width > 0
             root.lastFrames = frames
             root.lastSample = now
             if (++root.fpsSamples % 5 === 0)
@@ -1415,6 +1520,14 @@ ApplicationWindow {
                 selected: root.chatVisible
                 onClicked: root.chatVisible = !root.chatVisible
             }
+            RoomIcon {
+                visible: !root.embedded
+                glyph: "laser"
+                text: "激光笔"
+                enabled: root.laserAvailable
+                selected: root.laserActive
+                onClicked: root.toggleLaser()
+            }
         }
 
         Flickable {
@@ -1458,6 +1571,17 @@ ApplicationWindow {
                 }
                 RoomActions {}
                 RoomIcon {
+                    visible: root.annotationProtected
+                    glyph: "laser"
+                    text: "激光笔"
+                    compactIcon: true
+                    toolbarAction: true
+                    showHint: true
+                    enabled: root.laserAvailable
+                    selected: root.laserActive
+                    onClicked: root.toggleLaser()
+                }
+                RoomIcon {
                     glyph: "users"
                     text: "成员 " + root.roomCount + " / " + root.roomLimit
                     compactIcon: true
@@ -1499,6 +1623,23 @@ ApplicationWindow {
                 Layout.fillHeight: true
                 clip: true
                 VideoView { id: picture; anchors.fill: parent }
+                HoverHandler { id: pictureHover; enabled: !root.embedded && !root.laserActive }
+                SpectateMarkLayer {
+                    anchors.fill: parent
+                    visible: !root.embedded
+                    marks: roomMarks
+                    frameNow: root.viewFrame
+                    drawing: root.laserActive
+                    canInspect: preferences.inspectCards && pictureHover.hovered && root.watching
+                    cursor: pictureHover.point.position
+                    videoRect: {
+                        const size = picture.pictureSize
+                        if (!size.width || !size.height) return Qt.rect(0, 0, 0, 0)
+                        const factor = Math.min(width / size.width, height / size.height)
+                        const w = size.width * factor, h = size.height * factor
+                        return Qt.rect((width - w) / 2, (height - h) / 2, w, h)
+                    }
+                }
                 Label {
                     anchors.centerIn: parent
                     visible: !picture.pictureSize.width
@@ -1534,6 +1675,12 @@ ApplicationWindow {
                     }
                     RoomLimitPicker { visible: root.hosting; live: true }
                     Item { Layout.fillWidth: true }
+                    SpectateButton {
+                        visible: root.hosting && roomMarks.ready
+                        text: "观众标记 " + (roomMarks.guestsEnabled ? "开" : "关")
+                        implicitHeight: 30
+                        onClicked: roomMarks.changePolicy(!roomMarks.guestsEnabled)
+                    }
                 }
 
                 ListView {
@@ -2935,6 +3082,27 @@ ApplicationWindow {
                 onClicked: call.listDevices()
             }
             SettingsHeading { text: "观看" }
+            RowLayout {
+                Layout.fillWidth: true
+                SettingsLabel { text: "激光笔快捷键" }
+                SettingsPicker {
+                    Layout.fillWidth: true
+                    Accessible.name: "激光笔快捷键"
+                    choices: ["L", "M", "F6", "F7", "F8", "F9"].map(key => ({id: key, name: "Alt + Shift + " + key}))
+                    selected: preferences.laserKey
+                    onChosen: key => preferences.laserKey = key
+                }
+            }
+            SettingsCheck {
+                text: "显示他人的标记"
+                checked: preferences.showRoomMarks
+                onToggled: next => preferences.showRoomMarks = next
+            }
+            SettingsCheck {
+                text: "悬停查看物品说明"
+                checked: preferences.inspectCards
+                onToggled: next => preferences.inspectCards = next
+            }
             RowLayout {
                 Layout.fillWidth: true
                 SettingsLabel { text: "游戏播放音量" }
