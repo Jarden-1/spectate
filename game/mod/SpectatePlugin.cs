@@ -33,7 +33,7 @@ namespace BazzarSpectate
         private Rect deviceAnchor, deviceViewport;
         private bool forcedBackgroundUpdates;
         private float nextCards;
-        private bool cardReadFailed;
+        private bool cardReadInBackoff;
         private int lastVisibleCardCount = -1;
         private Device[] menuDevices;
         private string selectedDevice;
@@ -68,8 +68,9 @@ namespace BazzarSpectate
         {
             public bool hosting, hostReady, joining, joined, mirror = true, showFps = true, recording, recordSound, devicesListed;
             public string status = "", name = "", version = "", micId = "", speakerId = "", cameraId = "";
-            public string recordingFolder = "", recorded = "", recordFileType = "mp4";
-            public float volume = 1;
+            public string recordingFolder = "", recorded = "", recordFileType = "mp4", recordResolution = "1080";
+            public float volume = 1, maxGameVolume = 2;
+            public Device[] recordResolutions = new Device[0], recordFormats = new Device[0];
             public int deviceFailures;
             public int roomLimit = 4;
             public bool recordVoice = true;
@@ -203,7 +204,6 @@ namespace BazzarSpectate
 
         private void PublishVisibleCards()
         {
-            if (cardReadFailed) return;
             try
             {
                 var snapshot = VisibleCards.Read();
@@ -212,34 +212,42 @@ namespace BazzarSpectate
                     lastVisibleCardCount = snapshot.cards.Length;
                     Logger.LogInfo("Spectate visible cards: " + lastVisibleCardCount);
                 }
-                const int maxSnapshotBytes = 62 * 1024;
-                string payload = JsonConvert.SerializeObject(snapshot);
-                if (Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes)
+                string command = EncodeCards(snapshot);
+                if (command == null)
                 {
                     foreach (var card in snapshot.cards) card.enchantments = null;
-                    payload = JsonConvert.SerializeObject(snapshot);
-                    if (Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes)
+                    command = EncodeCards(snapshot);
+                    if (command == null)
                     {
                         foreach (var card in snapshot.cards)
                             if (card.lineup != null)
                                 foreach (var member in card.lineup) member.active = member.passive = null;
-                        payload = JsonConvert.SerializeObject(snapshot);
+                        command = EncodeCards(snapshot);
                     }
-                    for (int index = snapshot.cards.Length - 1; index >= 0 && Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes; --index)
+                    for (int index = snapshot.cards.Length - 1; index >= 0 && command == null; --index)
                     {
                         var card = snapshot.cards[index];
                         card.active = card.passive = card.cooldownComparison = null;
                         card.types = card.heroes = card.heroKeys = null;
                         card.lineup = null;
-                        payload = JsonConvert.SerializeObject(snapshot);
+                        command = EncodeCards(snapshot);
+                    }
+                    while (command == null && snapshot.cards.Length > 0)
+                    {
+                        Array.Resize(ref snapshot.cards, snapshot.cards.Length - 1);
+                        command = EncodeCards(snapshot);
                     }
                 }
-                Send("visibleCards", payload);
+                if (command == null) throw new InvalidOperationException("Visible card metadata exceeds the IPC limit.");
+                SendCommand(command);
+                cardReadInBackoff = false;
             }
             catch (Exception error)
             {
-                cardReadFailed = true;
-                Logger.LogWarning("Could not read visible cards: " + error.GetType().Name);
+                if (!cardReadInBackoff)
+                    Logger.LogWarning("Could not read visible cards; retrying: " + error.GetType().Name);
+                cardReadInBackoff = true;
+                nextCards = Time.unscaledTime + 2;
             }
         }
 
@@ -296,6 +304,11 @@ namespace BazzarSpectate
                     inviteError = !next.joined;
                 }
                 snapshot = latest;
+                if (state.hosting != next.hosting)
+                {
+                    cardReadInBackoff = false;
+                    nextCards = 0;
+                }
                 state = next;
                 notice = "";
             }
@@ -303,14 +316,30 @@ namespace BazzarSpectate
             catch (ArgumentException) { }
         }
 
-        private void Send(string action, string value = "")
+        private const int MaxCommandBytes = 64 * 1024; // GameChannel reads at most this many bytes.
+
+        private static string EncodeCards(VisibleCards.Snapshot snapshot)
+        {
+            string payload = JsonConvert.SerializeObject(snapshot);
+            // Leave space for the fields added by SpectateMarks before HTTP submission.
+            if (Encoding.UTF8.GetByteCount(payload) > 62 * 1024) return null;
+            string command = EncodeCommand("visibleCards", payload);
+            return Encoding.UTF8.GetByteCount(command) <= MaxCommandBytes ? command : null;
+        }
+
+        private static string EncodeCommand(string action, string value) =>
+            JsonUtility.ToJson(new Command { action = action, value = value });
+
+        private void Send(string action, string value = "") => SendCommand(EncodeCommand(action, value));
+
+        private void SendCommand(string command)
         {
             if (companion == null || snapshot.Length == 0) return;
             string path = Path.Combine(directory,
                 "command-" + (++commandNumber).ToString("D9", CultureInfo.InvariantCulture) + ".json");
             try
             {
-                File.WriteAllText(path + ".pending", JsonUtility.ToJson(new Command { action = action, value = value }));
+                File.WriteAllText(path + ".pending", command);
                 File.Move(path + ".pending", path);
             }
             catch (IOException error) { Logger.LogWarning("Spectate command failed: " + error.Message); }
@@ -580,14 +609,15 @@ namespace BazzarSpectate
             GUILayout.Label("游戏播放音量", rowLabel, GUILayout.Width(125), GUILayout.Height(30));
             if (requestedVolume >= 0 && (Mathf.Abs(state.volume - requestedVolume) < .012f ||
                     Time.unscaledTime > volumeSentAt + 1)) requestedVolume = -1;
-            float shown = requestedVolume < 0 ? Mathf.Clamp01(state.volume) : requestedVolume;
+            float maxVolume = state.maxGameVolume > 0 ? state.maxGameVolume : 2f;
+            float shown = requestedVolume < 0 ? Mathf.Clamp(state.volume, 0, maxVolume) : requestedVolume;
             var track = GUILayoutUtility.GetRect(90, 30, GUILayout.ExpandWidth(true));
-            float requested = GUI.HorizontalSlider(track, shown, 0, 1, slider, thumb);
+            float requested = GUI.HorizontalSlider(track, shown, 0, maxVolume, slider, thumb);
             if (Event.current.type == EventType.Repaint)
             {
                 const float diameter = 16;
                 GUI.DrawTexture(new Rect(track.x + 2, track.center.y - 2, track.width - 4, 4), rail);
-                GUI.DrawTexture(new Rect(track.x + (track.width - diameter) * shown,
+                GUI.DrawTexture(new Rect(track.x + (track.width - diameter) * (shown / maxVolume),
                     track.center.y - diameter / 2, diameter, diameter), knob);
             }
             if (Mathf.Abs(requested - shown) > .001f)
@@ -606,16 +636,9 @@ namespace BazzarSpectate
             SettingSwitch("镜像本地摄像头", state.mirror, "mirror");
             GUILayout.Space(8);
             GUILayout.Label("录制", sectionLabel);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("录像格式", rowLabel, GUILayout.Height(34));
-            GUILayout.FlexibleSpace();
-            bool recordingOptionsEnabled = GUI.enabled;
-            GUI.enabled = recordingOptionsEnabled && !state.recording;
-            if (GUILayout.Button(state.recordFileType == "mp4" ? "MP4" : "MKV", button,
-                GUILayout.Width(85), GUILayout.Height(34)))
-                Send("recordingFileType", state.recordFileType == "mp4" ? "mkv" : "mp4");
-            GUI.enabled = recordingOptionsEnabled;
-            GUILayout.EndHorizontal();
+            RecordPicker("房主录制分辨率", state.recordResolution, "recordingResolution", state.recordResolutions);
+            GUILayout.Space(8);
+            RecordPicker("录像格式", state.recordFileType, "recordingFileType", state.recordFormats);
             SettingSwitch("录制房间语音", state.recordVoice, "recordVoice");
             SettingSwitch("录制游戏声音", state.recordSound, "recordSound");
             GUILayout.BeginHorizontal();
@@ -659,10 +682,24 @@ namespace BazzarSpectate
 
         private void DeviceRow(string caption, Device[] devices, string current, string action)
         {
+            PickerRow(caption, devices, current, action, true);
+        }
+
+        private void RecordPicker(string caption, string selected, string action, Device[] choices)
+        {
+            if (choices == null || choices.Length == 0) return;
+            bool enabled = GUI.enabled;
+            GUI.enabled = enabled && !state.recording;
+            PickerRow(caption, choices, selected, action, false);
+            GUI.enabled = enabled;
+        }
+
+        private void PickerRow(string caption, Device[] devices, string current, string action, bool usesDevices)
+        {
             int index = Array.FindIndex(devices, item => item.id == current);
             GUILayout.BeginHorizontal();
             GUILayout.Label(caption, rowLabel, GUILayout.Width(125), GUILayout.Height(36));
-            string name = index < 0 ? (current.Length == 0 ? "系统默认" : "所选设备不可用")
+            string name = index < 0 ? (usesDevices ? (current.Length == 0 ? "系统默认" : "所选设备不可用") : "")
                 : devices[index].name + (devices[index].missing ? "（不可用）" : "");
             var rect = GUILayoutUtility.GetRect(100, 36, GUILayout.ExpandWidth(true));
             if (GUI.Button(rect, name + (deviceMenu == action ? "  ▴" : "  ▾"), deviceButton))
@@ -687,9 +724,12 @@ namespace BazzarSpectate
             if (menuDevices == null || deviceAnchor.width <= 0) return;
             Vector2 anchor = new Vector2(area.x + 22, area.y + 16) + deviceViewport.position +
                 deviceAnchor.position - settingsScroll;
-            int failure = deviceMenu == "micDevice" ? 1 : deviceMenu == "speakerDevice" ? 2 : 4;
+            int failure = deviceMenu == "micDevice" ? 1 : deviceMenu == "speakerDevice" ? 2 :
+                deviceMenu == "cameraDevice" ? 4 : 0;
             bool failed = (state.deviceFailures & failure) != 0;
-            float height = Mathf.Min(224, 15 + 40 * (menuDevices.Length + 1) + (failed || menuDevices.Length == 0 ? 31 : 0));
+            bool usesDevices = failure != 0;
+            float height = Mathf.Min(224, 15 + 40 * (menuDevices.Length + (usesDevices ? 1 : 0)) +
+                (failed || menuDevices.Length == 0 ? 31 : 0));
             float below = anchor.y + deviceAnchor.height + 3;
             var popup = new Rect(anchor.x, below + height <= area.yMax ? below : anchor.y - height - 3,
                 deviceAnchor.width, height);
@@ -702,7 +742,7 @@ namespace BazzarSpectate
             GUI.Box(popup, GUIContent.none, panel);
             GUILayout.BeginArea(new Rect(popup.x + 7, popup.y + 5, popup.width - 14, popup.height - 10));
             deviceScroll = GUILayout.BeginScrollView(deviceScroll, GUIStyle.none, settingsSkin.verticalScrollbar);
-            ChooseDevice("", "系统默认");
+            if (usesDevices) ChooseDevice("", "系统默认");
             foreach (var device in menuDevices) ChooseDevice(device.id, device.name + (device.missing ? "（不可用）" : ""));
             if (failed && GUILayout.Button("设备检测失败，重新检测", textButton, GUILayout.Height(29))) Send("devices");
             else if (!failed && menuDevices.Length == 0)

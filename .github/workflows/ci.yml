@@ -216,6 +216,37 @@ jobs:
       # Pictures drawn for real: Mesa's software rasteriser behind Xvfb.
       - name: Video drawing
         run: xvfb-run -a ctest --test-dir build/release -R 'VideoView|VideoNode' --output-on-failure
+      - name: Spectate UI and room requests
+        env:
+          QT_QUICK_BACKEND: software
+        run: xvfb-run -a qmltestrunner -input app/tests
+
+  spectate-contracts:
+    name: Spectate room and installer contracts
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Room HTTP tests
+        run: node --test server/rooms/annotations.test.mjs
+      - name: C# tooltip and installer tests
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -requires Microsoft.Component.MSBuild -property installationPath
+          $csc = Join-Path $vs 'MSBuild/Current/Bin/Roslyn/csc.exe'
+          $tooltip = Join-Path $env:RUNNER_TEMP 'SpectateTooltipTests.exe'
+          $installer = Join-Path $env:RUNNER_TEMP 'SpectateInstallerTests.exe'
+          & $csc /nologo "/out:$tooltip" game/mod/TierTooltipText.cs game/tests/TierTooltipTextTests.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $tooltip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $csc /nologo "/out:$installer" game/installer/PluginInstall.cs game/installer/GameProcess.cs game/tests/PluginInstallTests.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $installer
+          exit $LASTEXITCODE
 
   format:
     name: clang-format

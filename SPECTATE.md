@@ -30,10 +30,12 @@
 
 1. 两边首次使用同一份完整安装包 `out/Bazzar-spectate-Windows-x64.zip`。测试版本号显示在「观战 → 设置」。
 2. 后续开发构建增大 `-TestVersion`，例如 `0.2.0-dev.3`，并加上 `-SkipArchive`。这会更新本机暂存文件，省去完整安装包压缩。
-3. 运行 `tools/publish-test-update.ps1 -ChannelPath out/test-update`。本机更新器可以使用这个目录。发布给其他设备时，把 `objects/` 和 `manifest.txt` 依次部署到 HTTPS 测试渠道。
+3. 运行 `tools/publish-test-update.ps1 -ChannelPath out/test-update`。本机更新器可以使用这个目录。同步公开下载页时，用完整构建生成 ZIP，同时向脚本传入 `-VerifyDownload`，校对下载页、ZIP 和清单的版本与插件文件哈希。发布给其他设备时，把 `objects/` 和 `manifest.txt` 依次部署到 HTTPS 测试渠道。
 4. 新版安装包默认使用[官方测试渠道](https://bazzar.zhanghaoyang.cn/test-update/manifest.txt)。打开观战后可收到新版提示，也可在「观战 → 设置」手动检查。提示窗口可直接更新，也可选择不再自动提示这个版本。游戏运行时可以下载并校验新版，正常退出后自动替换，下次启动生效。更新器复用哈希一致的本机文件，下载或校验失败时保留已装版本。
 
 测试渠道只分发插件、客户端和运行库。更新器和游戏加载器有变化时，用一次新版完整安装包。
+
+完整安装包须保留解压出的 `package-manifest.txt`。安装器用它核验暂存内容，拒绝覆盖更高版本，并在替换失败时保留原插件目录。
 
 1. 确认加载页没有观战按钮。进入主菜单后，打开左下角「菜单」，选择「观战」。
 2. 房主点「创建房间」。采集自动锁定本机游戏窗口，共享开始后复制房间号。顶部共享条在鼠标移开几秒后收起，悬停可展开查看成员、聊天和设置。无法启用共享条的采集排除时，启动共享会被拦住。

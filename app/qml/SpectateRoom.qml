@@ -72,9 +72,12 @@ ApplicationWindow {
     property int roomLimit: 4
     property int roomCount: 0
     property real roomLeaseAt: 0
-    property var roomPoll: null
-    property var roomChange: null
     readonly property int settingsRowSpacing: 10
+    readonly property real maxGameVolume: 2
+    readonly property var recordResolutions: [
+        { id: "720", name: "720p" }, { id: "1080", name: "1080p" }, { id: "1440", name: "1440p" }
+    ]
+    readonly property var recordFormats: [{ id: "mkv", name: "MKV" }, { id: "mp4", name: "MP4" }]
     property string settingsPage: "main"
     property bool returnToSettings: false
     property string offeredVersion: ""
@@ -426,46 +429,44 @@ ApplicationWindow {
 
     function pollRoom() {
         const peer = call.spectatePeerId()
-        if (!roomToken || !peer || roomPoll || roomChange) return
-        const request = new XMLHttpRequest()
-        request.open("POST", roomApi + "/rooms/" + roomCode + "/session")
-        request.setRequestHeader("Authorization", "Bearer " + roomToken)
-        request.setRequestHeader("Content-Type", "application/json")
-        roomPoll = request
-        request.onreadystatechange = function() {
-            if (request.readyState !== XMLHttpRequest.DONE || roomPoll !== request) return
-            roomPoll = null
+        if (!roomToken || !peer || roomPoll.active || roomChange.active) return
+        roomPoll.send("POST", roomApi + "/rooms/" + roomCode + "/session", roomToken, { peer })
+    }
+
+    SpectateRoomRequest {
+        id: roomPoll
+        onCompleted: (request, timedOut) => {
+            if (timedOut) return
             if (request.status === 200) {
-                updateRoomMembers(JSON.parse(request.responseText))
+                const reply = roomPoll.snapshot(request)
+                if (reply) root.updateRoomMembers(reply)
             } else if (request.status === 403 || request.status === 404) {
                 call.leave()
-                status = roomError(request)
+                root.status = root.roomError(request)
             }
         }
-        request.send(JSON.stringify({ peer }))
     }
 
     function changeRoom(method, suffix, body) {
-        if (!ownsRoomLease || !roomToken || roomChange) return
-        const poll = roomPoll
-        roomPoll = null
-        if (poll) poll.abort()
-        const request = new XMLHttpRequest()
-        request.open(method, roomApi + "/rooms/" + roomCode + suffix)
-        request.setRequestHeader("Authorization", "Bearer " + roomToken)
-        roomChange = request
-        request.onreadystatechange = function() {
-            if (request.readyState !== XMLHttpRequest.DONE || roomChange !== request) return
-            roomChange = null
-            if (request.status === 200) {
-                updateRoomMembers(JSON.parse(request.responseText))
-                status = ""
+        if (!ownsRoomLease || !roomToken || roomChange.active) return
+        roomPoll.cancel()
+        roomChange.send(method, roomApi + "/rooms/" + roomCode + suffix, roomToken, body)
+    }
+
+    SpectateRoomRequest {
+        id: roomChange
+        onCompleted: (request, timedOut) => {
+            const reply = !timedOut && request.status === 200 ? roomChange.snapshot(request) : null
+            if (reply) {
+                root.updateRoomMembers(reply)
+                root.status = ""
+            } else if (timedOut) {
+                root.status = "房间操作超时，请重试"
             } else {
-                status = roomError(request)
+                root.status = request.status === 200 ? "房间服务返回了无效数据" : root.roomError(request)
             }
+            root.pollRoom()
         }
-        if (body) request.setRequestHeader("Content-Type", "application/json")
-        request.send(body ? JSON.stringify(body) : undefined)
     }
 
     function setRoomLimit(next) {
@@ -610,7 +611,14 @@ ApplicationWindow {
         case "roomLimit": setRoomLimit(Number(request.value)); break
         case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
-        case "recordingFileType": preferences.recordingFileType = request.value; break
+        case "recordingResolution":
+            if (!call.recording.length && recordResolutions.some(choice => choice.id === request.value))
+                preferences.recordingResolution = request.value
+            break
+        case "recordingFileType":
+            if (!call.recording.length && recordFormats.some(choice => choice.id === request.value))
+                preferences.recordingFileType = request.value
+            break
         case "close":
             if (nicknameSave.running) saveNickname()
             gameShutdown = true
@@ -769,7 +777,9 @@ ApplicationWindow {
                 updateAvailable: !root.overlayProtected && !!root.offeredVersion && !root.updateChecking &&
                                  !root.updateCheckAt && root.offeredVersion !== root.stagedVersion,
                 copied: root.copied,
-                recordFileType: preferences.recordingFileType, version: root.testVersion
+                recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
+                recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
+                maxGameVolume: root.maxGameVolume, version: root.testVersion
             }))
         }
     }
@@ -789,12 +799,8 @@ ApplicationWindow {
             }
             request.send()
         }
-        const poll = roomPoll
-        const change = roomChange
-        roomPoll = null
-        roomChange = null
-        if (poll) poll.abort()
-        if (change) change.abort()
+        roomPoll.cancel()
+        roomChange.cancel()
         roomToken = ""
         ownsRoomLease = false
         roomCount = 0
@@ -3244,7 +3250,7 @@ ApplicationWindow {
                     id: settingsVolume
                     Layout.fillWidth: true
                     from: 0
-                    to: 2
+                    to: root.maxGameVolume
                     stepSize: 0.05
                     value: call.shareVolume
                     onMoved: call.shareVolume = value
@@ -3317,7 +3323,7 @@ ApplicationWindow {
                     Layout.minimumWidth: 0
                     Accessible.name: "房主录制分辨率"
                     enabled: !call.recording.length
-                    choices: [{id: "720", name: "720p"}, {id: "1080", name: "1080p"}, {id: "1440", name: "1440p"}]
+                    choices: root.recordResolutions
                     defaultChoice: "1080"
                     selected: preferences.recordingResolution
                     onChosen: id => preferences.recordingResolution = id
@@ -3328,7 +3334,7 @@ ApplicationWindow {
                     Layout.minimumWidth: 0
                     Accessible.name: "录像格式"
                     enabled: !call.recording.length
-                    choices: [{id: "mkv", name: "MKV"}, {id: "mp4", name: "MP4"}]
+                    choices: root.recordFormats
                     defaultChoice: "mp4"
                     selected: preferences.recordingFileType
                     onChosen: id => preferences.recordingFileType = id
