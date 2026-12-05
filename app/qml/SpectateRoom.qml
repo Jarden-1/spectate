@@ -19,6 +19,7 @@ ApplicationWindow {
     property string practiceRoom: ""
     property int practiceSlot: 0
     property var practiceViewer: null
+    property var cardArt: ({})
     readonly property bool practiceMode: practiceRoom.length > 0
     property bool practiceStarted: false
     property bool practiceShown: true
@@ -1723,10 +1724,12 @@ ApplicationWindow {
                 SpectateMarkLayer {
                     id: pictureMarks
                     anchors.fill: parent
+                    cardArt: root.cardArt
                     marks: roomMarks
                     frameNow: root.viewFrame
                     drawing: root.laserActive
                     canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible
+                    canInspectMonster: preferences.inspectCards && root.viewerVisible
                     showViewerPointer: root.viewerPointerInside
                     inspectEnchants: root.inspectEnchants
                     enchantShortcutLabel: Array.from(root.enchantKeyCodes).map(root.laserKeyName).join(" + ")

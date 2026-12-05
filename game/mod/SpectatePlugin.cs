@@ -131,10 +131,14 @@ namespace BazzarSpectate
                         CreateNoWindow = true
                     };
                     launch.EnvironmentVariables["SPECTATE_ROOM_API"] = Config.Bind("Room", "Api", DefaultApi).Value.TrimEnd('/');
+                    string art = Path.Combine(directory, "card-art");
+                    Directory.CreateDirectory(art);
+                    launch.EnvironmentVariables["SPECTATE_NATIVE_CARD_ART"] = art;
                     launch.EnvironmentVariables["QT_QPA_PLATFORM"] = "windows";
                     launch.EnvironmentVariables.Remove("QT_PLUGIN_PATH");
                     launch.EnvironmentVariables.Remove("QT_QPA_PLATFORM_PLUGIN_PATH");
                     companion = Process.Start(launch);
+                    StartCoroutine(NativeCardArt.Load(art, message => Logger.LogDebug("Spectate card art: " + message)));
                 }
             }
             catch (Exception error)
@@ -216,7 +220,8 @@ namespace BazzarSpectate
                     {
                         var card = snapshot.cards[index];
                         card.active = card.passive = card.cooldownComparison = null;
-                        card.types = card.heroes = null;
+                        card.types = card.heroes = card.heroKeys = null;
+                        card.lineup = null;
                         payload = JsonConvert.SerializeObject(snapshot);
                     }
                 }

@@ -94,6 +94,11 @@ qt_add_resources(ratcast_app ratcast_icon
 if(WIN32)
     configure_file(resources/ratcast.rc.in ratcast.rc @ONLY)
     target_sources(ratcast_app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ratcast.rc")
+    if(TARGET ratcast::ffmpeg)
+        target_compile_definitions(ratcast_app PRIVATE SPECTATE_LOCAL_CARD_ART)
+        target_sources(ratcast_app PRIVATE src/card_art.cpp src/card_art.h)
+        target_link_libraries(ratcast_app PRIVATE ratcast::ffmpeg)
+    endif()
 endif()
 
 # On macOS a bundle, ratcast.app: its Info.plist — what the system asks the

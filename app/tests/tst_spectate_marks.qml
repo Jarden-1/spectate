@@ -33,8 +33,10 @@ Rectangle {
         function cleanup() {
             layer.drawing = false
             layer.canInspect = false
+            layer.canInspectMonster = false
             layer.showViewerPointer = false
             layer.inspectEnchants = false
+            layer.cardArt = ({})
             marks.cardSnapshots = []
             marks.visibleMarks = []
         }
@@ -47,6 +49,7 @@ Rectangle {
             tryVerify(() => {
                 const picture = grabImage(layer)
                 return picture.red(149, 160) > 220 && picture.red(180, 170) > 220
+                    && picture.red(148, 164) > picture.green(148, 164)
             })
             mouseRelease(layer, 210, 180)
             verify(layer.hasLocalTrail)
@@ -56,7 +59,7 @@ Rectangle {
 
         function test_hoverShowsPrivateCardAndPointer() {
             const card = { id: "diamond", name: "测试物品", details: "获得10怒火\n增加飞行时间",
-                tier: 3, rect: [.15, .25, .16, .4], size: "小型", types: ["工具"], heroes: ["卡诺克"], cooldown: "3.9",
+                tier: 3, rect: [.15, .25, .16, .4], size: "小型", types: ["工具"], heroes: ["卡诺克"], heroKeys: ["KAR"], cooldown: "3.9",
                 active: "获得<sprite name=Rage><color=#B46241>20</color> <sprite name=Fusion> <color=#C0C0C0>30</color> <sprite name=Fusion> <color=#FFD700>40</color> <sprite name=Fusion> <color=#00FFFF>50</color>怒火",
                 passive: "暴击时装填此物品",
                 enchantments: [{ name: "寒冰", effect: "冻结一件物品", current: true }] }
@@ -77,6 +80,10 @@ Rectangle {
             verify(progression.includes('<font color="#00FFFF">50</font>'))
             compare((progression.match(/»/g) || []).length, 3)
             compare(note.passiveLines[0], "暴击时装填此物品")
+            const localIcon = Qt.resolvedUrl("../qml/icons/info.svg").toString()
+            layer.cardArt = ({ "rage": localIcon, "hero/karnok": localIcon })
+            compare(note.heroArt, localIcon)
+            verify(note.nativeEffect(note.activeLines[0]).includes('<img src="' + localIcon + '"'))
             layer.inspectEnchants = true
             verify(note.showEnchants)
             compare(note.enchants[0].name, "寒冰")
@@ -86,6 +93,32 @@ Rectangle {
             compare(layer.inspectedCard, card)
             layer.cursor = Qt.point(420, 160)
             compare(layer.inspectedCard, null)
+        }
+
+        function test_monsterInspectionStaysOnViewer() {
+            const encounter = { id: "monster", name: "焚毁机器人", kind: "monster", details: "战斗", tier: 2,
+                rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3,
+                lineup: [{ name: "测试技能", details: "获得护盾", skill: true }, { name: "测试物品", skill: false }] }
+            const event = { id: "event", name: "测试遭遇", kind: "event", details: "测试遭遇的描述", tier: 0,
+                rect: [.6, .25, .2, .4] }
+            marks.cardSnapshots = [{ frame: 2080, items: [encounter, event] }]
+            layer.canInspect = true
+            layer.canInspectMonster = true
+            const board = findChild(layer, "spectateMonsterBoard")
+            layer.cursor = Qt.point(380, 160)
+            tryCompare(layer, "inspectedCard", event)
+            const note = findChild(layer, "spectateCardNote")
+            compare(note.legacyLines[0], "测试遭遇的描述")
+            mouseClick(layer, 380, 160, Qt.RightButton)
+            verify(!board.visible)
+            mouseClick(layer, 150, 160, Qt.RightButton)
+            tryCompare(board, "visible", true)
+            compare(board.encounter.name, "焚毁机器人")
+            compare(board.rows[0].name, "测试物品")
+            compare(board.rows[1].name, "测试技能")
+            compare(marks.visibleMarks.length, 0)
+            layer.canInspectMonster = false
+            tryCompare(board, "visible", false)
         }
 
         function test_relayRejectsPreviousLayout() {

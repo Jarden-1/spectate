@@ -1,4 +1,7 @@
 #include "call_controller.h"
+#ifdef SPECTATE_LOCAL_CARD_ART
+#include "card_art.h"
+#endif
 #include "game_channel.h"
 #include "install.h"
 #include "language.h"
@@ -17,6 +20,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileSystemWatcher>
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
@@ -580,6 +584,16 @@ int main(int argc, char* argv[]) {
             ? QString::fromUtf8(version.readLine()).trimmed() : QStringLiteral("本地测试版");
         const QString room_api = qEnvironmentVariable("SPECTATE_ROOM_API",
             "https://api.zhanghaoyang.cn/spectate");
+        QVariantMap card_art;
+#ifdef SPECTATE_LOCAL_CARD_ART
+        const auto native_art_path = qEnvironmentVariable("SPECTATE_NATIVE_CARD_ART");
+        const QString local_app_data = qEnvironmentVariable("LOCALAPPDATA");
+        if (!local_app_data.isEmpty())
+            card_art = register_local_card_art(engine,
+                QDir(local_app_data).filePath(QStringLiteral("BazaarPlusPlusInstaller/card-catalog")));
+        const auto fallback_card_art = card_art;
+        if (!native_art_path.isEmpty()) card_art.insert(native_card_art(native_art_path));
+#endif
         PracticeViewer practice_viewer(game_window, room_api);
         engine.setInitialProperties({
             {QStringLiteral("gameWindow"), game_window},
@@ -587,6 +601,7 @@ int main(int argc, char* argv[]) {
             {QStringLiteral("testVersion"), test_version},
             {QStringLiteral("companionPid"), QCoreApplication::applicationPid()},
             {QStringLiteral("roomApi"), room_api},
+            {QStringLiteral("cardArt"), card_art},
             {QStringLiteral("practiceRoom"), practice_room},
             {QStringLiteral("practiceSlot"), practice_slot},
             {QStringLiteral("practiceViewer"), QVariant::fromValue<QObject*>(&practice_viewer)},
@@ -594,6 +609,21 @@ int main(int argc, char* argv[]) {
         engine.loadFromModule("Ratcast", "SpectateRoom");
         if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
         auto* room = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
+#ifdef SPECTATE_LOCAL_CARD_ART
+        QFileSystemWatcher native_art_watcher;
+        if (!native_art_path.isEmpty()) {
+            native_art_watcher.addPath(native_art_path);
+            const auto refresh_card_art = [room, &card_art, &fallback_card_art, &native_art_path] {
+                auto next = fallback_card_art;
+                next.insert(native_card_art(native_art_path));
+                if (card_art == next) return;
+                card_art = std::move(next);
+                room->setProperty("cardArt", card_art);
+            };
+            QObject::connect(&native_art_watcher, &QFileSystemWatcher::directoryChanged, room, refresh_card_art);
+            refresh_card_art();
+        }
+#endif
         if (!room) return EXIT_FAILURE;
         const auto protect = [game, room](QQuickWindow* window, const char* property) -> SpectateOverlay {
             const auto handle = window ? reinterpret_cast<HWND>(window->winId()) : nullptr;
