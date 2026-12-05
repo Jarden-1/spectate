@@ -2132,6 +2132,17 @@ TEST_F(FixedForwarderTest, UsesOneServerCopyWithoutDirectFallback) {
     EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 1u);
 }
 
+TEST_F(FixedForwarderTest, AFullServerStillForwardsToNewViewers) {
+    sender.session.on_message(server.id, wire::encode_control(wire::Uplink{3'000'000}).bytes());
+    watch({&a, &b});
+    ASSERT_EQ(relaying_to(server), 2u);
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 1u);
+    EXPECT_EQ(a.frames, (Frames{0}));
+    EXPECT_EQ(b.frames, (Frames{0}));
+}
+
 TEST_F(FixedForwarderTest, RetriesWhenTheViewerReachesTheServerLate) {
     server.session.on_peer_disconnected(b.id);
     b.session.on_peer_disconnected(server.id);

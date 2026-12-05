@@ -27,7 +27,7 @@ $references = @(
     'UnityEngine.CoreModule', 'UnityEngine.IMGUIModule', 'UnityEngine.TextRenderingModule', 'UnityEngine.PhysicsModule',
     'UnityEngine.JSONSerializeModule', 'UnityEngine.UnityWebRequestModule',
     'UnityEngine.UI', 'UnityEngine.ImageConversionModule', 'UnityEngine.TextCoreFontEngineModule',
-    'Unity.TextMeshPro', 'TheBazaarRuntime', 'BazaarGameClient', 'BazaarGameShared',
+    'Unity.TextMeshPro', 'Unity.Addressables', 'Unity.ResourceManager', 'TheBazaarRuntime', 'BazaarGameClient', 'BazaarGameShared',
     'Newtonsoft.Json'
 ) | ForEach-Object { "/reference:$managed/$_.dll" }
 $sources = Get-ChildItem -LiteralPath "$repo/game/mod" -Filter '*.cs' | Select-Object -ExpandProperty FullName

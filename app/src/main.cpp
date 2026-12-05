@@ -585,8 +585,10 @@ int main(int argc, char* argv[]) {
         const QString room_api = qEnvironmentVariable("SPECTATE_ROOM_API",
             "https://api.zhanghaoyang.cn/spectate");
         QVariantMap card_art;
+        GameChannel* native_art_channel = nullptr;
 #ifdef SPECTATE_LOCAL_CARD_ART
         const auto native_art_path = qEnvironmentVariable("SPECTATE_NATIVE_CARD_ART");
+        if (!native_art_path.isEmpty()) native_art_channel = new GameChannel(native_art_path, &engine);
         const QString local_app_data = qEnvironmentVariable("LOCALAPPDATA");
         if (!local_app_data.isEmpty())
             card_art = register_local_card_art(engine,
@@ -594,6 +596,7 @@ int main(int argc, char* argv[]) {
         const auto fallback_card_art = card_art;
         if (!native_art_path.isEmpty()) card_art.insert(native_card_art(native_art_path));
 #endif
+        engine.rootContext()->setContextProperty(QStringLiteral("gameArtChannel"), native_art_channel);
         PracticeViewer practice_viewer(game_window, room_api);
         engine.setInitialProperties({
             {QStringLiteral("gameWindow"), game_window},

@@ -21,8 +21,8 @@ extern "C" {
 }
 
 namespace {
-constexpr const char* icon_keys[] = {"ammo", "burn", "charge", "cooldown", "crit", "damage", "flying", "freeze",
-    "haste", "heal", "health", "multicast", "poison", "rage", "regen", "reload", "shield", "slow"};
+constexpr const char* icon_keys[] = {"ammo", "burn", "charge", "coins", "cooldown", "crit", "damage", "flying", "freeze",
+    "haste", "heal", "health", "multicast", "poison", "rage", "regen", "reload", "shield", "slow", "xp"};
 constexpr const char* hero_keys[] = {"Dooley", "Jules", "Karnok", "Mak", "Pygmalien", "Stelle", "TheDragons", "Vanessa"};
 
 QImage read_webp(const QString& path)
@@ -126,6 +126,12 @@ QVariantMap native_card_art(const QString& directory)
     for (const auto* key : hero_keys) {
         const auto hero = QString::fromLatin1(key).toLower();
         add(QStringLiteral("hero/") + hero, QStringLiteral("hero-") + hero);
+    }
+    const QRegularExpression portrait(QStringLiteral("\\Acard-([0-9a-f]{32})(-bg)?\\.png\\z"));
+    for (const auto& file : folder.entryList({QStringLiteral("card-*.png")}, QDir::Files | QDir::NoSymLinks)) {
+        const auto match = portrait.match(file);
+        if (match.hasMatch()) add(QStringLiteral("card/") + match.captured(1) +
+                                  (match.capturedLength(2) ? QStringLiteral("/background") : QString()), file.chopped(4));
     }
     return urls;
 }

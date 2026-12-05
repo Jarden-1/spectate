@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QObject>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QVariant>
 
@@ -38,6 +39,20 @@ public:
         const QByteArray data = snapshot.toUtf8();
         if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit())
             last_ = snapshot;
+    }
+
+    Q_INVOKABLE void requestPortraits(const QVariantList& ids) {
+        static const QRegularExpression guid(QStringLiteral("\\A[0-9a-f]{32}\\z"));
+        QJsonArray keys;
+        for (const auto& id : ids) {
+            if (keys.size() >= 21) break;
+            const auto key = id.toString();
+            if (guid.match(key).hasMatch() && !keys.contains(key)) keys.append(key);
+        }
+        if (keys.isEmpty()) return;
+        QSaveFile file(directory_.filePath(QStringLiteral("portraits.json")));
+        const auto data = QJsonDocument(keys).toJson(QJsonDocument::Compact);
+        if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size()) file.commit();
     }
 
 private:

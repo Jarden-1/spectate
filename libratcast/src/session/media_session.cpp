@@ -1962,9 +1962,10 @@ void MediaSession::arrange(OutgoingStream& stream) {
                 const Timestamp now = clock_.now();
                 std::vector<PeerId> viewers;
                 for (const Copy& copy : stream.fanout.copies) {
+                    // This server is the only permitted route. Its uplink report
+                    // limits bitrate via path feedback, but cannot veto the route.
                     if (!copy.peer->is_forwarder() && copy.relay != server &&
-                        (!copy.retry_forwarder_at || now >= *copy.retry_forwarder_at) &&
-                        OutgoingStream::may_pass_on(copy, *server)) {
+                        (!copy.retry_forwarder_at || now >= *copy.retry_forwarder_at)) {
                         viewers.push_back(copy.peer->id);
                     }
                 }
@@ -2072,7 +2073,11 @@ void MediaSession::relieve(const PeerId& relay) {
 void MediaSession::on_uplink(const PeerId& peer, std::optional<uint64_t> capacity) {
     const std::shared_ptr<PeerState> state = find_peer(peer);
     if (!state) return;
-    state->uplink_full.store(capacity.has_value(), std::memory_order_relaxed);
+    const bool was_full = state->uplink_full.exchange(capacity.has_value(), std::memory_order_relaxed);
+    if (was_full != capacity.has_value() && config_.window_forwarder && config_.window_forwarder(peer)) {
+        LOG_INFO("session", "screen relay " << peer.short_hex() << " reported "
+                     << capacity.value_or(0) << " bit/s shared uplink (0 means no limit)");
+    }
     if (capacity) {
         relieve(peer);
     } else {
