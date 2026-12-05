@@ -1485,7 +1485,7 @@ ApplicationWindow {
 
                 Label {
                     Layout.alignment: Qt.AlignHCenter
-                    text: "Bazzar spectate"
+                    text: "Bazaar Spectate"
                     font.pixelSize: 32
                     font.bold: true
                 }

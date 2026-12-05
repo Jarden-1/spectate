@@ -130,7 +130,7 @@ async function handle(request, response, rooms, mediaEndpoint, clock) {
     if (!member) return reply(response, 403, { error: 'removed' });
     if (action === 'annotations')
         return annotations(request, response, reply, room.annotations, member, owner,
-            Number(url.searchParams.get('since') ?? 0), body, now, () => snapshot(room).peers);
+            Number(url.searchParams.get('since') ?? 0), body, now, () => snapshot(room).peers, clock);
     if (action === 'session' && method === 'POST') {
         if (!validPeer(body.peer)) return reply(response, 400, { error: 'invalid_peer' });
         if ((member.peer && body.peer !== member.peer) ||

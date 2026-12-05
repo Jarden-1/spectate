@@ -13,7 +13,7 @@ $installed = Join-Path $loader 'plugins/BazzarSpectate'
 $package = Join-Path $fixture 'package'
 $payload = Join-Path $package 'BazzarSpectate'
 $updaterName = 'BazzarSpectateUpdater.exe'
-$installer = Join-Path $package 'Install Bazzar spectate.exe'
+$installer = Join-Path $package 'Install Bazaar Spectate.exe'
 $actor = $null
 $worker = $null
 

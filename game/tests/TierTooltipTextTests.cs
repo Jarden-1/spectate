@@ -1,5 +1,5 @@
 using System;
-using BazzarSpectate;
+using BazaarSpectate;
 
 internal static class TierTooltipTextTests
 {

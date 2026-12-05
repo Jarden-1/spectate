@@ -1,7 +1,7 @@
 using System;
 using System.Text;
 
-namespace BazzarSpectate
+namespace BazaarSpectate
 {
     internal static class CardSnapshotWire
     {

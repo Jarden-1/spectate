@@ -5,7 +5,7 @@ param(
     [string] $CMake = 'cmake',
     [switch] $UseStagedBuild,
     [ValidatePattern('^[a-zA-Z0-9_.@-]+$')] [string] $PublishHost,
-    [uri] $PublicBaseUrl = 'https://bazzar.zhanghaoyang.cn'
+    [uri] $PublicBaseUrl = 'https://bazaar.zhanghaoyang.cn'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -26,7 +26,7 @@ $template.Replace($marker, ('<span class="version">' + $Version + '</span>')) |
     Set-Content -LiteralPath $page -Encoding utf8 -NoNewline
 $channel = Join-Path $release 'test-update'
 & "$PSScriptRoot/publish-test-update.ps1" -ChannelPath $channel -VerifyDownload -DownloadPage $page
-$archive = 'Bazzar-spectate-Windows-x64.zip'
+$archive = 'Bazaar-spectate-Windows-x64.zip'
 Copy-Item -LiteralPath "$repo/out/$archive" -Destination (Join-Path $release $archive)
 $archivePath = Join-Path $release $archive
 $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -48,7 +48,8 @@ if ($PublishHost) {
     $public = (New-Item -ItemType Directory -Path (Join-Path $release 'public-verification') -Force).FullName
     foreach ($path in @('download', 'test-update/manifest.txt', "files/$archive")) {
         $name = ($path -split '/')[-1]
-        Invoke-WebRequest -Uri "$base/${path}?release=$Version" -OutFile (Join-Path $public $name) -TimeoutSec 120
+        $timeout = if ($name -eq $archive) { 300 } else { 20 }
+        Invoke-WebRequest -Uri "$base/${path}?release=$Version" -OutFile (Join-Path $public $name) -TimeoutSec $timeout
     }
     if (!(Get-Content -LiteralPath "$public/download" -Raw).Contains('<span class="version">' + $Version + '</span>') -or
         (Get-FileHash -LiteralPath "$public/manifest.txt").Hash -ne (Get-FileHash -LiteralPath "$channel/manifest.txt").Hash -or

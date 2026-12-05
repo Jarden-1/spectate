@@ -5,7 +5,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
-namespace BazzarSpectate.Installer
+namespace BazaarSpectate.Installer
 {
     internal static class PluginInstall
     {

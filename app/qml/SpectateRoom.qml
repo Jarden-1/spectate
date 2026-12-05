@@ -95,7 +95,7 @@ ApplicationWindow {
     property bool chatSent: false
     property string chatJump: ""
     property string arrivalNotice: ""
-    property bool opening: false
+    readonly property bool opening: roomSession.opening
     property bool discardOpening: false
     property bool hosting: false
     property bool hostReady: false
@@ -106,7 +106,6 @@ ApplicationWindow {
     property bool quitting: false
     property bool gameShutdown: false
     property bool mayClose: false
-    property var pendingRoomClose: null
     property bool copied: false
     property bool settingsOpen: false
     property Item hoveredCommand: null
@@ -153,7 +152,7 @@ ApplicationWindow {
     flags: Qt.Window | Qt.FramelessWindowHint
     visible: overlayProtected && gameFocused &&
         (practiceMode ? practiceShown : !embedded || hostControlsVisible || watching || settingsOpen)
-    title: "Bazzar Spectate · 观战"
+    title: "Bazaar Spectate · 观战"
     color: "transparent"
     Material.theme: Material.Dark
     Material.accent: "#d5a355"
@@ -344,7 +343,7 @@ ApplicationWindow {
     }
 
     function requestRoom(asHost, requestedCode) {
-        if (opening || hostReady || call.state !== CallController.Idle)
+        if (opening || roomSession.closing || hostReady || call.state !== CallController.Idle)
             return
         if (!asHost && !overlayProtected) {
             status = "无法打开受保护的观战界面"
@@ -359,57 +358,39 @@ ApplicationWindow {
             status = "请输入八位房间号"
             return
         }
-        opening = true
-        discardOpening = false
-        status = "正在连接房间…"
-        const request = new XMLHttpRequest()
         if (!preferences.roomClientKey)
             preferences.roomClientKey = call.newSpectateClientKey()
-        request.open("POST", roomApi + "/rooms" + (asHost ? "" : "/" + number + "/join"))
-        request.setRequestHeader("Content-Type", "application/json")
-        request.onreadystatechange = function() {
-            if (request.readyState !== XMLHttpRequest.DONE)
-                return
-            requestTimer.stop()
-            requestTimer.request = null
-            opening = false
-            const discard = root.discardOpening
-            root.discardOpening = false
-            if (request.status !== (asHost ? 201 : 200)) {
-                status = discard ? "" : roomError(request)
-                return
-            }
-            try {
-                const reply = JSON.parse(request.responseText)
-                if (typeof reply.link !== "string" || typeof reply.token !== "string" ||
-                    (asHost && !validRoomCode(reply.code)))
-                    throw new Error("invalid room response")
-                roomCode = asHost ? reply.code : number
-                roomToken = reply.token
-                ownsRoomLease = asHost
-                roomCount = reply.count
-                roomLimit = reply.limit
-                roomLeaseAt = Date.now()
-                if (discard) {
-                    closeRoom()
-                    return
-                }
-                hosting = asHost
-                status = ""
-                if (asHost && embedded) {
-                    hostReady = true
-                    status = "正在启动游戏共享…"
-                    pendingHostLink = reply.link
-                    return
-                }
-                enterRoom(reply.link, asHost)
-            } catch (error) {
-                status = "房间服务返回了无效数据"
-            }
+        discardOpening = false
+        status = "正在连接房间…"
+        roomSession.open(roomApi + "/rooms", asHost, number,
+                { clientKey: preferences.roomClientKey, limit: preferences.roomLimit })
+    }
+
+    function finishOpeningRoom(asHost, code, request, timedOut, reply) {
+        const discard = discardOpening
+        discardOpening = false
+        if (!reply) {
+            status = discard ? "" : timedOut ? "连接房间超时，请重试"
+                : request.status === (asHost ? 201 : 200) ? "房间服务返回了无效数据" : roomError(request)
+            return
         }
-        requestTimer.request = request
-        requestTimer.restart()
-        request.send(JSON.stringify({ clientKey: preferences.roomClientKey, limit: preferences.roomLimit }))
+        roomCode = code
+        roomToken = reply.token
+        ownsRoomLease = asHost
+        updateRoomMembers(reply)
+        if (discard) {
+            closeRoom()
+            return
+        }
+        hosting = asHost
+        status = ""
+        if (asHost && embedded) {
+            hostReady = true
+            status = "正在启动游戏共享…"
+            pendingHostLink = reply.link
+            return
+        }
+        enterRoom(reply.link, asHost)
     }
 
     function roomError(request) {
@@ -437,6 +418,9 @@ ApplicationWindow {
         token: root.roomToken
         ownsLease: root.ownsRoomLease
         peer: () => call.spectatePeerId()
+        onOpenCompleted: (asHost, code, request, timedOut, reply) =>
+            root.finishOpeningRoom(asHost, code, request, timedOut, reply)
+        onLeaveCompleted: if (root.quitting) root.finishClose()
         onSnapshotReceived: reply => root.updateRoomMembers(reply)
         onMembershipLost: request => {
             call.leave()
@@ -603,7 +587,7 @@ ApplicationWindow {
         case "close":
             if (nicknameSave.running) saveNickname()
             gameShutdown = true
-            if (!opening && !hostReady && !pendingRoomClose && call.state === CallController.Idle) Qt.quit()
+            if (!opening && !hostReady && !roomSession.closing && call.state === CallController.Idle) Qt.quit()
             else root.close()
             break
         }
@@ -766,21 +750,7 @@ ApplicationWindow {
     }
 
     function closeRoom() {
-        if (roomToken !== "") {
-            const request = new XMLHttpRequest()
-            request.open("DELETE", roomApi + "/rooms/" + roomCode + (ownsRoomLease ? "" : "/session"))
-            request.setRequestHeader("Authorization", "Bearer " + roomToken)
-            pendingRoomClose = request
-            request.onreadystatechange = function() {
-                if (request.readyState !== XMLHttpRequest.DONE || pendingRoomClose !== request)
-                    return
-                pendingRoomClose = null
-                if (quitting)
-                    finishClose()
-            }
-            request.send()
-        }
-        roomSession.cancel()
+        roomSession.leave()
         roomToken = ""
         ownsRoomLease = false
         roomCount = 0
@@ -965,7 +935,6 @@ ApplicationWindow {
     }
 
     function finishClose() {
-        exitTimer.stop()
         mayClose = true
         if (gameShutdown || practiceMode) Qt.callLater(Qt.quit)
         else Qt.callLater(root.close)
@@ -978,7 +947,7 @@ ApplicationWindow {
             return
         }
         if (nicknameSave.running) saveNickname()
-        if (mayClose || (!quitting && !opening && !hostReady && !pendingRoomClose &&
+        if (mayClose || (!quitting && !opening && !hostReady && !roomSession.closing &&
                         call.state === CallController.Idle)) {
             if (practiceMode) Qt.callLater(Qt.quit)
             return
@@ -987,8 +956,7 @@ ApplicationWindow {
         if (quitting)
             return
         quitting = true
-        if (opening && requestTimer.request)
-            requestTimer.request.abort()
+        roomSession.abandonOpening()
         if (hostReady) {
             hostReady = false
             pendingHostLink = ""
@@ -996,19 +964,9 @@ ApplicationWindow {
         }
         if (call.state !== CallController.Idle)
             call.leave()
-        if (pendingRoomClose)
-            exitTimer.start()
-        else
-            finishClose()
+        if (!roomSession.closing) finishClose()
     }
 
-    Timer {
-        id: requestTimer
-        interval: 10000
-        property var request
-        onTriggered: if (request) request.abort()
-    }
-    Timer { id: exitTimer; interval: 5000; onTriggered: root.finishClose() }
     Timer { id: noticeTimer; interval: 4500; onTriggered: root.arrivalNotice = "" }
     Timer { id: copyTimer; interval: 1600; onTriggered: root.copied = false }
     Timer {
@@ -2698,9 +2656,40 @@ ApplicationWindow {
         anchors.fill: parent
         anchors.margins: 15
         visible: root.settingsOpen && root.settingsPage === "main"
-        room: root
+        settingsInk: root.settingsInk
+        settingsAmber: root.settingsAmber
+        gameGold: root.gameGold
+        motionEnabled: root.motionEnabled
+        rowSpacing: root.settingsRowSpacing
+        devicesListed: root.devicesListed
+        hosting: root.hosting
+        practiceChoices: Array.from({ length: root.practiceCreated }, (_, index) =>
+            ({ id: String(index + 1), name: "虚拟观众 " + (index + 1) }))
+        canAddPractice: root.practiceCreated < 3 && root.roomCount < root.roomLimit
+        practiceAvailable: root.hostControlsVisible && !!root.practiceViewer
+        selectedPractice: root.selectedPractice
+        laserShortcut: Array.from(root.laserKeyCodes, root.laserKeyName).join(" + ")
+        enchantShortcut: Array.from(root.enchantKeyCodes, root.laserKeyName).join(" + ")
+        activeShortcut: root.shortcutCapture
+        shortcutError: root.shortcutCaptureError
+        maxGameVolume: root.maxGameVolume
+        recordResolutions: root.recordResolutions
+        recordFormats: root.recordFormats
+        testVersion: root.testVersion
+        canCheckUpdate: !root.updateChecking && !root.updateCheckAt
+        updateMessage: root.updateMessage
         call: root.callController
         preferences: root.spectatePreferences
+        onNicknameEdited: nickname => root.queueNickname(nickname)
+        onNicknameCommitted: nickname => root.saveNickname(nickname)
+        onRequestNewPractice: root.openPracticeViewer(root.practiceCreated + 1)
+        onSelectPractice: slot => root.selectedPractice = slot
+        onShowPractice: root.openPracticeViewer(root.selectedPractice)
+        onToggleShortcutCapture: kind => {
+            root.shortcutCapture = root.shortcutCapture === kind ? "" : kind
+            root.shortcutCaptureError = ""
+        }
+        onCheckUpdate: root.checkUpdate(true)
         onChooseRecordingFolder: recordingFolder.open()
     }
 }

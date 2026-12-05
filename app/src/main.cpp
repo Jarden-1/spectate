@@ -139,6 +139,8 @@ int main(int argc, char* argv[]) {
     // Qt takes the user's locale on Unix; numbers written and read below Qt —
     // the call's stats, codecs' options — keep the C one, as Qt advises.
     std::setlocale(LC_NUMERIC, "C");
+    // The application and organization names determine existing settings paths.
+    QGuiApplication::setApplicationDisplayName(QStringLiteral("Bazaar Spectate"));
     QGuiApplication::setApplicationName(QStringLiteral("Bazzar spectate"));
     QGuiApplication::setOrganizationName(QStringLiteral("Bazzar spectate"));
     QGuiApplication::setApplicationVersion(QString::fromLatin1(ratcast::version()));
@@ -215,7 +217,7 @@ int main(int argc, char* argv[]) {
         const QString profile = options.value(profile_option);
         const QRegularExpression valid_name(QStringLiteral("\\A[a-z0-9][a-z0-9-]{0,31}\\z"));
         if (!valid_name.match(profile).hasMatch()) {
-            std::fputs("Bazzar spectate: invalid --profile name\n", stderr);
+            std::fputs("Bazaar Spectate: invalid --profile name\n", stderr);
             return EXIT_FAILURE;
         }
         QGuiApplication::setApplicationName(QStringLiteral("Bazzar spectate-") + profile);

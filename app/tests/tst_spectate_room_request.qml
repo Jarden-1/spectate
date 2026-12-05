@@ -3,30 +3,55 @@ import QtTest
 import "../qml" as Spectate
 
 Item {
-    Spectate.SpectateRoomRequest {
-        id: operation
-        timeoutMs: 35
-        createRequest: () => ({
-            readyState: 0, status: 0, responseText: "", aborted: false,
-            open() {}, setRequestHeader() {}, send() {},
+    id: fixture
+
+    function fakeRequest() {
+        return {
+            readyState: 0, status: 0, responseText: "", aborted: false, headers: {},
+            open(method, url) { this.method = method; this.url = url },
+            setRequestHeader(name, value) { this.headers[name] = value },
+            send() {},
             abort() {
                 this.aborted = true
                 this.finish(0)
             },
-            finish(status) {
+            finish(status, reply) {
                 this.status = status
+                this.responseText = reply ? JSON.stringify(reply) : ""
                 this.readyState = XMLHttpRequest.DONE
                 this.onreadystatechange()
             }
-        })
+        }
+    }
+
+    Spectate.SpectateRoomRequest {
+        id: operation
+        timeoutMs: 35
+        createRequest: fixture.fakeRequest
+    }
+    Spectate.SpectateRoomSession {
+        id: session
+        endpoint: "http://localhost/rooms/ABCDEFGH"
+        token: "test-token"
+        ownsLease: false
+        peer: () => ""
+        timeoutMs: 35
+        openTimeoutMs: 35
+        createRequest: fixture.fakeRequest
     }
     SignalSpy { id: finished; target: operation; signalName: "completed" }
+    SignalSpy { id: opened; target: session; signalName: "openCompleted" }
+    SignalSpy { id: left; target: session; signalName: "leaveCompleted" }
 
     TestCase {
         name: "SpectateRoomRequest"
         function cleanup() {
             operation.cancel()
+            session.abandonOpening()
+            session.leaveRequest.cancel()
             finished.clear()
+            opened.clear()
+            left.clear()
         }
 
         function test_timeoutLetsNextRequestComplete() {
@@ -50,6 +75,45 @@ Item {
             compare(operation.snapshot({ responseText: '{"count": 1, "limit": 0, "peers": []}' }), null)
             compare(operation.snapshot({ responseText: '{"count": 1, "limit": 4, "peers": ["bad"]}' }), null)
             compare(operation.snapshot({ responseText: '{"count": 3, "limit": 2, "peers": []}' }).count, 3)
+        }
+
+        function test_createTimeoutThenJoinIgnoresStaleCompletion() {
+            const rooms = "http://localhost/rooms"
+            verify(session.open(rooms, true, "", {}))
+            const stale = session.openRequest.active
+            compare(stale.url, rooms)
+            compare(stale.headers.Authorization, undefined)
+            tryCompare(opened, "count", 1)
+            compare(opened.signalArguments[0][3], true)
+            verify(stale.aborted)
+
+            verify(session.open(rooms, false, "ABCDEFGH", {}))
+            const joining = session.openRequest.active
+            compare(joining.url, rooms + "/ABCDEFGH/join")
+            stale.finish(201, { code: "ABCDEFGH", token: "old", link: "rats://old", limit: 4, count: 1, peers: [] })
+            compare(opened.count, 1)
+            joining.finish(200, { token: "new", link: "rats://new", limit: 4, count: 2, peers: [] })
+            compare(opened.count, 2)
+            compare(opened.signalArguments[1][4].token, "new")
+        }
+
+        function test_leaveHasDeadlineAndAllowsRetry() {
+            session.leave()
+            const stale = session.leaveRequest.active
+            compare(stale.method, "DELETE")
+            compare(stale.url, session.endpoint + "/session")
+            compare(stale.headers.Authorization, "Bearer test-token")
+            verify(!session.open("http://localhost/rooms", true, "", {}))
+            tryCompare(left, "count", 1)
+            verify(stale.aborted)
+            verify(!session.closing)
+
+            session.leave()
+            const retry = session.leaveRequest.active
+            stale.finish(200)
+            compare(left.count, 1)
+            retry.finish(200)
+            compare(left.count, 2)
         }
     }
 }

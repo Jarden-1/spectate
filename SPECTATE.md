@@ -1,8 +1,8 @@
-# Bazzar spectate
+# Bazaar Spectate
 
 《The Bazaar》的 Windows 观战工具。通过游戏菜单打开观战窗口，可开房自动共享游戏、输入房号观看，并在房间内聊天、语音、开关摄像头和录制游戏视频。
 
-版本反馈与验收结果见 [问题记录](docs/SPECTATE-ISSUES.md)。
+版本反馈与验收结果见 [问题记录](docs/SPECTATE-ISSUES.md)。 开发入口、模块边界和合并前检查见 [开发规范](docs/SPECTATE-DEVELOPMENT-STANDARDS.md)。
 
 ## 目录
 
@@ -24,17 +24,19 @@
 
 先完成 Windows 媒体客户端的构建和打包，再运行 [build-game-mod.ps1](tools/build-game-mod.ps1)，传入本机游戏目录、MSVC 所带的 Roslyn C# 编译器和 Windows 构建使用的 CMake。
 
-首次安装从 [官方下载页](https://bazzar.zhanghaoyang.cn/download) 下载 Windows ZIP。本地构建的包位于 `out/Bazzar-spectate-Windows-x64.zip`。关闭游戏，完整解压后运行 `Install Bazzar spectate.exe`。安装器会检查 Steam 游戏库，也可以手动选择包含 `TheBazaar.exe` 的目录。已有 BepInEx 5 的安装会复用现有加载器，干净的 Windows x64 Mono 游戏目录会安装包内的 BepInEx 5。
+首次安装从 [官方下载页](https://bazaar.zhanghaoyang.cn/download) 下载 Windows ZIP。本地构建的包位于 `out/Bazaar-spectate-Windows-x64.zip`。关闭游戏，完整解压后运行 `Install Bazaar Spectate.exe`。安装器会检查 Steam 游戏库，也可以手动选择包含 `TheBazaar.exe` 的目录。已有 BepInEx 5 的安装会复用现有加载器，干净的 Windows x64 Mono 游戏目录会安装包内的 BepInEx 5。
+
+如果旧版内置的官网域名已无法解析，用新官网的安装包覆盖原来的游戏目录即可迁移。安装器会保留现有设置。
 
 ### 两台电脑更新测试版
 
-1. 两边首次使用同一份完整安装包 `out/Bazzar-spectate-Windows-x64.zip`。测试版本号显示在「观战 → 设置」。
+1. 两边首次使用同一份完整安装包 `out/Bazaar-spectate-Windows-x64.zip`。测试版本号显示在「观战 → 设置」。
 2. 后续开发构建增大 `-TestVersion`，例如 `0.2.0-dev.3`，并加上 `-SkipArchive`。这会更新本机暂存文件，省去完整安装包压缩。
 3. 用 `tools/release-spectate.ps1 -Version <版本> -GamePath <游戏目录> -Csc <Roslyn 路径> -CMake <CMake 路径>` 一次生成下载页、ZIP 和测试渠道。已完成同版本构建时传入 `-UseStagedBuild`。发布目录位于 `out/releases/<版本>`，只有包内容、清单、页面版本及文件哈希一致才可发布。
 4. 正式同步下载页和测试渠道时传入 `-PublishHost <SSH 主机>`。服务器先收齐并校验文件，再部署哈希对象、ZIP、下载页，最后替换测试版清单。已发布版本使用相同版本号重试时，清单必须一致。
 
 Qt、Node、C# 的共用回归数据和消息字段见 [协议说明](docs/SPECTATE-WIRE.md)。Windows CI 用 [安装更新验证脚本](tools/tests/test-spectate-install.ps1) 调用真实的安装器和更新器，通过临时游戏目录复核下载、正常退出后应用和防降级。本机可传入 `-Archive <完整 ZIP>` 复核同一流程。
-4. 新版安装包默认使用[官方测试渠道](https://bazzar.zhanghaoyang.cn/test-update/manifest.txt)。打开观战后可收到新版提示，也可在「观战 → 设置」手动检查。提示窗口可直接更新，也可选择不再自动提示这个版本。游戏运行时可以下载并校验新版，正常退出后自动替换，下次启动生效。更新器复用哈希一致的本机文件，下载或校验失败时保留已装版本。
+4. 新版安装包默认使用[官方测试渠道](https://bazaar.zhanghaoyang.cn/test-update/manifest.txt)。打开观战后可收到新版提示，也可在「观战 → 设置」手动检查。提示窗口可直接更新，也可选择不再自动提示这个版本。游戏运行时可以下载并校验新版，正常退出后自动替换，下次启动生效。更新器复用哈希一致的本机文件，下载或校验失败时保留已装版本。
 
 测试渠道只分发插件、客户端和运行库。更新器和游戏加载器有变化时，用一次新版完整安装包。
 

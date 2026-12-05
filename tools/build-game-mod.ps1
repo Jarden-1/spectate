@@ -19,7 +19,7 @@ $sourceExe = Join-Path $build 'bin/RelWithDebInfo/spectate-game-bridge.exe'
 $out = (New-Item -ItemType Directory -Force (Join-Path $repo 'out')).FullName
 $work = Join-Path $out ('.spectate-build-' + [Guid]::NewGuid().ToString('N'))
 $publishedPackage = Join-Path $out 'game-mod'
-$archive = Join-Path $out 'Bazzar-spectate-Windows-x64.zip'
+$archive = Join-Path $out 'Bazaar-spectate-Windows-x64.zip'
 $desktopPackage = Join-Path $work 'desktop'
 $package = Join-Path $work 'package'
 $stage = Join-Path $package 'BazzarSpectate'
@@ -93,7 +93,7 @@ try {
     })
     [IO.File]::WriteAllLines($manifest, [string[]]$entries, [Text.UTF8Encoding]::new($false))
 
-    $installer = Join-Path $package 'Install Bazzar spectate.exe'
+    $installer = Join-Path $package 'Install Bazaar Spectate.exe'
     if (!$SkipArchive -or $Install) {
         & $Csc /nologo /target:winexe /platform:x64 "/out:$installer" `
             /reference:System.Windows.Forms.dll /reference:System.IO.Compression.FileSystem.dll `
@@ -120,7 +120,7 @@ try {
             throw 'The bundled BepInEx loader did not pass its SHA256 check.'
         }
 
-        $nextArchive = Join-Path $work 'Bazzar-spectate-Windows-x64.zip'
+        $nextArchive = Join-Path $work 'Bazaar-spectate-Windows-x64.zip'
         Compress-Archive -LiteralPath @($stage, $installer, $loaderPath, $updater, $manifest) `
             -DestinationPath $nextArchive
     }

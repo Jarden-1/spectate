@@ -28,7 +28,7 @@ if ($VerifyDownload) {
         throw 'The download page version differs from the package manifest.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $repo 'out/Bazzar-spectate-Windows-x64.zip'))
+    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $repo 'out/Bazaar-spectate-Windows-x64.zip'))
     try {
         $zipFiles = @{}
         foreach ($entry in $zip.Entries) {
@@ -37,7 +37,7 @@ if ($VerifyDownload) {
             if ($zipFiles.ContainsKey($key)) { throw "Duplicate ZIP entry: $key" }
             $zipFiles[$key] = $entry
         }
-        if (!$zipFiles.ContainsKey('Install Bazzar spectate.exe') -or !$zipFiles.ContainsKey('package-manifest.txt') -or
+        if (!$zipFiles.ContainsKey('Install Bazaar Spectate.exe') -or !$zipFiles.ContainsKey('package-manifest.txt') -or
             @($zipFiles.Keys -like 'BazzarSpectate/*').Count -ne ($entries.Count - 1)) {
             throw 'The download ZIP is incomplete or contains extra plugin files.'
         }

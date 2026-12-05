@@ -313,6 +313,10 @@ endif()
 # A release package takes the rats:// scheme over from other builds (links.cpp).
 target_compile_definitions(ratcast_app PRIVATE $<$<BOOL:${RATCAST_UPDATES}>:RATCAST_UPDATES=1>)
 
+if(RATCAST_BUILD_TESTS AND NOT ANDROID)
+    add_subdirectory(tests)
+endif()
+
 # On Android the app is a library in a package (the apk target), never installed.
 if(NOT ANDROID)
     ratcast_install_programs(ratcast_app)

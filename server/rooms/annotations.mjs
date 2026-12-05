@@ -55,7 +55,7 @@ export function closeAnnotations(state) {
     for (const send of state.waiters.values()) send(404);
 }
 
-export function annotations(request, response, reply, state, member, owner, since, body, now, peers) {
+export function annotations(request, response, reply, state, member, owner, since, body, now, peers, clock) {
     if (!member.peer) return reply(response, 409, { error: 'no_peer' });
 
     if (request.method === 'GET') {
@@ -69,7 +69,7 @@ export function annotations(request, response, reply, state, member, owner, sinc
         state.waiters.get(member.key)?.(409);
         const send = (status = 200) => {
             cleanup();
-            reply(response, status, status === 200 ? payload(state, member, since, Date.now(), peers()) : {});
+            reply(response, status, status === 200 ? payload(state, member, since, clock(), peers()) : {});
         };
         const cleanup = () => {
             clearTimeout(timer);
