@@ -10,7 +10,7 @@ Item {
     required property bool showOthers
     required property var frameNow
     required property var memberName
-    readonly property var colors: ["#ffbe62", "#71d8fd", "#98e7a2", "#dbacff"]
+    readonly property var colors: ["#ff233d", "#71d8fd", "#98e7a2", "#dbacff"]
     property bool ready: false
     property bool guestsEnabled: true
     property int cursor: 0

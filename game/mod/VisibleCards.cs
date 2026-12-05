@@ -6,13 +6,17 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Threading.Tasks;
 using BazaarGameClient.Domain.Models.Cards;
 using BazaarGameClient.Domain.Tooltips;
+using BazaarGameShared.Domain.Cards;
+using BazaarGameShared.Domain.Cards.Encounter.Combat;
 using BazaarGameShared.Domain.Cards.Interfaces;
 using BazaarGameShared.Domain.Core.Types;
 using BazaarGameShared.Domain.Values;
 using Newtonsoft.Json;
 using TheBazaar;
+using TheBazaar.DataManagement.Json;
 using TheBazaar.Tooltips;
 using TheBazaar.Utilities;
 using UnityEngine;
@@ -27,6 +31,7 @@ namespace BazzarSpectate
             RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly double CounterToMilliseconds = CounterScale();
         private static readonly ConditionalWeakTable<Card, CachedPreview> CachedPreviews = new ConditionalWeakTable<Card, CachedPreview>();
+        private static readonly ConditionalWeakTable<Card, MonsterCard[]> MonsterLineups = new ConditionalWeakTable<Card, MonsterCard[]>();
 
         [DllImport("kernel32.dll")]
         private static extern bool QueryPerformanceCounter(out long counter);
@@ -54,9 +59,24 @@ namespace BazzarSpectate
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public EnchantRow[] enchantments;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public string[] types, heroes;
+            public string[] types, heroes, heroKeys;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string size, cooldown;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string kind;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public MonsterCard[] lineup;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public int level, gold, experience;
+        }
+
+        [Serializable]
+        internal sealed class MonsterCard
+        {
+            public string name, details;
+            public int tier;
+            [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+            public bool skill;
         }
 
         [Serializable]
@@ -74,7 +94,7 @@ namespace BazzarSpectate
             public int attributesHash;
             public List<TierText> variants;
             public EnchantRow[] enchantments;
-            public string[] types, heroes;
+            public string[] types, heroes, heroKeys;
             public string size;
         }
 
@@ -91,6 +111,15 @@ namespace BazzarSpectate
             public string[] passive;
         }
 
+        private static string Kind(CardController view)
+        {
+            if (view is ItemController) return "item";
+            if (view is SkillController) return "skill";
+            if (view is EncounterController encounter && !encounter.IsHeroPortrait)
+                return view.CardData?.Type == ECardType.CombatEncounter ? "monster" : "event";
+            return null;
+        }
+
         internal static Snapshot Read()
         {
             // Unity's Mono stopwatch has a process-local epoch. Window capture and
@@ -104,11 +133,13 @@ namespace BazzarSpectate
             int previewWork = 2;
             int richBudget = 10500;
             int enchantBudget = 9500;
-            foreach (var view in UnityEngine.Object.FindObjectsByType<ItemController>(FindObjectsSortMode.None))
+            foreach (var view in UnityEngine.Object.FindObjectsByType<CardController>(FindObjectsSortMode.None))
             {
                 if (!view.isActiveAndEnabled || !view.IsCardVisible || !view.BoxCollider ||
                     view.CardData == null ||
                     (camera.cullingMask & (1 << view.gameObject.layer)) == 0) continue;
+                string kind = Kind(view);
+                if (kind == null) continue;
                 var bounds = ScreenBounds(view.BoxCollider, camera);
                 if (bounds.width <= .003f || bounds.height <= .006f) continue;
                 var tooltip = view.CurrentTooltipData as CardTooltipData ??
@@ -117,6 +148,22 @@ namespace BazzarSpectate
                 string title = Plain(tooltip.GetTitle(), 100);
                 if (title.Length == 0) continue;
                 string subtitle = Plain(tooltip.CardTemplate.Localization?.Title?.Text, 100);
+                var entry = new Entry
+                {
+                    id = view.CardData.TemplateId.ToString("N") + "_" + view.GetInstanceID(),
+                    name = title,
+                    tier = Mathf.Clamp((int)view.CardData.Tier, 0, 5),
+                    rect = new[] { bounds.x, bounds.y, bounds.width, bounds.height },
+                    subtitle = subtitle.Length > 0 && title != subtitle ? subtitle : null,
+                    kind = kind
+                };
+                if (kind == "monster" || kind == "event")
+                {
+                    ReadEncounter(tooltip, entry);
+                    result.Add(entry);
+                    if (result.Count >= 28) break;
+                    continue;
+                }
                 var preview = ReadPreview(tooltip, ref previewWork);
                 var live = ReadEffects(tooltip);
                 var variants = preview?.variants;
@@ -141,24 +188,107 @@ namespace BazzarSpectate
                     if (bytes > enchantBudget) enchantments = null;
                     else enchantBudget -= bytes;
                 }
-                result.Add(new Entry
-                {
-                    id = view.CardData.TemplateId.ToString("N") + "_" + view.GetInstanceID(),
-                    name = title,
-                    details = Plain(string.Join("\n", live.active.Concat(live.passive)), 500),
-                    tier = Mathf.Clamp((int)view.CardData.Tier, 0, 5),
-                    rect = new[] { bounds.x, bounds.y, bounds.width, bounds.height },
-                    subtitle = subtitle.Length > 0 && title != subtitle ? subtitle : null,
-                    active = activeText, passive = passiveText, cooldownComparison = cooldownComparison,
-                    enchantments = enchantments,
-                    types = preview?.types,
-                    heroes = preview?.heroes,
-                    size = preview?.size,
-                    cooldown = cooldown
-                });
+                entry.details = Plain(string.Join("\n", live.active.Concat(live.passive)), 500);
+                entry.active = activeText;
+                entry.passive = passiveText;
+                entry.cooldownComparison = cooldownComparison;
+                entry.enchantments = enchantments;
+                entry.types = preview?.types;
+                entry.heroes = preview?.heroes;
+                entry.heroKeys = preview?.heroKeys;
+                entry.size = preview?.size;
+                entry.cooldown = cooldown;
+                result.Add(entry);
                 if (result.Count >= 28) break;
             }
-            return new Snapshot { frame = stamp, cards = result.ToArray() };
+            foreach (var skill in UnityEngine.Object.FindObjectsByType<SkillProxyRenderer>(FindObjectsSortMode.None))
+            {
+                if (result.Count >= 28) break;
+                if (!skill.isActiveAndEnabled || skill.Card == null ||
+                    (camera.cullingMask & (1 << skill.gameObject.layer)) == 0) continue;
+                var box = skill.GetComponentInChildren<BoxCollider>();
+                var renderer = skill.GetComponentInChildren<MeshRenderer>();
+                Rect bounds = box && box.enabled ? ScreenBounds(box, camera) :
+                    renderer && renderer.enabled ? ScreenBounds(renderer.bounds, camera) : default;
+                if (bounds.width <= .003f || bounds.height <= .006f) continue;
+                var tooltip = skill.TooltipData as CardTooltipData ?? CardTooltipData.CreateCardTooltipData(skill.Card);
+                if (tooltip == null) continue;
+                var name = Plain(tooltip.GetTitle(), 100);
+                if (name.Length == 0) continue;
+                var effects = ReadEffects(tooltip);
+                var heroKeys = ReadHeroKeys(skill.Card);
+                var subtitle = Plain(tooltip.CardTemplate?.Localization?.Title?.Text, 100);
+                result.Insert(0, new Entry
+                {
+                    id = skill.Card.TemplateId.ToString("N") + "_" + skill.GetInstanceID(),
+                    name = name, subtitle = subtitle != name && subtitle.Length > 0 ? subtitle : null, kind = "skill",
+                    tier = Mathf.Clamp((int)skill.Tier, 0, 5),
+                    rect = new[] { bounds.x, bounds.y, bounds.width, bounds.height },
+                    active = string.Join("\n", effects.active), passive = string.Join("\n", effects.passive),
+                    details = Plain(string.Join("\n", effects.active.Concat(effects.passive)), 500),
+                    heroes = heroKeys?.Select(Localize).ToArray(), heroKeys = heroKeys
+                });
+            }
+            return new Snapshot { frame = stamp, cards = result.OrderBy(card =>
+                card.kind == "skill" || card.kind == "item" ? 0 : 1).ToArray() };
+        }
+
+        private static void ReadEncounter(CardTooltipData tooltip, Entry entry)
+        {
+            entry.details = Plain(tooltip.GetCardDescription().Item1, 500);
+            if (entry.kind != "monster") return;
+            entry.level = Convert.ToInt32(tooltip.GetPVEEncounterLevel());
+            if (tooltip.CardTemplate is TCardEncounterCombat combat)
+            {
+                entry.gold = Convert.ToInt32(combat.RewardCombatGold);
+                entry.experience = Convert.ToInt32(combat.RewardCombatXp);
+            }
+            var player = tooltip.Monster?.Player;
+            if (player == null || !Data.IsManagerCreated()) return;
+            if (MonsterLineups.TryGetValue(tooltip.CardInstance, out var known))
+            {
+                entry.lineup = known;
+                return;
+            }
+            object source = Data.GetStatic();
+            if (source is Task<JsonGameDataManager> pending)
+                source = pending.Status == TaskStatus.RanToCompletion ? pending.Result : null;
+            if (!(source is JsonGameDataManager catalog)) return;
+
+            var lineup = new List<MonsterCard>();
+            void Add(TCardInstance instance, bool skill)
+            {
+                var template = catalog.GetCardById(instance.TemplateId);
+                var title = template?.Localization?.Title;
+                string name = Plain(title == null ? null : new LocalizableText(title.Key).GetLocalizedText(), 100);
+                if (name.Length == 0) name = Plain(title?.Text, 100);
+                string details = "";
+                try
+                {
+                    var live = Data.GetCard(instance.InstanceId);
+                    if (live?.Template != null)
+                    {
+                        var item = CardTooltipData.CreateCardTooltipData(live);
+                        if (item != null)
+                        {
+                            var translated = Plain(item.GetTitle(), 100);
+                            if (translated.Length > 0) name = translated;
+                            var effects = ReadEffects(item);
+                            details = Plain(string.Join("\n", effects.active.Concat(effects.passive)), 220);
+                        }
+                    }
+                }
+                catch (Exception) { /* A not-yet-instantiated card still has a localized name and tier. */ }
+                if (name.Length > 0) lineup.Add(new MonsterCard { name = name, details = details,
+                    tier = Mathf.Clamp((int)instance.Tier, 0, 5), skill = skill });
+            }
+            if (player.Hand?.Items != null) foreach (var item in player.Hand.Items.Take(10)) Add(item, false);
+            if (player.Skills != null) foreach (var skill in player.Skills.Take(10)) Add(skill, true);
+            if (lineup.Count > 0)
+            {
+                entry.lineup = lineup.ToArray();
+                MonsterLineups.Add(tooltip.CardInstance, entry.lineup);
+            }
         }
 
         private static Effects ReadEffects(CardTooltipData tooltip)
@@ -202,16 +332,23 @@ namespace BazzarSpectate
             --work;
             var preview = new CachedPreview { tier = card.Tier, enchantment = item?.Enchantment, attributesHash = attributesHash };
             if (source.CardTemplate is IHasTierData tierData) preview.variants = ReadUpgrades(source, tierData);
+            preview.heroKeys = ReadHeroKeys(card);
+            preview.heroes = preview.heroKeys?.Select(Localize).Where(hero => hero.Length > 0).ToArray();
             if (item != null)
             {
                 preview.size = Localize(item.Size.ToString());
                 preview.types = item.Tags.Select(tag => Localize(tag.ToString())).Where(tag => tag.Length > 0).Take(6).ToArray();
-                preview.heroes = item.Heroes.Select(hero => Localize(hero.ToString())).Where(hero => hero.Length > 0).Take(4).ToArray();
                 preview.enchantments = ReadEnchants(item);
             }
             CachedPreviews.Remove(card);
             CachedPreviews.Add(card, preview);
             return preview;
+        }
+
+        private static string[] ReadHeroKeys(Card card)
+        {
+            var heroes = card.Heroes?.Select(hero => hero.ToString()).Take(4).ToArray();
+            return card.Type == ECardType.Skill && heroes?.Length != 1 ? null : heroes;
         }
 
         private static List<TierText> ReadUpgrades(CardTooltipData source, IHasTierData tierData)
@@ -335,13 +472,18 @@ namespace BazzarSpectate
 
         private static Rect ScreenBounds(BoxCollider box, Camera camera)
         {
-            var half = box.size * .5f;
+            return ScreenBounds(new Bounds(box.center, box.size), camera, box.transform);
+        }
+
+        private static Rect ScreenBounds(Bounds bounds, Camera camera, Transform localTransform = null)
+        {
+            var half = bounds.extents;
             Vector2 min = new Vector2(1, 1), max = Vector2.zero;
             for (int corner = 0; corner < 8; ++corner)
             {
-                var local = box.center + new Vector3((corner & 1) == 0 ? -half.x : half.x,
+                var local = bounds.center + new Vector3((corner & 1) == 0 ? -half.x : half.x,
                     (corner & 2) == 0 ? -half.y : half.y, (corner & 4) == 0 ? -half.z : half.z);
-                var world = box.transform.TransformPoint(local);
+                var world = localTransform == null ? local : localTransform.TransformPoint(local);
                 var point = camera.WorldToScreenPoint(world);
                 if (point.z <= camera.nearClipPlane) return default;
                 var normalized = new Vector2(point.x / Screen.width, 1 - point.y / Screen.height);

@@ -9,9 +9,11 @@ Item {
     required property var frameNow
     required property bool drawing
     property bool canInspect: false
+    property bool canInspectMonster: false
     property bool showViewerPointer: false
     property bool inspectEnchants: false
     property string enchantShortcutLabel: "Ctrl"
+    property var cardArt: ({})
     property point cursor: Qt.point(-1, -1)
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
     readonly property point pointed: normalized(cursor.x, cursor.y)
@@ -24,7 +26,7 @@ Item {
     property bool dragging: false
     property bool moved: false
     property double stroke: 0
-    readonly property color laserColor: "#ff674e"
+    readonly property color laserColor: "#ff233d"
 
     function normalized(x, y) {
         return showingPicture ? Qt.point((x - videoRect.x) / videoRect.width,
@@ -71,7 +73,10 @@ Item {
 
     onDrawingChanged: if (!drawing) {
         finishTrail()
-    } else inspectedCard = null
+    } else {
+        inspectedCard = null
+        monsterBoard.close()
+    }
     Timer {
         id: relayTrail
         interval: 80
@@ -82,6 +87,7 @@ Item {
     }
     Timer { id: fadeTrail; interval: 720; onTriggered: localInk.opacity = 0 }
     onCanInspectChanged: if (!canInspect) inspectedCard = null
+    onCanInspectMonsterChanged: if (!canInspectMonster) monsterBoard.close()
     onCursorChanged: {
         if (Math.hypot(cursor.x - lastCursor.x, cursor.y - lastCursor.y) >= 3) {
             lastCursor = cursor
@@ -125,7 +131,8 @@ Item {
                 id: event
                 required property var modelData
                 readonly property var points: modelData.points
-                readonly property color ink: overlay.marks?.colors[modelData.color] || "#ffbe62"
+                readonly property color ink: modelData.local ? overlay.laserColor
+                    : overlay.marks?.colors[modelData.color] || overlay.laserColor
                 readonly property bool dot: modelData.kind === "point"
                 readonly property var tip: points[points.length - 1]
                 anchors.fill: parent
@@ -169,16 +176,24 @@ Item {
             ? "M " + points.map(p => `${(p[0] * width).toFixed(1)},${(p[1] * height).toFixed(1)}`).join(" L ") : ""
         preferredRendererType: Shape.CurveRenderer
         ShapePath {
-            strokeWidth: 6
-            strokeColor: Qt.alpha(trace.ink, .26)
+            strokeWidth: 11
+            strokeColor: Qt.alpha(trace.ink, .16)
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
             PathSvg { path: trace.route }
         }
         ShapePath {
-            strokeWidth: 2.4
-            strokeColor: Qt.lighter(trace.ink, 1.35)
+            strokeWidth: 5.5
+            strokeColor: Qt.alpha(trace.ink, .72)
+            fillColor: "transparent"
+            capStyle: ShapePath.RoundCap
+            joinStyle: ShapePath.RoundJoin
+            PathSvg { path: trace.route }
+        }
+        ShapePath {
+            strokeWidth: 1.8
+            strokeColor: Qt.tint(trace.ink, "#70ffffff")
             fillColor: "transparent"
             capStyle: ShapePath.RoundCap
             joinStyle: ShapePath.RoundJoin
@@ -199,14 +214,14 @@ Item {
             width: 21
             height: width
             radius: width / 2
-            color: "#48ff412d"
-            border.color: "#eaff644d"
+            color: Qt.alpha(overlay.laserColor, .25)
+            border.color: overlay.laserColor
             Rectangle {
                 anchors.centerIn: parent
                 width: 7
                 height: width
                 radius: width / 2
-                color: "#fff5d9"
+                color: "#fff0f2"
                 border.color: overlay.laserColor
             }
         }
@@ -262,10 +277,90 @@ Item {
             Math.max(0, cardNote.scrollOffset - event.angleDelta.y / 2))
     }
 
+    TapHandler {
+        acceptedButtons: Qt.RightButton
+        enabled: overlay.canInspectMonster && !overlay.drawing
+        onTapped: eventPoint => {
+            const point = overlay.normalized(eventPoint.position.x, eventPoint.position.y)
+            const encounter = overlay.inside(point) ? overlay.marks.cardAt(point, overlay.frameNow()) : null
+            if (encounter?.kind !== "monster") return
+            monsterBoard.encounter = encounter
+            monsterBoard.open()
+        }
+    }
+
+    Popup {
+        id: monsterBoard
+        objectName: "spectateMonsterBoard"
+        property var encounter: null
+        readonly property var lineup: Array.isArray(encounter?.lineup) ? encounter.lineup.slice(0, 20) : []
+        readonly property var rows: lineup.filter(entry => !entry?.skill).concat(lineup.filter(entry => entry?.skill))
+        anchors.centerIn: Overlay.overlay
+        width: Math.min(500, overlay.width - 24)
+        height: Math.min(overlay.height - 24, monsterHeading.height + Math.max(24, monsterRows.contentHeight) + 48)
+        padding: 16
+        focus: true
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        onClosed: encounter = null
+        background: Rectangle {
+            color: "#f52a1d12"
+            border.color: "#c68d4c"
+            radius: 8
+        }
+        contentItem: Column {
+            spacing: 12
+            Label {
+                id: monsterHeading
+                width: parent.width
+                text: monsterBoard.encounter?.name ?? ""
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: "#ffe0b6"
+                font.pixelSize: 21
+                font.bold: true
+            }
+            ListView {
+                id: monsterRows
+                width: parent.width
+                height: Math.max(0, parent.height - monsterHeading.height - parent.spacing)
+                clip: true
+                spacing: 6
+                model: monsterBoard.rows
+                ScrollBar.vertical: ScrollBar {}
+                Label {
+                    visible: !monsterRows.count
+                    text: "当前没有可查看的怪物配置"
+                    color: "#d5ad77"
+                }
+                delegate: Column {
+                    required property var modelData
+                    width: ListView.view.width - 12
+                    spacing: 3
+                    Label {
+                        width: parent.width
+                        text: (parent.modelData?.skill ? "技能 · " : "物品 · ") + String(parent.modelData?.name ?? "").slice(0, 100)
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: "#ffd28f"
+                        font.bold: true
+                    }
+                    Label {
+                        width: parent.width
+                        text: typeof parent.modelData?.details === "string" ? parent.modelData.details.slice(0, 220) : ""
+                        visible: !!text.length
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: "#e1c3a0"
+                    }
+                }
+            }
+        }
+    }
+
     Item {
         id: cardNote
         objectName: "spectateCardNote"
-        visible: overlay.canInspect && !overlay.drawing && !!overlay.inspectedCard
+        visible: overlay.canInspect && !overlay.drawing && !monsterBoard.visible && !!overlay.inspectedCard
         readonly property var card: overlay.inspectedCard
         readonly property string cardId: card?.id || ""
         // CardData.Tier is ETier: Bronze is 0 and Legendary is 4.
@@ -275,7 +370,9 @@ Item {
         readonly property color rimShade: tier === 4 ? "#a23928" : Qt.darker(rim, 2.25)
         readonly property var upgrades: Array.isArray(card?.upgrades) ? card.upgrades.slice(0, 6) : []
         readonly property var enchants: Array.isArray(card?.enchantments) ? card.enchantments.slice(0, 24) : []
-        readonly property bool showEnchants: overlay.inspectEnchants
+        readonly property bool isItem: !card?.kind || card.kind === "item"
+        readonly property bool isMonster: card?.kind === "monster"
+        readonly property bool showEnchants: isItem && overlay.inspectEnchants
         readonly property var activeLines: lines(card?.active)
         readonly property var passiveLines: lines(card?.passive)
         readonly property var legacyLines: !activeLines.length && !passiveLines.length ? lines(card?.details) : []
@@ -284,6 +381,8 @@ Item {
             .filter(label => typeof label === "string" && label.length > 0)
         readonly property string heroes: (Array.isArray(card?.heroes) ? card.heroes.slice(0, 4) : [])
             .filter(label => typeof label === "string" && label.length > 0).join(" / ").slice(0, 70)
+        readonly property string heroArt: Array.isArray(card?.heroKeys) && card.heroKeys.length === 1 &&
+            typeof card.heroKeys[0] === "string" ? heroSource(card.heroKeys[0]) : ""
         readonly property real scrollLimit: Math.max(0, note.implicitHeight + 24 - height)
         property real scrollOffset: 0
         onCardIdChanged: scrollOffset = 0
@@ -324,6 +423,17 @@ Item {
             return typeof value === "string" ? value.slice(0, 4400).split(/\n+/).filter(line => line.trim().length) : []
         }
 
+        function artSource(key) {
+            const url = overlay.cardArt[key]
+            return typeof url === "string" ? url : ""
+        }
+
+        function heroSource(key) {
+            const code = key.toLowerCase()
+            const aliases = { doo: "dooley", jul: "jules", kar: "karnok", pyg: "pygmalien", ste: "stelle", dra: "thedragons", van: "vanessa" }
+            return artSource("hero/" + (aliases[code] || code))
+        }
+
         function nativeEffect(value) {
             const symbols = { fusion: "»", damage: "✦", haste: "◴", flying: "➤", fly: "➤",
                 ammo: "▮▮▮", burn: "♨", poison: "◆", rage: "◉", cooldown: "◷", critchance: "◎",
@@ -339,6 +449,9 @@ Item {
                 if (sprite) {
                     const key = sprite[1].toLowerCase().replace(/[_-]/g, "")
                     if (key === "fusion") return '<font color="#a9d5d8"><b>»</b></font>'
+                    const iconKey = key === "critchance" || key === "criticalhit" ? "crit" : key === "fly" ? "flying" : key
+                    const image = artSource(iconKey)
+                    if (image) return '<img src="' + image + '" width="16" height="16">'
                     return symbols[key] ? '<font color="' + (iconColors[key] || "#ffdaae") + '"><b>' + symbols[key] + '</b></font>' : ""
                 }
                 return formatEffect(part)
@@ -448,16 +561,28 @@ Item {
                 }
                 Rectangle {
                     id: affiliation
-                    visible: cardNote.heroes.length > 0
-                    width: Math.min(heroText.implicitWidth + 16, parent.width * .34)
-                    height: 28
+                    visible: heroEmblem.visible || cardNote.heroes.length > 0
+                    width: Math.min(heroText.implicitWidth + (heroEmblem.visible ? 37 : 16), parent.width * .38)
+                    height: 30
                     radius: 4
                     color: "#2b1d13"
                     border.color: "#826044"
+                    Image {
+                        id: heroEmblem
+                        anchors.left: parent.left
+                        anchors.leftMargin: 5
+                        anchors.verticalCenter: parent.verticalCenter
+                        width: 22
+                        height: 22
+                        visible: status === Image.Ready
+                        source: cardNote.heroArt
+                        fillMode: Image.PreserveAspectFit
+                    }
                     Text {
                         id: heroText
                         anchors.fill: parent
                         anchors.margins: 5
+                        anchors.leftMargin: heroEmblem.visible ? 30 : 5
                         text: cardNote.heroes
                         textFormat: Text.PlainText
                         elide: Text.ElideRight
@@ -469,6 +594,16 @@ Item {
                 }
             }
             Rectangle { width: parent.width; height: 1; color: Qt.darker(cardNote.rim, 1.55) }
+            Text {
+                visible: cardNote.isMonster && (cardNote.card.level > 0 || cardNote.card.gold > 0 || cardNote.card.experience > 0)
+                width: parent.width
+                text: visible ? [cardNote.card.level > 0 ? "等级 " + Number(cardNote.card.level) : "",
+                    cardNote.card.gold > 0 ? "金币 " + Number(cardNote.card.gold) : "",
+                    cardNote.card.experience > 0 ? "经验 " + Number(cardNote.card.experience) : ""].filter(Boolean).join("   ·   ") : ""
+                color: "#ffd08a"
+                font.pixelSize: 14
+                wrapMode: Text.Wrap
+            }
             Row {
                 visible: !cardNote.showEnchants && (cardNote.activeLines.length > 0 || cooldownBadge.visible)
                 width: parent.width
@@ -479,16 +614,36 @@ Item {
                     width: 52
                     height: width
                     radius: width / 2
+                    border.width: clockFace.visible ? 0 : 1
                     border.color: cardNote.rim
                     gradient: Gradient {
                         GradientStop { position: 0; color: "#61462d" }
                         GradientStop { position: .55; color: "#271c15" }
                         GradientStop { position: 1; color: "#120e12" }
                     }
+                    Image {
+                        id: clockFace
+                        anchors.fill: parent
+                        source: cardNote.artSource("clock-face")
+                        visible: status === Image.Ready
+                        fillMode: Image.PreserveAspectFit
+                    }
                     Column {
                         anchors.centerIn: parent
                         Text { anchors.horizontalCenter: parent.horizontalCenter; text: cardNote.cooldown; color: "#ffe5bf"; font.pixelSize: 15; font.bold: true }
-                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "秒"; color: "#dbac66"; font.pixelSize: 10 }
+                        Row {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            spacing: 3
+                            Image {
+                                source: cardNote.artSource("cooldown")
+                                visible: status === Image.Ready && !clockFace.visible
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 13
+                                height: 13
+                                fillMode: Image.PreserveAspectFit
+                            }
+                            Text { text: "秒"; color: "#dbac66"; font.pixelSize: 10 }
+                        }
                     }
                 }
                 Column {
@@ -547,8 +702,14 @@ Item {
                 font.pixelSize: 13
             }
             Text {
-                visible: !cardNote.showEnchants && cardNote.enchants.length > 0
-                text: overlay.enchantShortcutLabel + " 附魔"
+                visible: cardNote.isItem && !cardNote.showEnchants && cardNote.enchants.length > 0
+                text: "按住 " + overlay.enchantShortcutLabel + " 查看此物品附魔效果"
+                color: "#d2b08a"
+                font.pixelSize: 12
+            }
+            Text {
+                visible: cardNote.isMonster && overlay.canInspectMonster
+                text: "右键查看怪物的物品与技能"
                 color: "#d2b08a"
                 font.pixelSize: 12
             }
