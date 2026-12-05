@@ -5,6 +5,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using UnityEngine;
 
 namespace BazzarSpectate
@@ -205,7 +206,21 @@ namespace BazzarSpectate
                     lastVisibleCardCount = snapshot.cards.Length;
                     Logger.LogInfo("Spectate visible cards: " + lastVisibleCardCount);
                 }
-                Send("visibleCards", JsonConvert.SerializeObject(snapshot));
+                const int maxSnapshotBytes = 62 * 1024;
+                string payload = JsonConvert.SerializeObject(snapshot);
+                if (Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes)
+                {
+                    foreach (var card in snapshot.cards) card.enchantments = null;
+                    payload = JsonConvert.SerializeObject(snapshot);
+                    for (int index = snapshot.cards.Length - 1; index >= 0 && Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes; --index)
+                    {
+                        var card = snapshot.cards[index];
+                        card.active = card.passive = card.cooldownComparison = null;
+                        card.types = card.heroes = null;
+                        payload = JsonConvert.SerializeObject(snapshot);
+                    }
+                }
+                Send("visibleCards", payload);
             }
             catch (Exception error)
             {

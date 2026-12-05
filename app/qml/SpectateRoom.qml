@@ -35,14 +35,17 @@ ApplicationWindow {
     property int companionPid: 0
     property bool laserActive: false
     property bool laserHold: false
-    property bool laserCaptureArmed: false
-    property bool laserCaptureError: false
+    property string shortcutCapture: ""
+    readonly property bool laserCaptureArmed: shortcutCapture.length > 0
+    property string shortcutCaptureError: ""
     property string laserCaptureResult: ""
     readonly property list<int> laserKeyCodes: preferences.laserShortcut.length
         ? preferences.laserShortcut.split("+").map(Number)
         : /^F[6-9]$/.test(preferences.laserKey) ? [111 + Number(preferences.laserKey.slice(1))] : [18]
     property point gamePointer: Qt.point(-1, -1)
-    property int inspectionModifier: 0
+    readonly property list<int> enchantKeyCodes: preferences.enchantShortcut.split("+").map(Number)
+    property bool inspectEnchants: false
+    property rect captureClient: Qt.rect(0, 0, 1, 1)
     property bool standalonePictureReady: false
     property bool motionEnabled: true
     property bool gameFocused: false
@@ -172,6 +175,7 @@ ApplicationWindow {
         property int roomLimit: 4
         property string laserKey: "Alt"
         property string laserShortcut: ""
+        property string enchantShortcut: "17"
         property bool practiceNamed: false
         property bool showRoomMarks: true
         property bool inspectCards: true
@@ -202,8 +206,8 @@ ApplicationWindow {
 
     function cancelLaser() {
         if (laserCaptureArmed) {
-            laserCaptureArmed = false
-            laserCaptureError = false
+            shortcutCapture = ""
+            shortcutCaptureError = ""
         }
         laserHold = false
         laserActive = false
@@ -212,12 +216,20 @@ ApplicationWindow {
     function finishLaserCapture(keys) {
         if (!laserCaptureArmed || !keys.length) return
         if (keys.length > 2) {
-            laserCaptureError = true
+            shortcutCaptureError = "最多两个键，请重试"
             return
         }
-        preferences.laserShortcut = Array.from(keys).join("+")
-        laserCaptureArmed = false
-        laserCaptureError = false
+        const binding = keys.map(Number).sort((a, b) => a - b).join("+")
+        const other = Array.from(shortcutCapture === "laser" ? enchantKeyCodes : laserKeyCodes)
+            .sort((a, b) => a - b).join("+")
+        if (binding === other) {
+            shortcutCaptureError = "快捷键已被占用，请重试"
+            return
+        }
+        if (shortcutCapture === "laser") preferences.laserShortcut = binding
+        else preferences.enchantShortcut = binding
+        shortcutCapture = ""
+        shortcutCaptureError = ""
     }
 
     onLaserCaptureResultChanged: {
@@ -519,7 +531,16 @@ ApplicationWindow {
             }
             break
         case "visibleCards":
-            if (hosting && call.sharing && roomMarks.ready) roomMarks.sendCards(JSON.parse(request.value))
+            if (hosting && call.sharing && roomMarks.ready) {
+                const snapshot = JSON.parse(request.value)
+                if (captureClient !== Qt.rect(0, 0, 1, 1))
+                    for (const card of snapshot.cards) {
+                        const [x, y, width, height] = card.rect
+                        card.rect = [captureClient.x + x * captureClient.width, captureClient.y + y * captureClient.height,
+                            width * captureClient.width, height * captureClient.height]
+                    }
+                roomMarks.sendCards(snapshot)
+            }
             break
         case "host":
             if (nicknameSave.running) saveNickname()
@@ -728,9 +749,8 @@ ApplicationWindow {
                 inspectionCards: roomMarks.cardSnapshots.length
                     ? roomMarks.cardSnapshots[roomMarks.cardSnapshots.length - 1].items.length : 0,
                 inspectionVisible: root.watching && !!pictureMarks.inspectedCard,
-                inspectionUpgradeRows: pictureMarks.inspectedCard?.upgrades?.length || 0,
                 inspectionEnchantRows: pictureMarks.inspectedCard?.enchantments?.length || 0,
-                inspectionModifier: root.inspectionModifier,
+                inspectEnchants: root.inspectEnchants,
                 annotationShown: roomMarks.shown,
                 viewerVisible: root.viewerVisible,
                 laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : pictureMarks.hasLocalTrail,
@@ -817,7 +837,7 @@ ApplicationWindow {
     }
     onMembersVisibleChanged: positionRoom()
     onSettingsOpenChanged: {
-        if (!settingsOpen) laserCaptureArmed = false
+        if (!settingsOpen) shortcutCapture = ""
         if (!settingsOpen && nicknameSave.running) saveNickname()
         positionRoom()
     }
@@ -1708,7 +1728,8 @@ ApplicationWindow {
                     drawing: root.laserActive
                     canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible
                     showViewerPointer: root.viewerPointerInside
-                    inspectionModifier: root.inspectionModifier
+                    inspectEnchants: root.inspectEnchants
+                    enchantShortcutLabel: Array.from(root.enchantKeyCodes).map(root.laserKeyName).join(" + ")
                     cursor: pictureHover.point.position
                     videoRect: {
                         const size = picture.pictureSize
@@ -3178,19 +3199,27 @@ ApplicationWindow {
                     onClicked: root.openPracticeViewer(root.selectedPractice)
                 }
             }
-            RowLayout {
-                Layout.fillWidth: true
-                SettingsLabel { text: "激光笔快捷键" }
-                SpectateButton {
+            Repeater {
+                model: ["laser", "enchant"]
+                delegate: RowLayout {
+                    id: shortcutRow
+                    required property string modelData
+                    readonly property bool isLaser: modelData === "laser"
+                    readonly property string label: isLaser ? "激光笔快捷键" : "附魔快捷键"
                     Layout.fillWidth: true
-                    Accessible.name: "激光笔快捷键 " + text
-                    text: root.laserCaptureArmed
-                        ? (root.laserCaptureError ? "最多两个键，请重试" : "按下 1–2 个键，松开保存")
-                        : Array.from(root.laserKeyCodes).map(root.laserKeyName).join(" + ")
-                    onClicked: {
-                        root.laserCaptureArmed = !root.laserCaptureArmed
-                        root.laserCaptureError = false
-                        if (root.laserCaptureArmed) forceActiveFocus()
+                    SettingsLabel { text: shortcutRow.label }
+                    SpectateButton {
+                        Layout.fillWidth: true
+                        Accessible.name: shortcutRow.label + " " + text
+                        text: root.shortcutCapture === shortcutRow.modelData
+                            ? (root.shortcutCaptureError || "按下 1–2 个键，松开保存")
+                            : Array.from(shortcutRow.isLaser ? root.laserKeyCodes : root.enchantKeyCodes)
+                                .map(root.laserKeyName).join(" + ")
+                        onClicked: {
+                            root.shortcutCapture = root.shortcutCapture === shortcutRow.modelData ? "" : shortcutRow.modelData
+                            root.shortcutCaptureError = ""
+                            if (root.laserCaptureArmed) forceActiveFocus()
+                        }
                     }
                 }
             }

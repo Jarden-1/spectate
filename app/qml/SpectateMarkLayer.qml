@@ -10,7 +10,8 @@ Item {
     required property bool drawing
     property bool canInspect: false
     property bool showViewerPointer: false
-    property int inspectionModifier: 0
+    property bool inspectEnchants: false
+    property string enchantShortcutLabel: "Ctrl"
     property point cursor: Qt.point(-1, -1)
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
     readonly property point pointed: normalized(cursor.x, cursor.y)
@@ -274,8 +275,10 @@ Item {
         readonly property color rimShade: tier === 4 ? "#a23928" : Qt.darker(rim, 2.25)
         readonly property var upgrades: Array.isArray(card?.upgrades) ? card.upgrades.slice(0, 6) : []
         readonly property var enchants: Array.isArray(card?.enchantments) ? card.enchantments.slice(0, 24) : []
-        readonly property bool showEnchants: overlay.inspectionModifier === 1
-        readonly property bool showUpgrades: overlay.inspectionModifier === 2
+        readonly property bool showEnchants: overlay.inspectEnchants
+        readonly property var activeLines: lines(card?.active)
+        readonly property var passiveLines: lines(card?.passive)
+        readonly property var legacyLines: !activeLines.length && !passiveLines.length ? lines(card?.details) : []
         readonly property string cooldown: typeof card?.cooldown === "string" ? card.cooldown.slice(0, 10) : ""
         readonly property var chips: [card?.size].concat(Array.isArray(card?.types) ? card.types.slice(0, 6) : [])
             .filter(label => typeof label === "string" && label.length > 0)
@@ -285,12 +288,11 @@ Item {
         property real scrollOffset: 0
         onCardIdChanged: scrollOffset = 0
         onShowEnchantsChanged: scrollOffset = 0
-        onShowUpgradesChanged: scrollOffset = 0
         onScrollLimitChanged: scrollOffset = Math.min(scrollLimit, scrollOffset)
         readonly property real cardLeft: overlay.videoRect.x + (card?.rect[0] ?? 0) * overlay.videoRect.width
         readonly property real cardRight: cardLeft + (card?.rect[2] ?? 0) * overlay.videoRect.width
         readonly property real cardTop: overlay.videoRect.y + (card?.rect[1] ?? 0) * overlay.videoRect.height
-        width: Math.min(350, Math.max(1, overlay.width - 16))
+        width: Math.min(396, Math.max(1, overlay.width - 16))
         height: Math.min(note.implicitHeight + 24, Math.max(1, overlay.height - 16))
         x: Math.max(8, Math.min(overlay.width - width - 8,
             cardRight + width + 16 < overlay.width ? cardRight + 12 : cardLeft - width - 12))
@@ -318,20 +320,43 @@ Item {
                 (text, keyword) => '<font color="' + accents[keyword] + '">' + text + '</font>')
         }
 
-        function formatUpgrade(row) {
-            if (!row || !Array.isArray(row.tiers)) return ""
-            const hasValues = Array.isArray(row.values)
-            const stages = row.tiers.slice(0, 5).map((stage, index) => {
-                if (!Number.isInteger(stage) || stage < 0 || stage > 4) return ""
-                const colors = ["#df9e6e", "#d2dcea", "#ffd768", "#81eaff", "#ff9a67"]
-                const labels = ["青铜", "白银", "黄金", "钻石", "传说"]
-                const value = hasValues ? escaped(row.values[index]) : labels[stage]
-                const highlighted = stage === tier ? '<u><b>' + value + '</b></u>' : value
-                return '<font color="' + colors[stage] + '">' + highlighted + '</font>'
-            }).filter(value => value.length)
-            if (!hasValues) return stages.join(" / ") + "　" + formatEffect(row.before)
-            return formatEffect(row.before) + " " + stages.join(' <font color="#acd0cf">›</font> ')
-                + " " + formatEffect(row.after)
+        function lines(value) {
+            return typeof value === "string" ? value.slice(0, 4400).split(/\n+/).filter(line => line.trim().length) : []
+        }
+
+        function nativeEffect(value) {
+            const symbols = { fusion: "»", damage: "✦", haste: "◴", flying: "➤", fly: "➤",
+                ammo: "▮▮▮", burn: "♨", poison: "◆", rage: "◉", cooldown: "◷", critchance: "◎",
+                crit: "◎", criticalhit: "◎", shield: "◇", heal: "✚", health: "✚", slow: "◴", freeze: "❄", charge: "ϟ" }
+            const iconColors = { damage: "#ff735b", critchance: "#ff735b", crit: "#ff735b", criticalhit: "#ff735b",
+                haste: "#59ded2", cooldown: "#59ded2", flying: "#ffdb65", fly: "#ffdb65", ammo: "#ffad58", rage: "#ff659e" }
+            if (!/<(?:color=|sprite\s+)/i.test(value)) return formatEffect(value)
+            return value.split(/(<[^<>]+>)/g).map(part => {
+                const color = /^<color=(#[a-f0-9]{6})>$/i.exec(part)
+                if (color) return '<font color="' + color[1] + '">'
+                if (/^<\/color>$/i.test(part)) return "</font>"
+                const sprite = /^<sprite\s+name\s*=\s*["']?([a-z0-9_-]{1,48})["']?\s*\/?>$/i.exec(part)
+                if (sprite) {
+                    const key = sprite[1].toLowerCase().replace(/[_-]/g, "")
+                    if (key === "fusion") return '<font color="#a9d5d8"><b>»</b></font>'
+                    return symbols[key] ? '<font color="' + (iconColors[key] || "#ffdaae") + '"><b>' + symbols[key] + '</b></font>' : ""
+                }
+                return formatEffect(part)
+            }).join("")
+        }
+
+        function legacyEffect(line) {
+            const row = upgrades.find(candidate => typeof candidate?.before === "string" &&
+                typeof candidate?.after === "string" && Array.isArray(candidate.values) &&
+                Array.isArray(candidate.tiers) && candidate.values.includes(line.slice(candidate.before.length,
+                    line.length - candidate.after.length)) && line.startsWith(candidate.before) && line.endsWith(candidate.after))
+            if (!row) return formatEffect(line)
+            const palette = ["#B46241", "#C0C0C0", "#FFD700", "#00FFFF", "#FF4500"]
+            const values = row.values.slice(0, 5).map((value, index) => {
+                const color = palette[row.tiers[index]] || "#ffe0b6"
+                return '<font color="' + color + '">' + escaped(value) + '</font>'
+            })
+            return formatEffect(row.before) + values.join(' <font color="#a9d5d8">»</font> ') + formatEffect(row.after)
         }
 
         Shape {
@@ -373,129 +398,134 @@ Item {
             y: 12 - cardNote.scrollOffset
             spacing: 9
             width: parent.width - 32
-            Text {
+            Flow {
                 width: parent.width
-                text: cardNote.card?.name || ""
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: "#ffe0b6"
-                style: Text.Outline
-                styleColor: "#170e08"
-                font.pixelSize: 23
-                font.bold: true
+                spacing: 5
+                visible: cardNote.chips.length > 0
+                Repeater {
+                    model: cardNote.chips
+                    delegate: Label {
+                        required property string modelData
+                        text: modelData.slice(0, 24)
+                        textFormat: Text.PlainText
+                        color: "#ddd0f0"
+                        font.pixelSize: 12
+                        leftPadding: 7
+                        rightPadding: 7
+                        topPadding: 3
+                        bottomPadding: 3
+                        background: Rectangle { radius: 3; color: "#493849" }
+                    }
+                }
             }
-            Text {
-                visible: typeof cardNote.card?.subtitle === "string" && cardNote.card.subtitle.length > 0
+            Row {
                 width: parent.width
-                text: visible ? cardNote.card.subtitle.slice(0, 100) : ""
-                textFormat: Text.PlainText
-                elide: Text.ElideRight
-                color: "#e4c6a0"
-                font.pixelSize: 13
-                font.bold: true
-            }
-            Item {
-                visible: cardNote.chips.length > 0 || cardNote.heroes.length > 0 || cardNote.cooldown.length > 0
-                width: parent.width
-                height: Math.max(metadata.implicitHeight, cooldownBadge.visible ? cooldownBadge.height : 0)
+                spacing: 10
                 Column {
-                    id: metadata
-                    width: parent.width - (cooldownBadge.visible ? cooldownBadge.width + 12 : 0)
-                    spacing: 5
-                    Flow {
+                    width: parent.width - (affiliation.visible ? affiliation.width + parent.spacing : 0)
+                    spacing: 3
+                    Text {
                         width: parent.width
-                        visible: cardNote.chips.length > 0
-                        spacing: 5
-                        Repeater {
-                            model: cardNote.chips
-                            delegate: Label {
-                                required property string modelData
-                                text: modelData.slice(0, 24)
-                                textFormat: Text.PlainText
-                                color: "#d8d3ee"
-                                font.pixelSize: 12
-                                leftPadding: 6
-                                rightPadding: 6
-                                topPadding: 3
-                                bottomPadding: 3
-                                background: Rectangle { radius: 4; color: "#523c354f" }
-                            }
-                        }
+                        text: cardNote.card?.name || ""
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        color: "#ffe0b6"
+                        style: Text.Outline
+                        styleColor: "#170e08"
+                        font.pixelSize: 25
+                        font.bold: true
                     }
                     Text {
-                        visible: cardNote.heroes.length > 0
+                        visible: typeof cardNote.card?.subtitle === "string" && cardNote.card.subtitle.length > 0
                         width: parent.width
-                        text: cardNote.heroes
-                        wrapMode: Text.Wrap
+                        text: visible ? cardNote.card.subtitle.slice(0, 100) : ""
                         textFormat: Text.PlainText
-                        color: "#e0b781"
-                        font.pixelSize: 12
+                        elide: Text.ElideRight
+                        color: "#e4c6a0"
+                        font.pixelSize: 13
+                        font.bold: true
                     }
                 }
                 Rectangle {
+                    id: affiliation
+                    visible: cardNote.heroes.length > 0
+                    width: Math.min(heroText.implicitWidth + 16, parent.width * .34)
+                    height: 28
+                    radius: 4
+                    color: "#2b1d13"
+                    border.color: "#826044"
+                    Text {
+                        id: heroText
+                        anchors.fill: parent
+                        anchors.margins: 5
+                        text: cardNote.heroes
+                        textFormat: Text.PlainText
+                        elide: Text.ElideRight
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        font.pixelSize: 12
+                        color: "#e6c58c"
+                    }
+                }
+            }
+            Rectangle { width: parent.width; height: 1; color: Qt.darker(cardNote.rim, 1.55) }
+            Row {
+                visible: !cardNote.showEnchants && (cardNote.activeLines.length > 0 || cooldownBadge.visible)
+                width: parent.width
+                spacing: 12
+                Rectangle {
                     id: cooldownBadge
                     visible: cardNote.cooldown.length > 0
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    width: Math.max(42, cooldownText.implicitWidth + 14)
-                    height: 32
-                    radius: 16
+                    width: 52
+                    height: width
+                    radius: width / 2
                     border.color: cardNote.rim
                     gradient: Gradient {
                         GradientStop { position: 0; color: "#61462d" }
                         GradientStop { position: .55; color: "#271c15" }
                         GradientStop { position: 1; color: "#120e12" }
                     }
-                    Text {
-                        id: cooldownText
+                    Column {
                         anchors.centerIn: parent
-                        text: cardNote.cooldown + " 秒"
-                        color: "#ffe5bf"
-                        font.pixelSize: 14
-                        font.bold: true
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: cardNote.cooldown; color: "#ffe5bf"; font.pixelSize: 15; font.bold: true }
+                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "秒"; color: "#dbac66"; font.pixelSize: 10 }
                     }
+                }
+                Column {
+                    width: parent.width - (cooldownBadge.visible ? cooldownBadge.width + parent.spacing : 0)
+                    spacing: 7
+                    Text {
+                        visible: !!cardNote.card?.cooldownComparison
+                        width: parent.width
+                        text: visible ? cardNote.nativeEffect(cardNote.card.cooldownComparison) + " 秒" : ""
+                        textFormat: Text.StyledText
+                        wrapMode: Text.Wrap
+                        color: "#e2b978"
+                        font.pixelSize: 13
+                    }
+                    Repeater { model: cardNote.activeLines; delegate: EffectLine { text: cardNote.nativeEffect(modelData) } }
                 }
             }
             Rectangle {
-                visible: !!cardNote.card?.details || cardNote.showEnchants || cardNote.showUpgrades
+                visible: !cardNote.showEnchants && cardNote.activeLines.length > 0 && cardNote.passiveLines.length > 0
                 width: parent.width
                 height: 1
-                color: Qt.darker(cardNote.rim, 1.4)
+                color: "#654a30"
             }
             Repeater {
-                model: cardNote.showEnchants ? [] : (cardNote.card?.details || "").split(/\n+/).filter(line => line.trim().length)
-                delegate: Text {
-                    required property string modelData
-                    width: note.width
-                    text: cardNote.formatEffect(modelData)
-                    textFormat: Text.StyledText
-                    wrapMode: Text.Wrap
-                    color: "#ffdaae"
-                    style: Text.Outline
-                    styleColor: "#1b110a"
-                    font.pixelSize: 15
-                    font.bold: true
-                }
+                model: cardNote.showEnchants ? [] : cardNote.passiveLines
+                delegate: EffectLine { text: cardNote.nativeEffect(modelData) }
             }
-            Rectangle { visible: cardNote.showUpgrades; width: parent.width; height: 1; color: "#815b35" }
+            Repeater {
+                model: cardNote.showEnchants ? [] : cardNote.legacyLines
+                delegate: EffectLine { text: cardNote.legacyEffect(modelData) }
+            }
             Text {
-                visible: cardNote.showUpgrades || cardNote.showEnchants
-                text: cardNote.showUpgrades ? "品质变化" : "附魔效果"
+                visible: cardNote.showEnchants
+                text: "附魔效果"
                 color: "#d5ad77"
                 font.pixelSize: 13
                 font.bold: true
-            }
-            Repeater {
-                model: cardNote.showUpgrades ? cardNote.upgrades : []
-                delegate: Text {
-                    required property var modelData
-                    width: note.width
-                    text: cardNote.formatUpgrade(modelData)
-                    textFormat: Text.StyledText
-                    wrapMode: Text.Wrap
-                    color: "#f0d1ab"
-                    font.pixelSize: 14
-                }
             }
             Repeater {
                 model: cardNote.showEnchants ? cardNote.enchants : []
@@ -511,18 +541,30 @@ Item {
                 }
             }
             Text {
-                visible: (cardNote.showUpgrades && !cardNote.upgrades.length) || (cardNote.showEnchants && !cardNote.enchants.length)
-                text: cardNote.showEnchants ? "暂无可显示的附魔效果" : "暂无可显示的品质变化"
+                visible: cardNote.showEnchants && !cardNote.enchants.length
+                text: "暂无可显示的附魔效果"
                 color: "#d2b08a"
                 font.pixelSize: 13
             }
             Text {
-                visible: !cardNote.showUpgrades && !cardNote.showEnchants && (cardNote.upgrades.length > 0 || cardNote.enchants.length > 0)
-                text: [cardNote.enchants.length ? "Ctrl 附魔" : "", cardNote.upgrades.length ? "Shift 升级" : ""].filter(Boolean).join(" · ")
+                visible: !cardNote.showEnchants && cardNote.enchants.length > 0
+                text: overlay.enchantShortcutLabel + " 附魔"
                 color: "#d2b08a"
                 font.pixelSize: 12
             }
         }
+    }
+
+    component EffectLine: Text {
+        required property string modelData
+        width: parent.width
+        textFormat: Text.StyledText
+        wrapMode: Text.Wrap
+        color: "#ffdaae"
+        style: Text.Outline
+        styleColor: "#1b110a"
+        font.pixelSize: 16
+        font.bold: true
     }
 
     Shape {

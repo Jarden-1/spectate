@@ -120,10 +120,12 @@
 
 ## 9. 品质变化、附魔和物品信息
 
-视图先显示当前物品的品质和对局实效，再显示各品质间确实发生变化的效果或冷却。相同句式中只有一个数值变化时，用同一行呈现数值序列并标出当前品质。某品质才有的效果单独列出并标明适用品质。英文副标题来自游戏物品模板，有对应内容时显示。
+边框显示当前物品品质。随品质改变的数值直接放在对应的效果句和冷却旁。某品质才有的效果标明适用品质。英文副标题来自游戏物品模板，有对应内容时显示。
 
-参照 Bazaar++ 图鉴的实现，房主端用游戏当前版本的模板和物品副本生成各品质的原生说明。持有 Shift 时显示对照，持有 Ctrl 时按行查看附魔及其效果，当前附魔排在首行并带文字标记。放开按键恢复当前对局效果。右侧分辨率或较小窗口放不下全部内容时，鼠标保持在物品上即可滚动提示。[Bazaar++ 分品质提示实现](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Patches/CollectionPanel/CollectionTierTooltipPreview.cs) · [附魔文本渲染](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Game/ItemEnchantPreview/Preview/ItemEnchantPreviewRenderer.cs)
+从 `0.3.0-dev.23` 起，普通悬停就在主动和被动效果的原句中显示品质数值，例如 `20 » 30 » 40 » 50`。房主端用游戏当前版本的模板和物品副本生成各品质的原生说明，移植 Bazaar++ 图鉴的数值合并与配色规则。变化处按品质着色，未变化的数值只显示一次。默认按住 Ctrl 看附魔，当前附魔排在首行。附魔和激光笔都可在观战设置中自定义单键或双键。窗口较小时，鼠标保持在物品上即可滚动提示。[Bazaar++ 分品质提示实现](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Patches/CollectionPanel/CollectionTierTooltipPreview.cs) · [数值合并代码](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus.Core/Game/CollectionPanel/Tooltips/CollectionTierTooltipTextMerger.cs) · [附魔文本渲染](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/bazaarplusplus-mod/src/BazaarPlusPlus/Game/ItemEnchantPreview/Preview/ItemEnchantPreviewRenderer.cs)
 
-尺寸和类型沿用 CardDetail 的标签布局。所属英雄显示名称，冷却从 Tooltip 属性读取，显示秒数。对照按物品、当前品质、附魔和属性缓存，分批计算，随已有物品快照发送。无法生成对照时，观众仍能查看当前对局效果。旧版房主发送的快照也可以正常显示。[Bazaar++ CardDetail 组件](https://github.com/BazaarPlusPlus/BazaarPlusPlus/blob/0744b82463cb2815da06f88a783f13bbe989b584/packages/ui/src/game/CardDetail.tsx)
+观众端使用观战插件的提示框呈现原生效果文本。标签位于顶部，中英文名称和所属英雄并排，左侧冷却徽章与主动效果同列，被动效果独立分区。原生图标标记映射为观战插件自己的符号。对照按物品、当前品质、附魔和属性缓存，随现有快照发送。无法生成对照时展示当前效果，旧版房主的快照也能正常显示。
 
 复核逐项记录在 [问题记录](SPECTATE-ISSUES.md)。双向激光笔按房主、画线观众和第二位观众三个身份跟踪，区分服务器转发、播放器渲染和实机画面。
+
+普通窗口有标题栏时，房主标记层采用 DWM 窗口帧，Unity 客户区的卡牌坐标换算进同一窗口帧。观众按播放器的实际视频区域归一化，黑边不参与画线。画面布局一致时放宽帧龄容差。日志分别统计布局丢弃和时间丢弃。[Windows 窗口帧坐标](https://learn.microsoft.com/windows/win32/api/dwmapi/ne-dwmapi-dwmwindowattribute)

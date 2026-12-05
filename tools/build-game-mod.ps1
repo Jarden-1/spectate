@@ -55,6 +55,7 @@ Copy-Item -LiteralPath "$repo/LICENSE" -Destination $stage
 Set-Content -LiteralPath (Join-Path $stage 'test-version.txt') -Value $TestVersion -Encoding ASCII
 $notices = Join-Path $stage 'licenses'
 New-Item -ItemType Directory -Force $notices | Out-Null
+Copy-Item -LiteralPath "$repo/THIRD-PARTY-NOTICES.md" -Destination $notices
 $dependencyShare = Join-Path $build 'dependencies/vcpkg_installed/x64-windows-release/share'
 foreach ($name in 'ffmpeg','svt-av1','aom','dav1d','fastfeat','libvpl','openh264','opus','abseil','amd-amf','ffnvcodec','webrtc-audio-processing') {
     $notice = Join-Path $dependencyShare "$name/copyright"

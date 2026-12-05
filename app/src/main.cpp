@@ -40,6 +40,7 @@
 #include <QVariant>
 #ifdef Q_OS_WIN
 #include <windows.h>
+#include <dwmapi.h>
 #endif
 
 #ifdef Q_OS_ANDROID
@@ -631,7 +632,7 @@ int main(int argc, char* argv[]) {
         place_after_resize.setSingleShot(true);
         bool placement_dirty = true;
         auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, &practice_viewer, closing = false,
-                            revision = -1, previous_game = RECT{}, topmost = false,
+                            revision = -1, previous_game = RECT{}, previous_capture = RECT{}, topmost = false,
                             capture_revision = 0, previous_cursor = POINT{}, laser_state = false,
                             key_held = false, escape_held = false,
                             pointer_states = std::array<bool, 3>{}]() mutable {
@@ -665,26 +666,26 @@ int main(int argc, char* argv[]) {
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
-            const int inspection = on_top && room->property("viewerVisible").toBool()
-                ? (down(VK_CONTROL) ? 1 : down(VK_SHIFT) ? 2 : 0) : 0;
-            if (room->property("inspectionModifier").toInt() != inspection)
-                room->setProperty("inspectionModifier", inspection);
             const bool binding = on_top && room->property("laserCaptureArmed").toBool();
             const bool escape = on_top && down(VK_ESCAPE);
             if (std::exchange(escape_held, escape) != escape && escape)
                 QMetaObject::invokeMethod(room, "cancelLaser");
-            const auto keys = room->property("laserKeyCodes").toList();
-            const bool holding = on_top && !binding && !escape && !keys.isEmpty() &&
-                !down(VK_LWIN) && !down(VK_RWIN) &&
-                std::ranges::all_of(keys, [&](const QVariant& key) { return down(key.toInt()); }) &&
-                std::ranges::none_of(std::array{VK_CONTROL, VK_SHIFT, VK_MENU}, [&](int modifier) {
-                    return down(modifier) && !keys.contains(modifier);
-                });
+            const auto chord_down = [&](const QVariantList& keys) {
+                return on_top && !binding && !escape && !keys.isEmpty() && !down(VK_LWIN) && !down(VK_RWIN) &&
+                    std::ranges::all_of(keys, [&](const QVariant& key) { return down(key.toInt()); }) &&
+                    std::ranges::none_of(std::array{VK_CONTROL, VK_SHIFT, VK_MENU}, [&](int modifier) {
+                        return down(modifier) && !keys.contains(modifier);
+                    });
+            };
+            const bool holding = chord_down(room->property("laserKeyCodes").toList());
             if (std::exchange(key_held, holding) != holding) {
                 if (!holding && focused == overlays[6].handle && room->property("laserHold").toBool())
                     SetForegroundWindow(game);
                 QMetaObject::invokeMethod(room, holding ? "beginLaserHold" : "endLaserHold");
             }
+            const bool inspect = !room->property("laserActive").toBool() && room->property("viewerVisible").toBool() &&
+                chord_down(room->property("enchantKeyCodes").toList());
+            if (room->property("inspectEnchants").toBool() != inspect) room->setProperty("inspectEnchants", inspect);
             RECT game_rect{};
             POINT cursor{};
             const bool have_cursor = GetCursorPos(&cursor);
@@ -729,6 +730,14 @@ int main(int argc, char* argv[]) {
             POINT origin{};
             if (!ClientToScreen(game, &origin)) return;
             OffsetRect(&game_rect, origin.x, origin.y);
+            RECT captured{};
+            if (FAILED(DwmGetWindowAttribute(game, DWMWA_EXTENDED_FRAME_BOUNDS, &captured, sizeof captured)) ||
+                IsRectEmpty(&captured) || captured.left > game_rect.left || captured.top > game_rect.top ||
+                captured.right < game_rect.right || captured.bottom < game_rect.bottom)
+                captured = game_rect;
+            const LONG capture_width = captured.right - captured.left;
+            const LONG capture_height = captured.bottom - captured.top;
+            if (capture_width <= 0 || capture_height <= 0) return;
             const auto annotation = overlays[6].handle;
             const bool laser = room->property("laserActive").toBool();
             const bool laser_changed = std::exchange(laser_state, laser) != laser;
@@ -745,10 +754,10 @@ int main(int argc, char* argv[]) {
                 }
                 if (laser && (laser_changed || focused == game)) SetForegroundWindow(annotation);
                 const bool over_picture = on_top && have_cursor &&
-                    (under_cursor == game || under_cursor == annotation) && PtInRect(&game_rect, cursor);
+                    (under_cursor == game || under_cursor == annotation) && PtInRect(&captured, cursor);
                 const auto point = over_picture
-                    ? QPointF(double(cursor.x - game_rect.left) / (game_rect.right - game_rect.left),
-                              double(cursor.y - game_rect.top) / (game_rect.bottom - game_rect.top))
+                    ? QPointF(double(cursor.x - captured.left) / capture_width,
+                              double(cursor.y - captured.top) / capture_height)
                     : QPointF(-1, -1);
                 if (room->property("gamePointer").toPointF() != point) room->setProperty("gamePointer", point);
             } else if (room->property("gamePointer").toPointF() != QPointF(-1, -1)) {
@@ -756,13 +765,16 @@ int main(int argc, char* argv[]) {
             }
             const int next = room->property("placementRevision").toInt();
             if (!std::exchange(placement_dirty, false) && next == revision &&
-                EqualRect(&previous_game, &game_rect)) return;
+                EqualRect(&previous_game, &game_rect) && EqualRect(&previous_capture, &captured)) return;
             previous_game = game_rect;
+            previous_capture = captured;
+            room->setProperty("captureClient", QRectF(double(game_rect.left - captured.left) / capture_width,
+                double(game_rect.top - captured.top) / capture_height, double(game_rect.right - game_rect.left) / capture_width,
+                double(game_rect.bottom - game_rect.top) / capture_height));
             revision = next;
             if (annotation && IsWindowVisible(annotation)) {
                 SetWindowPos(annotation, on_top ? HWND_TOPMOST : HWND_NOTOPMOST,
-                    game_rect.left, game_rect.top, game_rect.right - game_rect.left,
-                    game_rect.bottom - game_rect.top, SWP_NOACTIVATE);
+                    captured.left, captured.top, capture_width, capture_height, SWP_NOACTIVATE);
                 if (on_top)
                     for (size_t index = 0; index < 6; ++index)
                         if (IsWindowVisible(overlays[index].handle))

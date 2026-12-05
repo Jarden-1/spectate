@@ -22,7 +22,9 @@ namespace BazzarSpectate
     internal static class VisibleCards
     {
         private static readonly Regex Markup = new Regex("<[^<>]{1,180}>", RegexOptions.Compiled);
-        private static readonly Regex Number = new Regex(@"[+-]?\d+(?:[.,]\d+)?%?", RegexOptions.Compiled);
+        private static readonly Regex TooltipTags = new Regex(
+            @"^</color>$|^<color=#[0-9a-f]{6}>$|^<sprite\s+name\s*=\s*[""']?[a-z0-9_-]{1,48}[""']?\s*/?>$",
+            RegexOptions.Compiled | RegexOptions.IgnoreCase);
         private static readonly double CounterToMilliseconds = CounterScale();
         private static readonly ConditionalWeakTable<Card, CachedPreview> CachedPreviews = new ConditionalWeakTable<Card, CachedPreview>();
 
@@ -48,21 +50,13 @@ namespace BazzarSpectate
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string subtitle;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public UpgradeRow[] upgrades;
+            public string active, passive, cooldownComparison;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public EnchantRow[] enchantments;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string[] types, heroes;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string size, cooldown;
-        }
-
-        [Serializable]
-        internal sealed class UpgradeRow
-        {
-            public string before, after;
-            public int[] tiers;
-            public string[] values;
         }
 
         [Serializable]
@@ -78,7 +72,7 @@ namespace BazzarSpectate
             public ETier tier;
             public EEnchantmentType? enchantment;
             public int attributesHash;
-            public UpgradeRow[] rows;
+            public List<TierText> variants;
             public EnchantRow[] enchantments;
             public string[] types, heroes;
             public string size;
@@ -87,8 +81,14 @@ namespace BazzarSpectate
         private sealed class TierText
         {
             public int tier;
-            public string[] lines;
+            public Effects effects;
             public string cooldown;
+        }
+
+        private sealed class Effects
+        {
+            public string[] active;
+            public string[] passive;
         }
 
         internal static Snapshot Read()
@@ -102,7 +102,8 @@ namespace BazzarSpectate
             if (camera == null || Screen.width < 1 || Screen.height < 1)
                 return new Snapshot { frame = stamp, cards = result.ToArray() };
             int previewWork = 2;
-            int previewBytes = 9500;
+            int richBudget = 10500;
+            int enchantBudget = 9500;
             foreach (var view in UnityEngine.Object.FindObjectsByType<ItemController>(FindObjectsSortMode.None))
             {
                 if (!view.isActiveAndEnabled || !view.IsCardVisible || !view.BoxCollider ||
@@ -117,52 +118,76 @@ namespace BazzarSpectate
                 if (title.Length == 0) continue;
                 string subtitle = Plain(tooltip.CardTemplate.Localization?.Title?.Text, 100);
                 var preview = ReadPreview(tooltip, ref previewWork);
-                var rows = preview?.rows;
-                var enchantments = preview?.enchantments;
-                if (rows != null || enchantments != null)
+                var live = ReadEffects(tooltip);
+                var variants = preview?.variants;
+                string activeText = Compare(live.active, variants, effect => effect.active);
+                string passiveText = Compare(live.passive, variants, effect => effect.passive);
+                string cooldown = ReadCooldown(tooltip);
+                string cooldownComparison = null;
+                if (variants != null && variants.All(stage => stage.cooldown != null))
                 {
-                    int bytes = Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(new { rows, enchantments })) + 16;
-                    if (bytes > previewBytes) { rows = null; enchantments = null; }
-                    else previewBytes -= bytes;
+                    var values = variants.Select(stage => stage.cooldown).ToArray();
+                    if (values.Distinct().Skip(1).Any())
+                        cooldownComparison = TierTooltipText.Merge(values, variants.Select(stage => stage.tier).ToArray(), cooldown);
+                }
+                var enchantments = preview?.enchantments;
+                int richBytes = Encoding.UTF8.GetByteCount(activeText ?? "") + Encoding.UTF8.GetByteCount(passiveText ?? "")
+                    + Encoding.UTF8.GetByteCount(cooldownComparison ?? "") + 60;
+                if (richBytes <= richBudget) richBudget -= richBytes;
+                else activeText = passiveText = cooldownComparison = null;
+                if (enchantments != null)
+                {
+                    int bytes = Encoding.UTF8.GetByteCount(JsonConvert.SerializeObject(enchantments)) + 20;
+                    if (bytes > enchantBudget) enchantments = null;
+                    else enchantBudget -= bytes;
                 }
                 result.Add(new Entry
                 {
                     id = view.CardData.TemplateId.ToString("N") + "_" + view.GetInstanceID(),
                     name = title,
-                    details = Plain(string.Join("\n", ReadEffects(tooltip)), 500),
+                    details = Plain(string.Join("\n", live.active.Concat(live.passive)), 500),
                     tier = Mathf.Clamp((int)view.CardData.Tier, 0, 5),
                     rect = new[] { bounds.x, bounds.y, bounds.width, bounds.height },
                     subtitle = subtitle.Length > 0 && title != subtitle ? subtitle : null,
-                    upgrades = rows,
+                    active = activeText, passive = passiveText, cooldownComparison = cooldownComparison,
                     enchantments = enchantments,
                     types = preview?.types,
                     heroes = preview?.heroes,
                     size = preview?.size,
-                    cooldown = ReadCooldown(tooltip)
+                    cooldown = cooldown
                 });
                 if (result.Count >= 28) break;
             }
             return new Snapshot { frame = stamp, cards = result.ToArray() };
         }
 
-        private static string[] ReadEffects(CardTooltipData tooltip)
+        private static Effects ReadEffects(CardTooltipData tooltip)
         {
             var active = tooltip.GetActiveAbilityTooltipBlock();
-            var lines = new List<string>();
+            string[] activeLines = Array.Empty<string>();
             if (active != null)
             {
-                try { foreach (var segment in active) lines.Add(Plain(segment.Text, 500)); }
+                try { activeLines = active.SelectMany(segment => SplitEffect(segment.Text)).Take(8).ToArray(); }
                 finally { active.ReturnTooltipSegments(); }
             }
             var passive = tooltip.GetPassiveTooltipBlock(tooltip.CardInstance).Item1;
+            string[] passiveLines = Array.Empty<string>();
             if (passive != null)
             {
-                try { lines.Add(Plain(passive.ToString(), 500)); }
+                try { passiveLines = SplitEffect(passive.ToString()).Take(8).ToArray(); }
                 finally { passive.ReturnStringBuilder(); }
             }
-            if (lines.Count == 0) lines.Add(Plain(tooltip.GetCardDescription().Item1, 500));
-            return string.Join("\n", lines).Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
-                .Select(line => line.Trim()).Where(line => line.Length > 0).ToArray();
+            if (activeLines.Length == 0 && passiveLines.Length == 0)
+                passiveLines = SplitEffect(tooltip.GetCardDescription().Item1).Take(8).ToArray();
+            return new Effects { active = activeLines, passive = passiveLines };
+        }
+
+        private static IEnumerable<string> SplitEffect(string text)
+        {
+            string rich = Markup.Replace((text ?? "").Replace("<br>", "\n"),
+                tag => TooltipTags.IsMatch(tag.Value) ? tag.Value : "");
+            return rich.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries)
+                .Select(line => line.Length <= 420 ? line.Trim() : Plain(line, 420)).Where(line => line.Length > 0);
         }
 
         private static CachedPreview ReadPreview(CardTooltipData source, ref int work)
@@ -176,7 +201,7 @@ namespace BazzarSpectate
             if (work <= 0) return null;
             --work;
             var preview = new CachedPreview { tier = card.Tier, enchantment = item?.Enchantment, attributesHash = attributesHash };
-            if (source.CardTemplate is IHasTierData tierData) preview.rows = ReadUpgrades(source, tierData);
+            if (source.CardTemplate is IHasTierData tierData) preview.variants = ReadUpgrades(source, tierData);
             if (item != null)
             {
                 preview.size = Localize(item.Size.ToString());
@@ -189,9 +214,8 @@ namespace BazzarSpectate
             return preview;
         }
 
-        private static UpgradeRow[] ReadUpgrades(CardTooltipData source, IHasTierData tierData)
+        private static List<TierText> ReadUpgrades(CardTooltipData source, IHasTierData tierData)
         {
-            UpgradeRow[] rows = null;
             try
             {
                 var card = source.CardInstance;
@@ -206,14 +230,14 @@ namespace BazzarSpectate
                     variants.Add(new TierText
                     {
                         tier = (int)tier,
-                        lines = ReadEffects(tooltip),
+                        effects = ReadEffects(tooltip),
                         cooldown = ReadCooldown(tooltip)
                     });
                 }
-                if (variants.Count > 1) rows = Compare(variants);
+                return variants.Count > 0 ? variants : null;
             }
             catch (Exception) { /* An unavailable preview must not block the live tooltip. */ }
-            return rows;
+            return null;
         }
 
         private static string ReadCooldown(CardTooltipData tooltip)
@@ -270,60 +294,37 @@ namespace BazzarSpectate
             catch (Exception) { return key; }
         }
 
-        private static UpgradeRow[] Compare(List<TierText> variants)
+        private static string Compare(string[] live, List<TierText> variants, Func<Effects, string[]> section)
         {
-            var rows = new List<UpgradeRow>();
-            int[] tiers = variants.Select(variant => variant.tier).ToArray();
-            var cooldowns = variants.Select(variant => variant.cooldown).ToArray();
-            if (cooldowns.All(value => value != null) && cooldowns.Distinct().Count() > 1)
-                rows.Add(new UpgradeRow { before = "冷却 ", after = " 秒", values = cooldowns, tiers = tiers });
-
-            var keys = variants.SelectMany(variant => variant.lines).Select(EffectKey).Distinct();
+            if (variants == null || variants.Count < 2) return string.Join("\n", live);
+            var stages = variants.Select(stage => section(stage.effects)).ToArray();
+            var keys = live.Concat(stages.SelectMany(lines => lines)).Select(TierTooltipText.Skeleton).Distinct();
+            var result = new List<string>();
             foreach (string key in keys)
             {
-                if (rows.Count >= 6) break;
-                string[][] matches = variants.Select(variant => variant.lines.Where(line => EffectKey(line) == key).ToArray()).ToArray();
-                if (matches.Any(lines => lines.Length > 1)) continue;
-                var linesByTier = matches.Select(lines => lines.FirstOrDefault()).ToArray();
-                if (linesByTier.Distinct().Count() == 1) continue;
-                if (linesByTier.All(line => line != null) && TryMergeNumbers(linesByTier, tiers, out var row))
+                var current = live.Where(line => TierTooltipText.Skeleton(line) == key).ToArray();
+                var matches = stages.Select(lines => lines.Where(line => TierTooltipText.Skeleton(line) == key).ToArray()).ToArray();
+                if (current.Length > 1 || matches.Any(lines => lines.Length > 1))
                 {
-                    rows.Add(row);
+                    result.AddRange(current);
                     continue;
                 }
-                foreach (string effect in linesByTier.Where(line => line != null).Distinct())
+                var values = matches.Select(lines => lines.FirstOrDefault()).ToArray();
+                var tiers = variants.Where((stage, index) => values[index] != null).Select(stage => stage.tier).ToArray();
+                var available = values.Where(value => value != null).ToArray();
+                string fallback = current.FirstOrDefault() ?? available.FirstOrDefault();
+                if (fallback == null) continue;
+                string merged = available.Distinct().Skip(1).Any()
+                    ? TierTooltipText.Merge(available, tiers, fallback) : fallback;
+                if (current.Length == 0 && tiers.Length > 0 && tiers.Length < variants.Count)
                 {
-                    if (rows.Count >= 6) break;
-                    rows.Add(new UpgradeRow
-                    {
-                        before = Plain(effect, 125),
-                        tiers = tiers.Where((tier, i) => linesByTier[i] == effect).ToArray()
-                    });
+                    var labels = tiers.Where(tier => tier >= 0 && tier < TierTooltipText.Names.Length)
+                        .Select(tier => "<color=#" + TierTooltipText.Colors[tier] + ">" + TierTooltipText.Names[tier] + "</color>");
+                    merged = string.Join(" / ", labels) + "  " + merged;
                 }
+                result.Add(merged);
             }
-            return rows.Count > 0 ? rows.ToArray() : null;
-        }
-
-        private static string EffectKey(string line) => Number.Replace(line, "#");
-
-        private static bool TryMergeNumbers(string[] lines, int[] tiers, out UpgradeRow row)
-        {
-            row = null;
-            var numbers = lines.Select(line => Number.Matches(line).Cast<Match>().ToArray()).ToArray();
-            if (numbers.Any(matches => matches.Length != numbers[0].Length)) return false;
-            var changed = Enumerable.Range(0, numbers[0].Length)
-                .Where(slot => numbers.Select(matches => matches[slot].Value).Distinct().Count() > 1).ToArray();
-            if (changed.Length != 1 || lines[0].Length > 125) return false;
-            int index = changed[0];
-            var span = numbers[0][index];
-            row = new UpgradeRow
-            {
-                before = lines[0].Substring(0, span.Index),
-                after = lines[0].Substring(span.Index + span.Length),
-                tiers = tiers,
-                values = numbers.Select(matches => matches[index].Value).ToArray()
-            };
-            return true;
+            return string.Join("\n", result.Take(9));
         }
 
         private static double CounterScale()

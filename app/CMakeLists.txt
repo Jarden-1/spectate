@@ -290,6 +290,9 @@ target_link_libraries(ratcast_app PRIVATE
     ratcast::ratcast
 )
 ratcast_target_defaults(ratcast_app)
+if(WIN32)
+    target_link_libraries(ratcast_app PRIVATE dwmapi)
+endif()
 # A release package takes the rats:// scheme over from other builds (links.cpp).
 target_compile_definitions(ratcast_app PRIVATE $<$<BOOL:${RATCAST_UPDATES}>:RATCAST_UPDATES=1>)
 

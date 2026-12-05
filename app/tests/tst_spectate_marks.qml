@@ -34,7 +34,7 @@ Rectangle {
             layer.drawing = false
             layer.canInspect = false
             layer.showViewerPointer = false
-            layer.inspectionModifier = 0
+            layer.inspectEnchants = false
             marks.cardSnapshots = []
             marks.visibleMarks = []
         }
@@ -57,7 +57,8 @@ Rectangle {
         function test_hoverShowsPrivateCardAndPointer() {
             const card = { id: "diamond", name: "测试物品", details: "获得10怒火\n增加飞行时间",
                 tier: 3, rect: [.15, .25, .16, .4], size: "小型", types: ["工具"], heroes: ["卡诺克"], cooldown: "3.9",
-                upgrades: [{ before: "获得", after: "怒火", tiers: [2, 3], values: ["10", "15"] }],
+                active: "获得<sprite name=Rage><color=#B46241>20</color> <sprite name=Fusion> <color=#C0C0C0>30</color> <sprite name=Fusion> <color=#FFD700>40</color> <sprite name=Fusion> <color=#00FFFF>50</color>怒火",
+                passive: "暴击时装填此物品",
                 enchantments: [{ name: "寒冰", effect: "冻结一件物品", current: true }] }
             marks.cardSnapshots = [{ frame: 2080, items: [card] }]
             layer.canInspect = true
@@ -69,18 +70,18 @@ Rectangle {
             compare(note.chips.join(" / "), "小型 / 工具")
             compare(note.cooldown, "3.9")
             compare(note.heroes, "卡诺克")
-            const progression = note.formatUpgrade({ before: "获得<script>", after: "怒火", tiers: [1, 2, 3, 4], values: ["20", "30", "40", "50"] })
+            const progression = note.nativeEffect(note.activeLines[0] + "<script>")
             verify(progression.indexOf("<script>") === -1)
             verify(progression.indexOf("&lt;script&gt;") >= 0)
-            verify(progression.indexOf("<u><b>40</b></u>") >= 0)
-            layer.inspectionModifier = 2
-            verify(note.showUpgrades && !note.showEnchants)
-            compare(note.upgrades.length, 1)
-            layer.inspectionModifier = 1
-            verify(note.showEnchants && !note.showUpgrades)
+            verify(progression.includes('<font color="#FFD700">40</font>'))
+            verify(progression.includes('<font color="#00FFFF">50</font>'))
+            compare((progression.match(/»/g) || []).length, 3)
+            compare(note.passiveLines[0], "暴击时装填此物品")
+            layer.inspectEnchants = true
+            verify(note.showEnchants)
             compare(note.enchants[0].name, "寒冰")
-            layer.inspectionModifier = 0
-            verify(!note.showEnchants && !note.showUpgrades)
+            layer.inspectEnchants = false
+            verify(!note.showEnchants)
             layer.cursor = Qt.point(142, 160)
             compare(layer.inspectedCard, card)
             layer.cursor = Qt.point(420, 160)
@@ -96,6 +97,18 @@ Rectangle {
             verify(marks.visibleMarks[0].until - marks.now >= 900)
             const picture = grabImage(layer)
             verify(picture.blue(195, 140) > 170, "Relayed trail pixel: " + picture.pixel(195, 140))
+        }
+
+        function test_marksUseVideoRectangle() {
+            const point = layer.normalized(440, 260)
+            fuzzyCompare(point.x, .8, .0001)
+            fuzzyCompare(point.y, .7, .0001)
+            verify(!layer.inside(layer.normalized(20, 260)))
+            layer.videoRect = Qt.rect(80, 10, 320, 400)
+            const newPoint = layer.normalized(336, 290)
+            fuzzyCompare(newPoint.x, point.x, .0001)
+            fuzzyCompare(newPoint.y, point.y, .0001)
+            layer.videoRect = Qt.rect(40, 50, 500, 300)
         }
     }
 }
