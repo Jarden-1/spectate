@@ -141,6 +141,12 @@ public:
         if (IsWindow(handle)) SetForegroundWindow(handle);
     }
 
+    bool ownsProcess(DWORD pid) const {
+        return pid && std::ranges::any_of(seats_, [pid](const Seat& seat) {
+            return seat.process.processId() == pid;
+        });
+    }
+
 Q_SIGNALS:
     void failed();
 
@@ -230,7 +236,8 @@ public:
             }
         }
         if (event.message != WM_SETCURSOR || LOWORD(event.lParam) != HTCLIENT) return false;
-        if (event.hwnd == overlays_[6].handle && room->property("laserActive").toBool()) {
+        if ((event.hwnd == overlays_[6].handle && room->property("laserActive").toBool()) ||
+            (event.hwnd == overlays_[0].handle && room->property("viewerPointerInside").toBool())) {
             SetCursor(nullptr);
             *result = TRUE;
             return true;
@@ -623,7 +630,7 @@ int main(int argc, char* argv[]) {
         QTimer place_after_resize;
         place_after_resize.setSingleShot(true);
         bool placement_dirty = true;
-        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, closing = false,
+        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, &practice_viewer, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
                             capture_revision = 0, previous_cursor = POINT{}, laser_state = false,
                             key_held = false, escape_held = false,
@@ -637,9 +644,12 @@ int main(int argc, char* argv[]) {
                 return;
             }
             const HWND focused = GetForegroundWindow();
+            DWORD focused_pid = 0;
+            if (focused) GetWindowThreadProcessId(focused, &focused_pid);
             const bool minimized = IsIconic(game);
             bool on_top = false;
-            for (HWND owner = focused; owner && !minimized; owner = GetWindow(owner, GW_OWNER)) {
+            const bool focused_practice = practice_viewer.ownsProcess(focused_pid);
+            for (HWND owner = focused; owner && !minimized && !focused_practice; owner = GetWindow(owner, GW_OWNER)) {
                 if (owner == game || std::ranges::any_of(overlays, [owner](const SpectateOverlay& surface) {
                     return owner == surface.handle;
                 })) {
@@ -655,6 +665,10 @@ int main(int argc, char* argv[]) {
                                      SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
             }
             const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+            const int inspection = on_top && room->property("viewerVisible").toBool()
+                ? (down(VK_CONTROL) ? 1 : down(VK_SHIFT) ? 2 : 0) : 0;
+            if (room->property("inspectionModifier").toInt() != inspection)
+                room->setProperty("inspectionModifier", inspection);
             const bool binding = on_top && room->property("laserCaptureArmed").toBool();
             const bool escape = on_top && down(VK_ESCAPE);
             if (std::exchange(escape_held, escape) != escape && escape)
@@ -814,7 +828,7 @@ int main(int argc, char* argv[]) {
                 RECT toolbar{};
                 if (!GetWindowRect(overlays[0].handle, &toolbar)) return center(width, window_height);
                 return POINT{toolbar.left + std::lround(room->property("toolbarHintCenter").toReal() * room->devicePixelRatio()) - width / 2,
-                             toolbar.bottom + 4};
+                             toolbar.top + std::lround(room->property("toolbarHintBottom").toReal() * room->devicePixelRatio()) + 4};
             });
         };
         QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
