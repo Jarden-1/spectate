@@ -1,4 +1,4 @@
-# Bazzar Spectate
+# Bazaar Spectate
 
 《The Bazaar》的 Windows 观战客户端。玩家从游戏菜单一键共享游戏窗口，朋友通过房间号加入观看，并可用房间聊天、语音和摄像头交流。
 

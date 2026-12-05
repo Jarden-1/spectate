@@ -215,7 +215,7 @@ jobs:
       - run: cmake --build --preset release
       # Pictures drawn for real: Mesa's software rasteriser behind Xvfb.
       - name: Video drawing
-        run: xvfb-run -a ctest --test-dir build/release -R 'VideoView|VideoNode' --output-on-failure
+        run: xvfb-run -a ctest --test-dir build/release -R 'VideoView|VideoNode|SpectateGameChannel' --output-on-failure
       - name: Spectate UI and room requests
         env:
           QT_QUICK_BACKEND: software
@@ -249,7 +249,12 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $installer
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          & $csc /nologo "/out:$wire" /reference:System.Web.Extensions.dll game/mod/CardSnapshotWire.cs game/tests/CardSnapshotWireTests.cs
+          $packages = Join-Path $env:RUNNER_TEMP 'spectate-test-packages'
+          nuget install Newtonsoft.Json -Version 13.0.3 -OutputDirectory $packages -NonInteractive
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $json = Join-Path $packages 'Newtonsoft.Json.13.0.3/lib/net45/Newtonsoft.Json.dll'
+          Copy-Item -LiteralPath $json -Destination $env:RUNNER_TEMP
+          & $csc /nologo "/out:$wire" /reference:System.Web.Extensions.dll "/reference:$json" game/mod/CardSnapshotWire.cs game/mod/SpectateGameState.cs game/tests/CardSnapshotWireTests.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $wire app/tests/spectate-wire.json
           exit $LASTEXITCODE

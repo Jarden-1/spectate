@@ -14,4 +14,6 @@
 
 Qt 通过房间批注接口发送 `{kind:"cards",frame,cards}`。HTTP 请求体最多 64 KiB，只有已绑定会话的房主可以发布。服务校验时间戳、32 张上限、卡牌基本字段与单位矩形，并将快照表示为 `{frame,items}` 返回。阵容、主动／被动说明、冷却与附魔是可选字段，接收端继续支持只有基本字段的旧快照。
 
-跨端夹具 [spectate-wire.json](../app/tests/spectate-wire.json) 包含中文怪物阵容与简化旧卡片。Qt 回归覆盖内层解析和坏数据，C# 回归覆盖实际 UTF-8 大小，Node 回归覆盖 HTTP 大小、字段传输和扩展字段。 `state` 节点供排查时对照基本字段。
+跨端夹具 [spectate-wire.json](../app/tests/spectate-wire.json) 包含中文怪物阵容与简化旧卡片。Qt 回归覆盖内层解析和坏数据，C# 回归覆盖实际 UTF-8 大小，Node 回归覆盖 HTTP 大小、字段传输和扩展字段。
+
+`state` 和 `legacyState` 分别覆盖当前与旧版的状态。Qt 测试读取通过实际 IPC 写盘后的完整快照。Unity 保留缺失或空值字段的默认值，忽略新增字段，收到畸形 JSON 时继续使用最近一次成功读取的状态。

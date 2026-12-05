@@ -8,7 +8,16 @@ Item {
 
     Component {
         id: settingsPane
-        Spectate.SpectateSettingsPane { room: null; call: null; preferences: null }
+        Spectate.SpectateSettingsPane {
+            settingsInk: "white"; settingsAmber: "orange"; gameGold: "gold"
+            motionEnabled: false; rowSpacing: 10; devicesListed: false
+            hosting: false; practiceChoices: []; canAddPractice: false
+            practiceAvailable: false; selectedPractice: 1
+            laserShortcut: "Alt"; enchantShortcut: "Ctrl"; activeShortcut: ""; shortcutError: ""
+            maxGameVolume: 2; recordResolutions: []; recordFormats: []
+            testVersion: ""; canCheckUpdate: false; updateMessage: ""
+            call: null; preferences: null
+        }
     }
     Component {
         id: chatBody

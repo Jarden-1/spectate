@@ -9,7 +9,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.UI;
 
-namespace BazzarSpectate
+namespace BazaarSpectate
 {
     internal sealed class GameMenu : IDisposable
     {

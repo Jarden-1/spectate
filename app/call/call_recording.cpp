@@ -28,7 +28,7 @@ void CallController::recordGameWithSound(const QUrl& folder, bool sound) {
 void CallController::recordGameConfigured(const QUrl& folder, bool sound, int lines,
                                           const QString& format, bool roomVoice) {
     const QString path = folder.isEmpty()
-                             ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
+                             ? QDir(environment_.videos).filePath(QStringLiteral("Bazaar Spectate"))
                              : folder.toLocalFile();
     const uint32_t resolution = lines == 720 || lines == 1440 ? uint32_t(lines) : 1080;
     const MediaContainer container =
@@ -60,7 +60,7 @@ void CallController::start_recording(bool video, const QString& folder, bool gam
         video ? (container == MediaContainer::Mp4 ? QStringLiteral("mp4") : QStringLiteral("mkv"))
               : QStringLiteral("opus");
     const QString name =
-        (gameOnly ? QStringLiteral("Bazzar Spectate %1.%2") : QStringLiteral("ratcast %1.%2"))
+        (gameOnly ? QStringLiteral("Bazaar Spectate %1.%2") : QStringLiteral("ratcast %1.%2"))
             .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")),
                  extension);
     const QString path = free_path(folder, name);

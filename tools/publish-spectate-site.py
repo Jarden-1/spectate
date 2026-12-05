@@ -10,7 +10,7 @@ import sys
 import zipfile
 
 SITE = Path("/var/www/bazzar-spectate")
-ARCHIVE = "Bazzar-spectate-Windows-x64.zip"
+ARCHIVE = "Bazaar-spectate-Windows-x64.zip"
 
 
 def version_tuple(text):
@@ -52,7 +52,7 @@ def publish(site, stage, expected_zip_hash):
         verified = []
         with zipfile.ZipFile(package) as archive:
             entries = {entry.filename.replace("\\", "/"): entry for entry in archive.infolist()}
-            if "Install Bazzar spectate.exe" not in entries or len(entries) != len(archive.infolist()):
+            if "Install Bazaar Spectate.exe" not in entries or len(entries) != len(archive.infolist()):
                 raise ValueError("Missing installer or duplicate ZIP entries")
             if archive.read(entries["package-manifest.txt"]) != manifest.read_bytes():
                 raise ValueError("The package and channel manifests disagree")

@@ -24,9 +24,10 @@ QtObject {
     }
 
     function send(method, url, token, body) {
+        cancel()
         const request = createRequest()
         request.open(method, url)
-        request.setRequestHeader("Authorization", "Bearer " + token)
+        if (token) request.setRequestHeader("Authorization", "Bearer " + token)
         if (body !== undefined) request.setRequestHeader("Content-Type", "application/json")
         active = request
         request.onreadystatechange = function() {

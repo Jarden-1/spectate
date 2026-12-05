@@ -7,10 +7,11 @@ using System.IO;
 using System.Runtime.InteropServices;
 using System.Text;
 using UnityEngine;
+using Device = BazaarSpectate.SpectateDevice;
 
-namespace BazzarSpectate
+namespace BazaarSpectate
 {
-    [BepInPlugin("spectate.bazzar.ingame", "Bazzar spectate", "0.3.0")]
+    [BepInPlugin("spectate.bazzar.ingame", "Bazaar Spectate", "0.3.0")]
     public sealed class SpectatePlugin : BaseUnityPlugin
     {
         private const string DefaultApi = "https://api.zhanghaoyang.cn/spectate";
@@ -23,7 +24,7 @@ namespace BazzarSpectate
         private GameMenu menu;
         private Process companion;
         private string directory;
-        private State state = new State();
+        private SpectateGameState state = new SpectateGameState();
         private string snapshot = "", invite = "", nickname = "", notice = "";
         private string inviteValidation = "";
         private string headerHint = "";
@@ -61,32 +62,6 @@ namespace BazzarSpectate
         private sealed class Command
         {
             public string action, value;
-        }
-
-        [Serializable]
-        private sealed class State
-        {
-            public bool hosting, hostReady, joining, joined, mirror = true, showFps = true, recording, recordSound, devicesListed;
-            public string status = "", name = "", version = "", micId = "", speakerId = "", cameraId = "";
-            public string recordingFolder = "", recorded = "", recordFileType = "mp4", recordResolution = "1080";
-            public float volume = 1, maxGameVolume = 2;
-            public Device[] recordResolutions = new Device[0], recordFormats = new Device[0];
-            public int deviceFailures;
-            public int roomLimit = 4;
-            public bool recordVoice = true;
-            public bool settingsOpen, settingsProtected, updateAvailable;
-            public bool laserAvailable;
-            public uint companionPid;
-            public int[] laserKeys = new[] { 0x12 };
-            public string updateMessage = "";
-            public Device[] mics = new Device[0], speakers = new Device[0], cameras = new Device[0];
-        }
-
-        [Serializable]
-        private sealed class Device
-        {
-            public string id, name;
-            public bool missing;
         }
 
         private void Awake()
@@ -281,7 +256,7 @@ namespace BazzarSpectate
                 using (var reader = new StreamReader(file))
                     latest = reader.ReadToEnd();
                 if (latest == snapshot) return;
-                var next = JsonUtility.FromJson<State>(latest);
+                var next = SpectateGameState.Read(latest);
                 if (next == null) return;
                 if (!settings) nickname = next.name ?? "";
                 if (next.hostReady && hostPending && open)
@@ -314,6 +289,7 @@ namespace BazzarSpectate
             }
             catch (IOException) { }
             catch (ArgumentException) { }
+            catch (JsonException) { }
         }
 
         private static string EncodeCards(VisibleCards.Snapshot snapshot) =>
@@ -871,7 +847,7 @@ namespace BazzarSpectate
             snapshot = "";
             hostPending = joinPending = false;
             hostLaunchFrame = -1;
-            state = new State();
+            state = new SpectateGameState();
         }
 
         private void RestoreBackgroundUpdates()

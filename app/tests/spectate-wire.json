@@ -4,7 +4,16 @@
     "roomLimit": 4,
     "version": "0.3.0-dev.30",
     "status": "正在启动游戏共享…",
-    "futureField": "ignored"
+    "futureField": "ignored",
+    "recordVoice": false,
+    "recordFileType": "mkv",
+    "laserKeys": [16, 90],
+    "mics": [{"id": "mic-1", "name": "麦克风", "missing": false}]
+  },
+  "legacyState": {
+    "status": "房间已关闭",
+    "roomLimit": null,
+    "mics": null
   },
   "snapshot": {
     "frame": 123456,

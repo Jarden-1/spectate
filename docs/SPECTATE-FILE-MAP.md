@@ -1,4 +1,4 @@
-# Bazzar Spectate 文件清册
+# Bazaar Spectate 文件清册
 
 以 2026 年 12 月 5 日审查的 `05469d5` 为基准。正文逐项说明 Git 跟踪的 692 个路径，子模块本体列为一个指针。
 目录说明可以先看概览，具体修改入口请在各节按文件名查找。
@@ -315,6 +315,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | [tst_spectate_marks.qml](../app/tests/tst_spectate_marks.qml) | Spectate 激光、查卡、阵容和视频区域的 Qt Quick 回归 |
+| [spectate_game_channel_test.cpp](../app/tests/spectate_game_channel_test.cpp) | 通过实际 Qt IPC 写盘路径复核新版与旧版的状态快照 |
+| [CMakeLists.txt](../app/tests/CMakeLists.txt) | 注册 Qt 状态快照写入测试 |
 
 ### `app/update/`
 
@@ -1052,7 +1054,7 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| [index.html](../website/spectate/index.html) | Bazzar Spectate 独立下载页、样式和发布版本标签 |
+| [index.html](../website/spectate/index.html) | Bazaar Spectate 独立下载页、样式和发布版本标签 |
 
 ### `website/src/`
 
@@ -1271,3 +1273,5 @@
 | SPECTATE-FILE-MAP.md | 当前文档，按目录逐文件定位 |
 
 基准之后确认问题的修复新增了 [SpectateRoomRequest.qml](../app/qml/SpectateRoomRequest.qml) 处理房间请求截止时间、取消与快照校验，[tst_spectate_room_request.qml](../app/tests/tst_spectate_room_request.qml) 验证等待状态与回包，[PluginInstall.cs](../game/installer/PluginInstall.cs) 提供安装器和更新器共用的校验与替换逻辑，[PluginInstallTests.cs](../game/tests/PluginInstallTests.cs) 验证隔离安装、版本保护和失败恢复。
+
+[SpectateGameState.cs](../game/mod/SpectateGameState.cs) 定义 Unity 接收的伴随进程状态、旧版默认值和反序列化规则。

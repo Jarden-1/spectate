@@ -1,6 +1,6 @@
 using UnityEngine;
 
-namespace BazzarSpectate
+namespace BazaarSpectate
 {
     internal static class PanelArt
     {

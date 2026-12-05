@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
 import { createRoomServer } from './index.mjs';
 
-let now = Date.now();
+// The injected clock differs from the wall clock so a waiter cannot use either
+// interchangeably when it calculates marker age.
+let now = Date.UTC(2024, 0, 1);
 const server = createRoomServer({ clock: () => now });
 server.listen(0, '127.0.0.1');
 await once(server, 'listening');
@@ -37,7 +39,9 @@ test('room markers wake subscribers, authorize data, and clear revoked markers',
     assert.equal((await request(path, guestToken, 'POST', { kind: 'policy', enabled: false })).status, 403);
     const start = await request(path, hostToken);
     assert.equal(start.body.selfColor, 0);
+    const enteredServer = once(server, 'request');
     const waiting = request(path + '?since=' + start.body.cursor, hostToken);
+    await enteredServer;
     assert.equal((await request(path, guestToken, 'POST', marker)).status, 200);
     const delivery = await waiting;
     assert.equal(delivery.body.events.length, 1);

@@ -19,7 +19,7 @@ using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.U2D;
 using UnityEngine.UI;
 
-namespace BazzarSpectate
+namespace BazaarSpectate
 {
     internal static class NativeCardArt
     {

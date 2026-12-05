@@ -1,7 +1,8 @@
 using System;
 using System.IO;
 using System.Web.Script.Serialization;
-using BazzarSpectate;
+using BazaarSpectate;
+using Newtonsoft.Json;
 
 internal static class CardSnapshotWireTests
 {
@@ -19,5 +20,22 @@ internal static class CardSnapshotWireTests
             CardSnapshotWire.Encode(payload, (action, value) => new string('x', CardSnapshotWire.MaxCommandBytes + 1)) != null)
             throw new InvalidOperationException("The UTF-8 limits did not reject the expected input.");
         Console.WriteLine("Shared card fixture and both UTF-8 byte limits passed.");
+        var state = SpectateGameState.Read(json.Serialize(fixture["state"]));
+        if (!state.hostReady || state.status != "正在启动游戏共享…" || state.roomLimit != 4 ||
+            state.recordVoice || state.recordFileType != "mkv" || state.laserKeys[1] != 90 ||
+            state.mics.Length != 1 || state.mics[0].name != "麦克风")
+            throw new InvalidOperationException("The current state fixture did not survive decoding.");
+        var legacy = SpectateGameState.Read(json.Serialize(fixture["legacyState"]));
+        if (legacy.hostReady || legacy.status != "房间已关闭" || legacy.roomLimit != 4 ||
+            !legacy.recordVoice || legacy.recordFileType != "mp4" || legacy.recordResolution != "1080" ||
+            legacy.laserKeys[0] != 0x12 || legacy.mics.Length != 0)
+            throw new InvalidOperationException("Missing or null legacy fields did not retain defaults.");
+        try
+        {
+            SpectateGameState.Read("{ invalid");
+            throw new InvalidOperationException("A malformed state snapshot was accepted.");
+        }
+        catch (JsonException) { }
+        Console.WriteLine("Current and legacy companion state, defaults and malformed input passed.");
     }
 }

@@ -9,11 +9,11 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
-namespace BazzarSpectate.Installer
+namespace BazaarSpectate.Installer
 {
     internal static class Program
     {
-        private const string Product = "Bazzar spectate";
+        private const string Product = "Bazaar Spectate";
         private const string LoaderArchive = "BepInEx_win_x64_5.4.23.5.zip";
         private const string LoaderHash = "82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4";
 

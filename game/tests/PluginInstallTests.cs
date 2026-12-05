@@ -2,7 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Security.Cryptography;
-using BazzarSpectate.Installer;
+using BazaarSpectate.Installer;
 
 internal static class PluginInstallTests
 {

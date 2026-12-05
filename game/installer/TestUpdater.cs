@@ -6,14 +6,15 @@ using System.Net;
 using System.Net.Cache;
 using System.Text;
 using System.Windows.Forms;
-using static BazzarSpectate.Installer.PluginInstall;
+using static BazaarSpectate.Installer.PluginInstall;
 
-namespace BazzarSpectate.Installer
+namespace BazaarSpectate.Installer
 {
     internal static class TestUpdater
     {
-        private const string Product = "Bazzar Spectate 测试版更新";
-        private const string DefaultSource = "https://bazzar.zhanghaoyang.cn/test-update";
+        private const string Product = "Bazaar Spectate 测试版更新";
+        private const string DefaultSource = "https://bazaar.zhanghaoyang.cn/test-update";
+        private const string LegacyDefaultSource = "https://bazzar.zhanghaoyang.cn/test-update";
         private const string Manifest = "manifest.txt";
         private const string StatusFile = "BazzarSpectate.update-status.txt";
 
@@ -54,7 +55,7 @@ namespace BazzarSpectate.Installer
                         string current = ReadVersion(target);
                         string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
                         string source = automated ? args[1] : fromGame
-                            ? (saved.Length == 0 ? DefaultSource : saved)
+                            ? ResolveSavedSource(saved)
                             : SelectSource(saved, current ?? "旧版");
                         if (string.IsNullOrWhiteSpace(source))
                         {
@@ -93,7 +94,7 @@ namespace BazzarSpectate.Installer
                 string sourceFile = Path.Combine(loader, "BazzarSpectate.update-source.txt");
                 string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
                 string current = ReadVersion(Path.Combine(loader, "plugins", "BazzarSpectate"));
-                status = Check(OpenSource(saved.Length == 0 ? DefaultSource : saved, 8000), current);
+                status = Check(OpenSource(ResolveSavedSource(saved), 8000), current);
             }
             catch (WebException error) when (error.Status == WebExceptionStatus.Timeout)
             {
@@ -108,6 +109,12 @@ namespace BazzarSpectate.Installer
                 output.WriteLine(status);
         }
 
+        private static string ResolveSavedSource(string saved)
+        {
+            return saved.Length == 0 || string.Equals(saved.TrimEnd('/'), LegacyDefaultSource, StringComparison.OrdinalIgnoreCase)
+                ? DefaultSource : saved;
+        }
+
         private static string SelectSource(string saved, string current)
         {
             using (var dialog = new Form
@@ -117,7 +124,7 @@ namespace BazzarSpectate.Installer
             })
             {
                 var input = new TextBox { Left = 16, Top = 54, Width = 520,
-                    Text = saved.Length == 0 ? DefaultSource : saved };
+                    Text = ResolveSavedSource(saved) };
                 var label = new Label { Left = 16, Top = 14, Width = 520, Height = 34,
                     Text = "当前版本  " + current + "\r\n测试渠道地址（HTTPS 或本地测试目录）" };
                 var apply = new Button { Left = 336, Top = 89, Width = 112, Height = 28,

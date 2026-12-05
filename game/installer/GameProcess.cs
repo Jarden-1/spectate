@@ -1,7 +1,7 @@
 using System;
 using System.Diagnostics;
 
-namespace BazzarSpectate.Installer
+namespace BazaarSpectate.Installer
 {
     internal static class GameProcess
     {

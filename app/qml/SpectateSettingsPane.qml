@@ -4,10 +4,37 @@ import QtQuick.Layouts
 
 Flickable {
     id: settings
-    required property var room
+    required property color settingsInk
+    required property color settingsAmber
+    required property color gameGold
+    required property bool motionEnabled
+    required property int rowSpacing
+    required property bool devicesListed
+    required property bool hosting
+    required property var practiceChoices
+    required property bool canAddPractice
+    required property bool practiceAvailable
+    required property int selectedPractice
+    required property string laserShortcut
+    required property string enchantShortcut
+    required property string activeShortcut
+    required property string shortcutError
+    required property real maxGameVolume
+    required property var recordResolutions
+    required property var recordFormats
+    required property string testVersion
+    required property bool canCheckUpdate
+    required property string updateMessage
     required property var call
     required property var preferences
     signal chooseRecordingFolder()
+    signal nicknameEdited(string nickname)
+    signal nicknameCommitted(string nickname)
+    signal requestNewPractice()
+    signal selectPractice(int slot)
+    signal showPractice()
+    signal toggleShortcutCapture(string kind)
+    signal checkUpdate()
 
     function resetNickname() {
         settingsName.text = call.name
@@ -46,7 +73,7 @@ Flickable {
             Layout.fillWidth: true
             columns: 2
             columnSpacing: 16
-            rowSpacing: settings.room.settingsRowSpacing
+            rowSpacing: settings.rowSpacing
             SettingsLabel { text: "你的昵称" }
             TextField {
                 id: settingsName
@@ -56,13 +83,13 @@ Flickable {
                 maximumLength: 32
                 leftPadding: 12
                 rightPadding: 12
-                color: settings.room.settingsInk
+                color: settings.settingsInk
                 font.weight: Font.DemiBold
                 selectByMouse: true
                 Accessible.name: "你的昵称"
-                onTextEdited: settings.room.queueNickname(text)
+                onTextEdited: settings.nicknameEdited(text)
                 onEditingFinished: {
-                    settings.room.saveNickname(text)
+                    settings.nicknameCommitted(text)
                     text = call.name
                 }
                 background: Plate {
@@ -98,7 +125,7 @@ Flickable {
             }
         }
         Label {
-            visible: settings.room.devicesListed && !call.microphoneDevices.length &&
+            visible: settings.devicesListed && !call.microphoneDevices.length &&
                 !call.speakerDevices.length && !call.cameraDevices.length && !call.deviceFailures
             text: "未发现可另选的设备"
         }
@@ -115,30 +142,29 @@ Flickable {
         }
         SettingsHeading { text: "观看" }
         RowLayout {
-            visible: settings.room.hostControlsVisible && !!settings.room.practiceViewer
+            visible: settings.practiceAvailable
             Layout.fillWidth: true
             SettingsLabel { text: "单机联调"; Layout.fillWidth: true }
             Action {
                 text: "新增虚拟观众"
-                enabled: settings.room.practiceCreated < 3 && settings.room.roomCount < settings.room.roomLimit
-                onClicked: settings.room.openPracticeViewer(settings.room.practiceCreated + 1)
+                enabled: settings.canAddPractice
+                onClicked: settings.requestNewPractice()
             }
         }
         RowLayout {
-            visible: settings.room.hostControlsVisible && settings.room.practiceCreated > 0
+            visible: settings.practiceAvailable && settings.practiceChoices.length > 0
             Layout.fillWidth: true
             SettingsLabel { text: "观众身份" }
             Picker {
                 Layout.fillWidth: true
                 Accessible.name: "虚拟观众身份"
-                choices: Array.from({length: settings.room.practiceCreated}, (_, index) =>
-                    ({ id: String(index + 1), name: "虚拟观众 " + (index + 1) }))
-                selected: String(settings.room.selectedPractice)
-                onChosen: slot => settings.room.selectedPractice = Number(slot)
+                choices: settings.practiceChoices
+                selected: String(settings.selectedPractice)
+                onChosen: slot => settings.selectPractice(Number(slot))
             }
             Action {
                 text: "切换视角"
-                onClicked: settings.room.openPracticeViewer(settings.room.selectedPractice)
+                onClicked: settings.showPractice()
             }
         }
         Repeater {
@@ -153,14 +179,12 @@ Flickable {
                 Action {
                     Layout.fillWidth: true
                     Accessible.name: shortcutRow.label + " " + text
-                    text: settings.room.shortcutCapture === shortcutRow.modelData
-                        ? (settings.room.shortcutCaptureError || "按下 1–2 个键，松开保存")
-                        : Array.from(shortcutRow.isLaser ? settings.room.laserKeyCodes : settings.room.enchantKeyCodes)
-                            .map(settings.room.laserKeyName).join(" + ")
+                    text: settings.activeShortcut === shortcutRow.modelData
+                        ? (settings.shortcutError || "按下 1–2 个键，松开保存")
+                        : shortcutRow.isLaser ? settings.laserShortcut : settings.enchantShortcut
                     onClicked: {
-                        settings.room.shortcutCapture = settings.room.shortcutCapture === shortcutRow.modelData ? "" : shortcutRow.modelData
-                        settings.room.shortcutCaptureError = ""
-                        if (settings.room.laserCaptureArmed) forceActiveFocus()
+                        settings.toggleShortcutCapture(shortcutRow.modelData)
+                        if (settings.activeShortcut) forceActiveFocus()
                     }
                 }
             }
@@ -182,7 +206,7 @@ Flickable {
                 id: settingsVolume
                 Layout.fillWidth: true
                 from: 0
-                to: settings.room.maxGameVolume
+                to: settings.maxGameVolume
                 stepSize: 0.05
                 value: call.shareVolume
                 onMoved: call.shareVolume = value
@@ -231,7 +255,7 @@ Flickable {
                     }
                 }
             }
-            Label { text: Math.round(call.shareVolume * 100) + "%"; color: settings.room.settingsInk }
+            Label { text: Math.round(call.shareVolume * 100) + "%"; color: settings.settingsInk }
         }
         SettingsCheck {
             text: "观看时显示播放帧率"
@@ -248,14 +272,14 @@ Flickable {
             Layout.fillWidth: true
             columns: 2
             columnSpacing: 16
-            rowSpacing: settings.room.settingsRowSpacing
+            rowSpacing: settings.rowSpacing
             SettingsLabel { text: "房主录制分辨率" }
             Picker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 Accessible.name: "房主录制分辨率"
                 enabled: !call.recording.length
-                choices: settings.room.recordResolutions
+                choices: settings.recordResolutions
                 defaultChoice: "1080"
                 selected: preferences.recordingResolution
                 onChosen: id => preferences.recordingResolution = id
@@ -266,7 +290,7 @@ Flickable {
                 Layout.minimumWidth: 0
                 Accessible.name: "录像格式"
                 enabled: !call.recording.length
-                choices: settings.room.recordFormats
+                choices: settings.recordFormats
                 defaultChoice: "mp4"
                 selected: preferences.recordingFileType
                 onChosen: id => preferences.recordingFileType = id
@@ -306,21 +330,21 @@ Flickable {
         SettingsHeading { text: "更新" }
         RowLayout {
             Layout.fillWidth: true
-            Label { Layout.fillWidth: true; text: settings.room.testVersion }
+            Label { Layout.fillWidth: true; text: settings.testVersion }
             Action {
                 text: "检查测试版更新"
-                enabled: !settings.room.updateChecking && !settings.room.updateCheckAt
-                onClicked: settings.room.checkUpdate(true)
+                enabled: settings.canCheckUpdate
+                onClicked: settings.checkUpdate()
             }
         }
         Label {
             visible: text.length > 0
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: settings.room.updateMessage
+            text: settings.updateMessage
         }
         Label {
-            visible: settings.room.hosting
+            visible: settings.hosting
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: "Alt+Shift+S 聚焦共享条，Alt+Shift+D 聚焦通话面板。将指针放在本机面板上按 Alt+Shift+P 可复制面板截图。"
@@ -343,7 +367,7 @@ Flickable {
     component SettingsLabel: Label {
         font.pixelSize: 15
         font.weight: Font.DemiBold
-        color: settings.room.settingsAmber
+        color: settings.settingsAmber
     }
 
     component SettingsCheck: RowLayout {
@@ -376,12 +400,12 @@ Flickable {
     }
 
     component Picker: SpectateSettingsPicker {
-        settingsInk: settings.room.settingsInk
-        gameGold: settings.room.gameGold
-        motionEnabled: settings.room.motionEnabled
+        settingsInk: settings.settingsInk
+        gameGold: settings.gameGold
+        motionEnabled: settings.motionEnabled
     }
 
-    component Plate: SpectatePlate { motionEnabled: settings.room.motionEnabled }
-    component Action: SpectateActionButton { motionEnabled: settings.room.motionEnabled }
+    component Plate: SpectatePlate { motionEnabled: settings.motionEnabled }
+    component Action: SpectateActionButton { motionEnabled: settings.motionEnabled }
 
 }
