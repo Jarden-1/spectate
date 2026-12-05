@@ -86,7 +86,7 @@ ApplicationWindow {
     property int panelWidth: 520
     property int panelHeight: 230
     readonly property int compactWidth: 164
-    readonly property int expandedWidth: Math.min(gameWidth, call.recorded.length ? 508 : 466)
+    readonly property int expandedWidth: Math.min(gameWidth, Math.ceil(hostCommands.implicitWidth) + 12)
     property var speakerNames: []
     property string cameraPeer: ""
     property string watchedPeer: ""
@@ -592,6 +592,7 @@ ApplicationWindow {
     onToolbarShouldCollapseChanged: updateToolbar()
     onQuickPointerInsideChanged: quickChat.scheduleCollapse()
     onGameWidthChanged: if (hosting) positionRoom()
+    onExpandedWidthChanged: if (hosting && !collapsed && !settingsOpen) positionRoom()
     onCollapsedChanged: if (hosting) {
         if (collapsed) hoveredCommand = null
         positionRoom()
@@ -1395,64 +1396,73 @@ ApplicationWindow {
             }
         }
 
-        Flow {
+        Flickable {
             id: controlsFlow
             visible: root.hosting && root.joined && (!root.collapsed || opacity > 0)
             enabled: !root.collapsed
             opacity: root.collapsed ? 0 : 1
-            Layout.minimumWidth: Math.max(0, root.expandedWidth - 12)
-            Layout.preferredWidth: Layout.minimumWidth
-            spacing: Math.max(3, Math.floor((width - inviteGroup.width - hostActions.implicitWidth - 120) / 4))
+            Layout.fillWidth: true
+            implicitHeight: hostCommands.implicitHeight
+            clip: true
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            interactive: contentWidth > width
+            contentWidth: hostCommands.width
+            contentHeight: height
             Behavior on opacity {
                 enabled: root.motionEnabled
                 NumberAnimation { duration: 125; easing.type: Easing.OutQuad }
             }
             onImplicitHeightChanged: if (root.hosting && !root.settingsOpen) root.positionRoom()
-            Row {
-                id: inviteGroup
-                spacing: 4
-                Label {
-                    anchors.verticalCenter: parent.verticalCenter
-                    text: root.roomCode
-                    color: "#f6d4a1"
-                    font.bold: true
-                    font.pixelSize: 14
+            RowLayout {
+                id: hostCommands
+                width: implicitWidth
+                height: implicitHeight
+                spacing: 6
+                RowLayout {
+                    spacing: 4
+                    Label {
+                        text: root.roomCode
+                        color: "#f6d4a1"
+                        font.bold: true
+                        font.pixelSize: 14
+                    }
+                    RoomIcon {
+                        glyph: root.copied ? "check" : "copy"
+                        text: root.copied ? "已复制" : "复制房间号"
+                        compactIcon: true
+                        toolbarAction: true
+                        onClicked: root.copyRoomCode()
+                    }
                 }
+                RoomActions {}
                 RoomIcon {
-                    glyph: root.copied ? "check" : "copy"
-                    text: root.copied ? "已复制" : "复制房间号"
+                    glyph: "users"
+                    text: "成员 " + root.roomCount + " / " + root.roomLimit
                     compactIcon: true
                     toolbarAction: true
-                    onClicked: root.copyRoomCode()
+                    selected: root.membersVisible
+                    onClicked: root.membersVisible = !root.membersVisible
                 }
-            }
-            RoomActions { id: hostActions }
-            RoomIcon {
-                glyph: "users"
-                text: "成员 " + root.roomCount + " / " + root.roomLimit
-                compactIcon: true
-                toolbarAction: true
-                selected: root.membersVisible
-                onClicked: root.membersVisible = !root.membersVisible
-            }
-            RoomIcon {
-                glyph: "message-square"
-                text: "聊天"
-                unread: call.chat.unread
-                compactIcon: true
-                toolbarAction: true
-                showHint: true
-                selected: root.chatVisible
-                enabled: root.chatProtected
-                onClicked: root.chatVisible = !root.chatVisible
-            }
-            RoomIcon {
-                glyph: "settings"
-                text: "设置"
-                compactIcon: true
-                toolbarAction: true
-                showHint: true
-                onClicked: root.openSharedSettings()
+                RoomIcon {
+                    glyph: "message-square"
+                    text: "聊天"
+                    unread: call.chat.unread
+                    compactIcon: true
+                    toolbarAction: true
+                    showHint: true
+                    selected: root.chatVisible
+                    enabled: root.chatProtected
+                    onClicked: root.chatVisible = !root.chatVisible
+                }
+                RoomIcon {
+                    glyph: "settings"
+                    text: "设置"
+                    compactIcon: true
+                    toolbarAction: true
+                    showHint: true
+                    onClicked: root.openSharedSettings()
+                }
             }
         }
         RowLayout {
@@ -2573,6 +2583,7 @@ ApplicationWindow {
         required property var choices
         required property string selected
         property string defaultChoice: choices.length ? choices[0].id : ""
+        readonly property int optionHeight: 36
         signal chosen(string deviceId)
         model: choices
         textRole: "name"
@@ -2581,10 +2592,15 @@ ApplicationWindow {
         implicitHeight: 40
         leftPadding: 11
         rightPadding: 35
+        font.family: "Microsoft YaHei UI"
+        font.pixelSize: 15
+        font.weight: Font.Bold
         contentItem: Text {
             text: picker.displayText
-            color: root.gameGold
+            color: picker.enabled ? "#ffdbad" : "#9d8b77"
             font: picker.font
+            style: Text.Outline
+            styleColor: "#4b2310"
             verticalAlignment: Text.AlignVCenter
             elide: Text.ElideRight
         }
@@ -2606,16 +2622,72 @@ ApplicationWindow {
         delegate: ItemDelegate {
             id: option
             required property int index
-            width: picker.width
+            readonly property bool selectedOption: picker.currentIndex === index
+            readonly property bool emphasized: selectedOption || highlighted || hovered
+            width: options.width - (optionsBar.visible ? optionsBar.width + 2 : 0)
+            height: picker.optionHeight
+            hoverEnabled: true
+            leftPadding: 11
+            rightPadding: 11
             highlighted: picker.highlightedIndex === index
             text: picker.textAt(index)
             contentItem: Text {
                 text: option.text
-                color: root.gameGold
+                color: option.emphasized ? "#ffe2b3" : "#f4bd87"
+                font: picker.font
+                style: Text.Outline
+                styleColor: "#1e110b"
                 verticalAlignment: Text.AlignVCenter
                 elide: Text.ElideRight
             }
-            background: Rectangle { color: option.highlighted ? "#544131" : "#262321" }
+            background: Rectangle {
+                radius: 2
+                border.color: option.highlighted || option.hovered ? "#dea85b" : option.selectedOption ? "#a86c34" : "#654220"
+                gradient: Gradient {
+                    GradientStop { position: 0; color: option.emphasized ? "#704018" : "#402719" }
+                    GradientStop { position: .12; color: option.emphasized ? "#8b511b" : "#352114" }
+                    GradientStop { position: .90; color: option.emphasized ? "#653515" : "#2d1b10" }
+                    GradientStop { position: 1; color: option.emphasized ? "#a36528" : "#503219" }
+                }
+            }
+        }
+        popup: Popup {
+            id: menu
+            property real anchorTop: 0
+            readonly property real above: Math.max(0, anchorTop - margins)
+            readonly property real below: Math.max(0, picker.Window.height - anchorTop - picker.height - margins)
+            readonly property real desiredHeight: picker.count * picker.optionHeight + topPadding + bottomPadding
+            readonly property bool opensAbove: desiredHeight > below && above > below
+            margins: 4
+            padding: 3
+            width: picker.width
+            height: Math.min(desiredHeight, opensAbove ? above : below)
+            y: opensAbove ? -height : picker.height
+            contentItem: ListView {
+                id: options
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: menu.visible ? picker.delegateModel : null
+                currentIndex: picker.highlightedIndex
+                ScrollBar.vertical: ScrollBar {
+                    id: optionsBar
+                    policy: size < 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
+                    implicitWidth: 8
+                    padding: 0
+                    background: Rectangle { color: "#492e1a"; radius: 2 }
+                    contentItem: Rectangle {
+                        color: optionsBar.pressed || optionsBar.hovered ? "#efb173" : "#cd8a51"
+                        radius: 2
+                    }
+                }
+            }
+            background: GamePlate {
+                corner: 4
+                faceLight: "#432917"
+                faceDark: "#29180f"
+            }
+            onAboutToShow: anchorTop = picker.mapToItem(null, 0, 0).y
+            onOpened: if (picker.currentIndex >= 0) options.positionViewAtIndex(picker.currentIndex, ListView.Contain)
         }
         onActivated: chosen(currentValue)
     }
@@ -2626,13 +2698,16 @@ ApplicationWindow {
     }
 
     component RoomLimitPicker: SettingsPicker {
+        id: limitPicker
         required property bool live
+        implicitWidth: Math.ceil(limitText.advanceWidth) + leftPadding + rightPadding + 2
         Accessible.name: "房间人数上限（含房主）"
         enabled: !root.opening && !root.roomChange
         choices: [{ id: "1", name: "上限 1 人" }, { id: "2", name: "上限 2 人" },
                   { id: "3", name: "上限 3 人" }, { id: "4", name: "上限 4 人" }]
         defaultChoice: "4"
         selected: String(live ? root.roomLimit : preferences.roomLimit)
+        TextMetrics { id: limitText; text: "上限 4 人"; font: limitPicker.font }
         onChosen: id => root.setRoomLimit(Number(id))
     }
 
