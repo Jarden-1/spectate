@@ -103,8 +103,8 @@ Rectangle {
             const skillArt = "33333333333333333333333333333333"
             const encounter = { id: "monster", artId: portrait, name: "焚毁机器人", kind: "monster", details: "战斗", tier: 2,
                 rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3,
-                lineup: [{ name: "测试技能", artId: skillArt, details: "获得护盾", skill: true },
-                    { name: "测试物品", artId: itemArt, span: 3, skill: false }] }
+                lineup: [{ name: "测试技能", artId: skillArt, details: "获得护盾", tier: 3, skill: true },
+                    { name: "测试物品", artId: itemArt, span: 3, tier: 2, skill: false }] }
             const event = { id: "event", name: "测试遭遇", kind: "event", details: "测试遭遇的描述", tier: 0,
                 rect: [.6, .25, .2, .4] }
             marks.cardSnapshots = [{ frame: 2080, items: [encounter, event] }]
@@ -122,8 +122,10 @@ Rectangle {
             mouseClick(layer, 150, 160, Qt.RightButton)
             tryCompare(board, "visible", true)
             compare(board.encounter.name, "焚毁机器人")
-            compare(board.rows[0].name, "测试物品")
-            compare(board.rows[1].name, "测试技能")
+            compare(board.items[0].name, "测试物品")
+            compare(board.skills[0].name, "测试技能")
+            compare(board.tierNames[board.items[0].tier], "黄金")
+            compare(board.tierNames[board.skills[0].tier], "钻石")
             compare(board.slots, 3)
             compare(boardArtRequest.count, 1)
             compare(boardArtRequest.signalArguments[0][0].join(","), [portrait, skillArt, itemArt].join(","))

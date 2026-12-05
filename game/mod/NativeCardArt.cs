@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using BazaarGameShared.Domain.Core.Types;
 using HarmonyLib;
 using Newtonsoft.Json;
 using TheBazaar;
@@ -37,6 +38,8 @@ namespace BazzarSpectate
         };
         private static readonly System.Reflection.FieldInfo ClockBackground =
             AccessTools.Field(typeof(TooltipClockController), "ClockBackground");
+        private static readonly System.Reflection.MethodInfo TooltipHeroIcon =
+            AccessTools.Method(typeof(TooltipHeroIconController), "GetHeroIcon");
 
         internal static IEnumerator Load(string output, Action<string> warn)
         {
@@ -51,8 +54,20 @@ namespace BazzarSpectate
                 if (texture && texture.name.StartsWith("Icon_Hero_Metal_", StringComparison.OrdinalIgnoreCase))
                     heroTextures[texture.name] = texture;
 
+            var heroTooltips = Resources.FindObjectsOfTypeAll<TooltipHeroIconController>();
             foreach (var hero in HeroKeys)
             {
+                foreach (var controller in heroTooltips)
+                {
+                    try
+                    {
+                        if (Enum.TryParse(hero.Key, out EHero kind) &&
+                            TooltipHeroIcon?.Invoke(controller, new object[] { kind }) is Sprite icon && icon)
+                            TrySaveSprite(icon, "hero-" + hero.Value);
+                    }
+                    catch (Exception error) { warn(hero.Value + ": " + error.Message); }
+                    if (written.Contains("hero-" + hero.Value)) break;
+                }
                 string name = "Icon_Hero_Metal_" + hero.Key + "_TUI";
                 if (spritesByName.TryGetValue(name, out var loaded))
                     TrySaveSprite(loaded, "hero-" + hero.Value);
@@ -74,6 +89,23 @@ namespace BazzarSpectate
                 if (ClockBackground?.GetValue(clock) is Image image && image.sprite)
                     TrySaveSprite(image.sprite, "clock-face");
                 if (written.Contains("clock-face")) break;
+            }
+            var tooltips = Resources.FindObjectsOfTypeAll<CardTooltipController>();
+            string[] tierFields = { "bronze", "silver", "gold", "diamond", "legendary" };
+            for (int index = 0; index < tierFields.Length; ++index)
+            {
+                string key = "clock-" + index;
+                var frame = AccessTools.Field(typeof(BaseTooltipController), tierFields[index] + "FrameSettings");
+                if (frame == null) continue;
+                var sprite = AccessTools.Field(frame.FieldType, "clockFrame");
+                foreach (var controller in tooltips)
+                {
+                    object settings = frame.GetValue(controller);
+                    if (settings != null && sprite?.GetValue(settings) is Sprite clock && clock)
+                        TrySaveSprite(clock, key);
+                    if (written.Contains(key)) break;
+                }
+                yield return null;
             }
             yield return null;
 
@@ -151,12 +183,12 @@ namespace BazzarSpectate
                     try { template = catalog.GetCardById(id); }
                     catch (Exception) { continue; }
                     if (template == null || string.IsNullOrWhiteSpace(template.ArtKey)) continue;
-                    yield return LoadPortrait(template.ArtKey, file, warn);
+                    yield return LoadPortrait(template.ArtKey, file, template.Type == ECardType.Skill, warn);
                 }
             }
         }
 
-        private static IEnumerator LoadPortrait(string artKey, string file, Action<string> warn)
+        private static IEnumerator LoadPortrait(string artKey, string file, bool skill, Action<string> warn)
         {
             var asset = Addressables.LoadAssetAsync<UnityEngine.Object>(artKey);
             AsyncOperationHandle<Material> material = default;
@@ -182,7 +214,7 @@ namespace BazzarSpectate
                 }
                 // The item material uses texture alpha as an effect mask. The board
                 // shows the complete illustration without that shader effect.
-                SavePortrait(art, file, warn, opaque: asset.Result is CardAssetDataSO);
+                SavePortrait(art, file, warn, opaque: asset.Result is CardAssetDataSO && !skill, round: skill);
             }
             finally
             {
@@ -191,7 +223,7 @@ namespace BazzarSpectate
             }
         }
 
-        private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false)
+        private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false, bool round = false)
         {
             try
             {
@@ -209,7 +241,12 @@ namespace BazzarSpectate
                 }
                 else return;
 
-                var png = PreviewPixels(texture, crop, 580, opaque);
+                if (round)
+                {
+                    float side = Mathf.Min(crop.width, crop.height);
+                    crop = new Rect(crop.center - Vector2.one * (side / 2f), Vector2.one * side);
+                }
+                var png = PreviewPixels(texture, crop, round ? 144 : 580, opaque, round);
                 if (!Directory.Exists(Path.GetDirectoryName(file))) return;
                 File.WriteAllBytes(file + ".tmp", png);
                 File.Move(file + ".tmp", file);
@@ -217,7 +254,7 @@ namespace BazzarSpectate
             catch (Exception error) { warn(Path.GetFileName(file) + ": " + error.Message); }
         }
 
-        private static byte[] PreviewPixels(Texture texture, Rect rect, int maxSize = 96, bool opaque = false)
+        private static byte[] PreviewPixels(Texture texture, Rect rect, int maxSize = 96, bool opaque = false, bool round = false)
         {
             float ratio = Mathf.Min(1, (float)maxSize / Mathf.Max(rect.width, rect.height));
             int width = Mathf.Max(1, Mathf.RoundToInt(rect.width * ratio));
@@ -232,6 +269,21 @@ namespace BazzarSpectate
                 RenderTexture.active = render;
                 image = new Texture2D(width, height, opaque ? TextureFormat.RGB24 : TextureFormat.RGBA32, false);
                 image.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+                if (round)
+                {
+                    var colors = image.GetPixels32();
+                    float radius = width / 2f;
+                    for (int y = 0; y < height; ++y)
+                    for (int x = 0; x < width; ++x)
+                    {
+                        float dx = x + .5f - radius;
+                        float dy = y + .5f - radius;
+                        int position = y * width + x;
+                        colors[position].a = (byte)Mathf.RoundToInt(colors[position].a *
+                            Mathf.Clamp01(radius - Mathf.Sqrt(dx * dx + dy * dy) + .5f));
+                    }
+                    image.SetPixels32(colors);
+                }
                 return image.EncodeToPNG();
             }
             finally

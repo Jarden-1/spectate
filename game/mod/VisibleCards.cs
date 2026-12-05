@@ -171,14 +171,9 @@ namespace BazzarSpectate
                 var variants = preview?.variants;
                 string activeText = Compare(live.active, variants, effect => effect.active);
                 string passiveText = Compare(live.passive, variants, effect => effect.passive);
-                string cooldown = ReadCooldown(tooltip);
-                string cooldownComparison = null;
-                if (variants != null && variants.All(stage => stage.cooldown != null))
-                {
-                    var values = variants.Select(stage => stage.cooldown).ToArray();
-                    if (values.Distinct().Skip(1).Any())
-                        cooldownComparison = TierTooltipText.Merge(values, variants.Select(stage => stage.tier).ToArray(), cooldown);
-                }
+                string cooldown = FormatCooldown(tooltip.GetCurrentAttributeValue(ECardAttributeType.CooldownMax));
+                string cooldownComparison = cooldown == null || variants == null ? null : TierTooltipText.MergeCooldown(
+                    variants.Select(stage => stage.cooldown).ToArray(), variants.Select(stage => stage.tier).ToArray());
                 var enchantments = preview?.enchantments;
                 int richBytes = Encoding.UTF8.GetByteCount(activeText ?? "") + Encoding.UTF8.GetByteCount(passiveText ?? "")
                     + Encoding.UTF8.GetByteCount(cooldownComparison ?? "") + 60;
@@ -380,6 +375,7 @@ namespace BazzarSpectate
             {
                 var card = source.CardInstance;
                 var variants = new List<TierText>();
+                float? currentCooldown = source.GetCurrentAttributeValue(ECardAttributeType.CooldownMax);
                 foreach (var tier in tierData.Tiers.Keys.Where(tier => tier >= source.CardTemplate.StartingTier).OrderBy(tier => tier))
                 {
                     var variant = card.CreateCopy();
@@ -391,7 +387,9 @@ namespace BazzarSpectate
                     {
                         tier = (int)tier,
                         effects = ReadEffects(tooltip),
-                        cooldown = ReadCooldown(tooltip)
+                        cooldown = FormatCooldown(tier == card.Tier ? currentCooldown : currentCooldown > 0
+                            ? source.GetBaseValueFromCardTemplate(ECardAttributeType.CooldownMax, tier, currentCooldown.Value, card.Tier)
+                            : null)
                     });
                 }
                 return variants.Count > 0 ? variants : null;
@@ -400,11 +398,8 @@ namespace BazzarSpectate
             return null;
         }
 
-        private static string ReadCooldown(CardTooltipData tooltip)
-        {
-            float? cooldown = tooltip.GetCurrentAttributeValue(ECardAttributeType.CooldownMax);
-            return cooldown > 0 ? cooldown.Value.ToString("0.##", CultureInfo.InvariantCulture) : null;
-        }
+        private static string FormatCooldown(float? cooldown) => cooldown > 0 && !float.IsInfinity(cooldown.Value)
+            ? cooldown.Value.ToString("F1", CultureInfo.InvariantCulture) : null;
 
         private static EnchantRow[] ReadEnchants(ItemCard item)
         {

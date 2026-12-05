@@ -123,6 +123,10 @@ QVariantMap native_card_art(const QString& directory)
     };
     for (const auto* key : icon_keys) add(QString::fromLatin1(key), QString::fromLatin1(key));
     add(QStringLiteral("clock-face"), QStringLiteral("clock-face"));
+    for (int tier = 0; tier < 5; ++tier) {
+        const auto key = QStringLiteral("clock-") + QString::number(tier);
+        add(key, key);
+    }
     for (const auto* key : hero_keys) {
         const auto hero = QString::fromLatin1(key).toLower();
         add(QStringLiteral("hero/") + hero, QStringLiteral("hero-") + hero);
