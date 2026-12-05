@@ -578,6 +578,7 @@ void Recorder::heard(std::span<const float> samples, const AudioFormat& format, 
 }
 
 bool Recorder::game_audio_only() const noexcept { return impl_->config.game_audio_only; }
+bool Recorder::voice_only() const noexcept { return impl_->config.voice_only; }
 
 bool Recorder::takes_stream_video() const noexcept {
     return impl_->config.kind == RecordingKind::Video && !impl_->local_source;

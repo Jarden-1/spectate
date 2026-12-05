@@ -33,7 +33,9 @@ AudioMixer::~AudioMixer() {
     if (running_) output_.stop();
 }
 
-std::unique_ptr<AudioMixer::Input> AudioMixer::input() { return std::make_unique<Input>(*this); }
+std::unique_ptr<AudioMixer::Input> AudioMixer::input(bool game_sound) {
+    return std::make_unique<Input>(*this, game_sound);
+}
 
 Result<void> AudioMixer::start(Input& input) {
     std::lock_guard lifecycle(lifecycle_);
@@ -70,11 +72,12 @@ void AudioMixer::stop(Input& input) {
     }
 }
 
-void AudioMixer::set_tap(Tap tap) {
+void AudioMixer::set_tap(Tap tap, bool voice_only) {
     Tap before;
     {
         std::lock_guard lock(mutex_);
         before = std::exchange(tap_, std::move(tap));
+        tap_voice_only_ = voice_only;
     }
     // Let go outside the lock: what it holds may take a while to go.
 }
@@ -82,9 +85,11 @@ void AudioMixer::set_tap(Tap tap) {
 void AudioMixer::pull(std::span<float> out, Timestamp play_time) {
     std::lock_guard lock(mutex_);
     std::ranges::fill(out, 0.0f);
-    if (inputs_.size() == 1 && inputs_.front()->volume() == 1.0f) {
+    const bool separate = tap_ && tap_voice_only_;
+    if (!separate && inputs_.size() == 1 && inputs_.front()->volume() == 1.0f) {
         inputs_.front()->pull_(out, play_time);
     } else {
+        if (separate) voices_.assign(out.size(), 0.0f);
         scratch_.resize(std::max(scratch_.size(), out.size()));
         const std::span<float> share(scratch_.data(), out.size());
         for (Input* input : inputs_) {
@@ -92,10 +97,18 @@ void AudioMixer::pull(std::span<float> out, Timestamp play_time) {
             input->pull_(share, play_time);
             const float volume = input->volume();
             for (size_t i = 0; i < out.size(); ++i) out[i] += share[i] * volume;
+            if (separate && !input->game_sound_) {
+                for (size_t i = 0; i < out.size(); ++i) voices_[i] += share[i] * volume;
+            }
         }
         for (float& sample : out) sample = std::clamp(sample, -1.0f, 1.0f);
     }
-    if (tap_) tap_(out, play_time);
+    if (separate) {
+        for (float& sample : voices_) sample = std::clamp(sample, -1.0f, 1.0f);
+        tap_(voices_, play_time);
+    } else if (tap_) {
+        tap_(out, play_time);
+    }
 }
 
 void AudioMixer::ended(Result<void> outcome) {

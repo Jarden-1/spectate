@@ -40,7 +40,7 @@ public:
     AudioMixer& operator=(const AudioMixer&) = delete;
 
     /// A new input, stopped, at its own volume.
-    std::unique_ptr<Input> input();
+    std::unique_ptr<Input> input(bool game_sound = false);
 
     /// What each pull gives the device, `out` heard from `play_time` on.
     /// Called on the device's thread, under the mixer's lock: it must not
@@ -49,7 +49,7 @@ public:
 
     /// Listen with `tap` from the next pull on, in place of any before; an
     /// empty one stops. Once it returns, the tap before is not called again.
-    void set_tap(Tap tap);
+    void set_tap(Tap tap, bool voice_only = false);
 
 private:
     Result<void> start(Input& input);
@@ -64,12 +64,15 @@ private:
     std::mutex mutex_;            ///< held by each pull
     std::vector<Input*> inputs_;  ///< running
     std::vector<float> scratch_;  ///< each input's share of a pull
+    std::vector<float> voices_;   ///< the tap's mix when game sound is excluded
     Tap tap_;                     ///< under mutex_
+    bool tap_voice_only_ = false;
 };
 
 class AudioMixer::Input final : public AudioOutput {
 public:
-    explicit Input(AudioMixer& mixer) noexcept : mixer_(mixer) {}
+    explicit Input(AudioMixer& mixer, bool game_sound = false) noexcept
+        : mixer_(mixer), game_sound_(game_sound) {}
     ~Input() override { stop(); }
 
     const AudioFormat& format() const noexcept override { return mixer_.output_.format(); }
@@ -86,6 +89,7 @@ private:
     friend class AudioMixer;
 
     AudioMixer& mixer_;
+    const bool game_sound_;
     Pull pull_;
     EndHandler ended_;
     std::atomic<float> volume_{1.0f};

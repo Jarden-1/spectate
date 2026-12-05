@@ -349,10 +349,13 @@ public:
     /// Join the room at `link`; a group's link (https://ratcast.app/g/#…),
     /// the group joined (People::join_group()) and its room entered.
     Q_INVOKABLE void join(const QString& link);
-    Q_INVOKABLE void openSpectateRoom(const QString& link, bool host);
+    Q_INVOKABLE void openSpectateRoom(const QString& link, bool host, bool managed = false);
+    Q_INVOKABLE QString spectatePeerId() const;
+    Q_INVOKABLE QString newSpectateClientKey() const;
+    Q_INVOKABLE void setSpectatePeers(const QStringList& peers);
     Q_INVOKABLE void shareGameWindow(const QString& window);
     Q_INVOKABLE void roomChime();
-    Q_INVOKABLE bool launchTestUpdater();
+    Q_INVOKABLE bool launchTestUpdater(bool checkOnly = false);
     Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
     Q_INVOKABLE void setEmbeddedFrames(const QString& key);
@@ -442,7 +445,8 @@ public:
     Q_INVOKABLE void startRecording(bool video);
     Q_INVOKABLE void recordGame(const QUrl& folder);
     Q_INVOKABLE void recordGameWithSound(const QUrl& folder, bool sound);
-    Q_INVOKABLE void recordGameConfigured(const QUrl& folder, bool sound, int lines, const QString& format);
+    Q_INVOKABLE void recordGameConfigured(const QUrl& folder, bool sound, int lines,
+                                         const QString& format, bool roomVoice = true);
     Q_INVOKABLE void stopRecording();
     /// The folder of the last recording, in the file manager.
     Q_INVOKABLE void showRecorded();
@@ -569,7 +573,8 @@ private:
     /// How the recording goes, each second: its time, its size, a failure.
     void update_recording();
     void start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound = false,
-                         uint32_t lines = 1080, MediaContainer container = MediaContainer::Matroska);
+                         uint32_t lines = 1080, MediaContainer container = MediaContainer::Matroska,
+                         bool roomVoice = false);
     /// The recording stopped, the file kept as `recorded`; `notice` says
     /// why, if it was not the user.
     void finish_recording(QString notice = {});

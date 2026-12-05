@@ -41,7 +41,23 @@ ApplicationWindow {
     property int placementRevision: 0
     property int panelCaptureRevision: 0
     property string roomCode: ""
-    property string ownerToken: ""
+    property string roomToken: ""
+    property bool ownsRoomLease: false
+    property int roomLimit: 4
+    property int roomCount: 0
+    property real roomLeaseAt: 0
+    property var roomPoll: null
+    property var roomChange: null
+    readonly property int settingsRowSpacing: 10
+    property string settingsPage: "main"
+    property bool returnToSettings: false
+    property string offeredVersion: ""
+    property string updateMessage: ""
+    property real updateCheckAt: 0
+    property bool updateProbe: false
+    property bool autoChecked: false
+    property bool recordVoicesOnce: true
+    property bool recordGameSoundOnce: false
     property string pendingHostLink: ""
     property string status: ""
     property string chatDraft: ""
@@ -64,7 +80,6 @@ ApplicationWindow {
     property var pendingRoomClose: null
     property bool copied: false
     property bool settingsOpen: false
-    readonly property double sessionStartedAt: Date.now()
     property Item hoveredCommand: null
     readonly property real toolbarHintCenter: hoveredCommand
         ? hoveredCommand.mapToItem(null, hoveredCommand.width / 2, 0).x : 0
@@ -117,10 +132,14 @@ ApplicationWindow {
         property bool leaveSound: false
         property bool mirrorSelf: true
         property bool recordGameSound: false
+        property bool recordRoomVoice: true
+        property string skippedTestVersion
         property string recordingResolution: "1080"
         property string recordingFileType: "mp4"
         property point speakerPosition: Qt.point(1, .2)
         property point quickChatPosition: Qt.point(0, 1)
+        property string roomClientKey
+        property int roomLimit: 4
     }
 
     function requestRoom(asHost, requestedCode) {
@@ -139,7 +158,10 @@ ApplicationWindow {
         discardOpening = false
         status = "正在连接房间…"
         const request = new XMLHttpRequest()
-        request.open(asHost ? "POST" : "GET", roomApi + "/rooms" + (asHost ? "" : "/" + number))
+        if (!preferences.roomClientKey)
+            preferences.roomClientKey = call.newSpectateClientKey()
+        request.open("POST", roomApi + "/rooms" + (asHost ? "" : "/" + number + "/join"))
+        request.setRequestHeader("Content-Type", "application/json")
         request.onreadystatechange = function() {
             if (request.readyState !== XMLHttpRequest.DONE)
                 return
@@ -149,16 +171,20 @@ ApplicationWindow {
             const discard = root.discardOpening
             root.discardOpening = false
             if (request.status !== (asHost ? 201 : 200)) {
-                status = discard ? "" : request.status === 404 ? "房间不存在或已结束" : "房间服务连接失败"
+                status = discard ? "" : roomError(request)
                 return
             }
             try {
                 const reply = JSON.parse(request.responseText)
-                if (typeof reply.link !== "string" || (asHost &&
-                        (!validRoomCode(reply.code) || typeof reply.ownerToken !== "string")))
+                if (typeof reply.link !== "string" || typeof reply.token !== "string" ||
+                    (asHost && !validRoomCode(reply.code)))
                     throw new Error("invalid room response")
                 roomCode = asHost ? reply.code : number
-                ownerToken = asHost ? reply.ownerToken : ""
+                roomToken = reply.token
+                ownsRoomLease = asHost
+                roomCount = reply.count
+                roomLimit = reply.limit
+                roomLeaseAt = Date.now()
                 if (discard) {
                     closeRoom()
                     return
@@ -178,7 +204,75 @@ ApplicationWindow {
         }
         requestTimer.request = request
         requestTimer.restart()
-        request.send()
+        request.send(JSON.stringify({ clientKey: preferences.roomClientKey, limit: preferences.roomLimit }))
+    }
+
+    function roomError(request) {
+        let reason = ""
+        try { reason = JSON.parse(request.responseText).error } catch (error) {}
+        if (reason === "full") return "房间已满"
+        if (reason === "removed") return "你已被房主移出房间"
+        if (reason === "already_joined") return "此设备已在房间中，请稍后重试"
+        if (request.status === 404) return "房间不存在或已结束"
+        if (request.status === 426) return "请更新观战插件后再试"
+        return "房间服务连接失败"
+    }
+
+    function updateRoomMembers(reply) {
+        if (!Array.isArray(reply.peers)) return
+        roomCount = reply.count
+        roomLimit = reply.limit
+        roomLeaseAt = Date.now()
+        call.setSpectatePeers(reply.peers)
+    }
+
+    function pollRoom() {
+        const peer = call.spectatePeerId()
+        if (!roomToken || !peer || roomPoll || roomChange) return
+        const request = new XMLHttpRequest()
+        request.open("POST", roomApi + "/rooms/" + roomCode + "/session")
+        request.setRequestHeader("Authorization", "Bearer " + roomToken)
+        request.setRequestHeader("Content-Type", "application/json")
+        roomPoll = request
+        request.onreadystatechange = function() {
+            if (request.readyState !== XMLHttpRequest.DONE || roomPoll !== request) return
+            roomPoll = null
+            if (request.status === 200) {
+                updateRoomMembers(JSON.parse(request.responseText))
+            } else if (request.status === 403 || request.status === 404) {
+                call.leave()
+                status = roomError(request)
+            }
+        }
+        request.send(JSON.stringify({ peer }))
+    }
+
+    function changeRoom(method, suffix, body) {
+        if (!ownsRoomLease || !roomToken || roomChange) return
+        const poll = roomPoll
+        roomPoll = null
+        if (poll) poll.abort()
+        const request = new XMLHttpRequest()
+        request.open(method, roomApi + "/rooms/" + roomCode + suffix)
+        request.setRequestHeader("Authorization", "Bearer " + roomToken)
+        roomChange = request
+        request.onreadystatechange = function() {
+            if (request.readyState !== XMLHttpRequest.DONE || roomChange !== request) return
+            roomChange = null
+            if (request.status === 200) {
+                updateRoomMembers(JSON.parse(request.responseText))
+                status = ""
+            } else {
+                status = roomError(request)
+            }
+        }
+        if (body) request.setRequestHeader("Content-Type", "application/json")
+        request.send(body ? JSON.stringify(body) : undefined)
+    }
+
+    function setRoomLimit(next) {
+        preferences.roomLimit = next
+        if (ownsRoomLease) changeRoom("POST", "", { limit: next })
     }
 
     function enterRoom(link, asHost) {
@@ -186,7 +280,8 @@ ApplicationWindow {
         call.muted = true
         call.camera = false
         if (embedded) call.setEmbeddedOutputEnabled(!asHost)
-        call.openSpectateRoom(link, asHost)
+        call.openSpectateRoom(link, asHost, true)
+        pollRoom()
         if (call.state === CallController.Idle) {
             closeRoom()
             hosting = false
@@ -277,12 +372,16 @@ ApplicationWindow {
         case "fps": preferences.showFps = !preferences.showFps; break
         case "gameVolume": call.shareVolume = Number(request.value); break
         case "folder": recordingFolder.open(); break
-        case "update": call.launchTestUpdater(); break
+        case "update": checkUpdate(true); break
         case "recordFolder": call.showRecorded(); break
         case "record":
             if (call.recording.length) call.stopRecording()
             else if (root.watching) recordGame()
             break
+        case "recordOptions": openRecordingOptions(); break
+        case "copyRoom": copyRoomCode(); break
+        case "roomLimit": setRoomLimit(Number(request.value)); break
+        case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
         case "recordingFileType": preferences.recordingFileType = request.value; break
         case "close":
@@ -294,9 +393,103 @@ ApplicationWindow {
         }
     }
 
-    function recordGame() {
-        call.recordGameConfigured(preferences.recordingFolder, preferences.recordGameSound,
-                                  Number(preferences.recordingResolution), preferences.recordingFileType)
+    function recordGame(voice = preferences.recordRoomVoice, gameSound = preferences.recordGameSound) {
+        call.recordGameConfigured(preferences.recordingFolder, gameSound,
+                                  Number(preferences.recordingResolution), preferences.recordingFileType, voice)
+    }
+
+    function openRecordingOptions() {
+        if (root.embedded && !overlayProtected) return
+        recordVoicesOnce = preferences.recordRoomVoice
+        recordGameSoundOnce = preferences.recordGameSound
+        openAuxiliarySettings("recording")
+    }
+
+    function openAuxiliarySettings(page) {
+        returnToSettings = settingsOpen && settingsPage === "main"
+        settingsPage = page
+        settingsOpen = true
+        positionRoom()
+        Qt.callLater(function() { if (root.settingsOpen) root.requestActivate() })
+    }
+
+    function closeSettingsPage() {
+        if (settingsPage === "update" && stopUpdateReminder.checked)
+            preferences.skippedTestVersion = offeredVersion
+        if (settingsPage !== "main" && returnToSettings) {
+            settingsPage = "main"
+            positionRoom()
+        } else {
+            settingsOpen = false
+            settingsPage = "main"
+        }
+    }
+
+    function checkUpdate(manual) {
+        if (updateCheckAt) return
+        if (embedded && !overlayProtected) {
+            if (manual) call.launchTestUpdater()
+            return
+        }
+        updateCheckAt = Date.now() - 1
+        updateProbe = true
+        manualUpdateCheck = manual
+        if (!call.launchTestUpdater(true)) {
+            updateCheckAt = 0
+            if (manual) updateMessage = "更新器无法启动，请稍后重试。"
+        } else if (manual) updateMessage = "正在检查测试版…"
+    }
+
+    function startOfferedUpdate() {
+        if (stopUpdateReminder.checked) preferences.skippedTestVersion = offeredVersion
+        stopUpdateReminder.checked = false
+        closeSettingsPage()
+        updateCheckAt = Date.now() - 1
+        updateProbe = false
+        if (call.launchTestUpdater()) {
+            updateMessage = "正在下载 " + offeredVersion + "…"
+            openAuxiliarySettings("update-progress")
+        } else {
+            updateCheckAt = 0
+            updateMessage = "更新器无法启动，请稍后重试。"
+        }
+    }
+
+    property bool manualUpdateCheck: false
+    Timer {
+        interval: 1000
+        running: root.gameFocused && !root.autoChecked
+        onTriggered: {
+            root.autoChecked = true
+            root.checkUpdate(false)
+        }
+    }
+
+    Timer {
+        interval: 250
+        repeat: true
+        running: root.updateCheckAt > 0
+        onTriggered: {
+            const status = call.testUpdateStatus(root.updateCheckAt)
+            if (root.updateProbe && /^available\|\d+\.\d+\.\d+-dev\.\d+$/.test(status)) {
+                root.updateCheckAt = 0
+                root.offeredVersion = status.split("|")[1]
+                root.updateMessage = "发现新版本 " + root.offeredVersion
+                if (root.manualUpdateCheck || (root.offeredVersion !== preferences.skippedTestVersion &&
+                        !root.roomToken && root.settingsPage === "main")) {
+                    stopUpdateReminder.checked = false
+                    root.openAuxiliarySettings("update")
+                }
+            } else if (status.length && !status.startsWith("正在")) {
+                root.updateCheckAt = 0
+                if (root.manualUpdateCheck || !root.updateProbe) root.updateMessage = status
+            } else if (status.length && !root.updateProbe) {
+                root.updateMessage = status
+            } else if (root.updateProbe && Date.now() - root.updateCheckAt > 30000) {
+                root.updateCheckAt = 0
+                if (root.manualUpdateCheck) root.updateMessage = "检查更新超时，请稍后重试。"
+            }
+        }
     }
 
     Component.onCompleted: if (embedded) call.setEmbeddedFrames(embeddedKey)
@@ -313,6 +506,7 @@ ApplicationWindow {
                 joining: root.opening || root.hostReady || call.state === CallController.Joining, joined: root.joined,
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
+                roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
                 chatReply: root.chatReply, chatSent: root.chatSent,
                 mics: call.microphoneDevices, speakers: call.speakerDevices, cameras: call.cameraDevices,
@@ -321,17 +515,18 @@ ApplicationWindow {
                 micId: call.microphoneDevice, speakerId: call.speakerDevice, cameraId: call.cameraDevice,
                 mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
                 recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
-                recordSound: preferences.recordGameSound,
+                recordSound: preferences.recordGameSound, recordVoice: preferences.recordRoomVoice,
+                copied: root.copied,
                 recordFileType: preferences.recordingFileType, version: root.testVersion
             }))
         }
     }
 
     function closeRoom() {
-        if (ownerToken !== "") {
+        if (roomToken !== "") {
             const request = new XMLHttpRequest()
-            request.open("DELETE", roomApi + "/rooms/" + roomCode)
-            request.setRequestHeader("Authorization", "Bearer " + ownerToken)
+            request.open("DELETE", roomApi + "/rooms/" + roomCode + (ownsRoomLease ? "" : "/session"))
+            request.setRequestHeader("Authorization", "Bearer " + roomToken)
             pendingRoomClose = request
             request.onreadystatechange = function() {
                 if (request.readyState !== XMLHttpRequest.DONE || pendingRoomClose !== request)
@@ -342,17 +537,38 @@ ApplicationWindow {
             }
             request.send()
         }
-        ownerToken = ""
+        const poll = roomPoll
+        const change = roomChange
+        roomPoll = null
+        roomChange = null
+        if (poll) poll.abort()
+        if (change) change.abort()
+        roomToken = ""
+        ownsRoomLease = false
+        roomCount = 0
         roomCode = ""
+    }
+
+    Timer {
+        interval: 1800
+        repeat: true
+        running: root.roomToken.length > 0
+        onTriggered: {
+            if (Date.now() - root.roomLeaseAt >= 30000) {
+                if (call.state !== CallController.Idle) call.leave()
+                else root.closeRoom()
+                root.status = "房间连接已中断，请重新加入"
+            } else root.pollRoom()
+        }
     }
 
     function positionRoom() {
         if (settingsOpen) {
             panelWidth = Math.min(590, gameWidth)
-            panelHeight = 630
+            panelHeight = settingsPage === "main" ? 630 : 270
         } else if (hosting) {
             panelWidth = collapsed ? Math.min(gameWidth, compactWidth) : expandedWidth
-            panelHeight = collapsed ? 40 : 52 + controlsFlow.implicitHeight + (membersVisible ? 113 : 0)
+            panelHeight = collapsed ? 40 : 52 + controlsFlow.implicitHeight + (membersVisible ? 170 : 0)
         } else if (call.state !== CallController.Idle) {
             panelWidth = Math.min(1140, Screen.desktopAvailableWidth - 60)
             panelHeight = Math.min(770, Screen.desktopAvailableHeight - 60)
@@ -406,6 +622,7 @@ ApplicationWindow {
 
     function openSharedSettings() {
         if (embedded && !overlayProtected) return
+        settingsPage = "main"
         call.listDevices()
         devicesListed = true
         settingsName.text = call.name
@@ -706,7 +923,7 @@ ApplicationWindow {
         enabled: !root.opening
         onActivated: {
             if (root.settingsOpen)
-                root.settingsOpen = false
+                root.closeSettingsPage()
             else if (root.hosting && root.chatVisible)
                 root.chatVisible = false
             else if (root.hosting && root.membersVisible)
@@ -1029,7 +1246,9 @@ ApplicationWindow {
                 color: root.settingsOpen ? "#ffe2bb" : "#ffda96"
                 font.pixelSize: root.settingsOpen ? 27 : root.hosting ? 13 : 17
                 font.bold: true
-                text: root.settingsOpen ? "观战设置" : root.hosting && root.joined
+                text: root.settingsOpen ? (root.settingsPage === "recording" ? "录制选项"
+                    : root.settingsPage === "update" || root.settingsPage === "update-progress" ? "观战更新" : "观战设置")
+                    : root.hosting && root.joined
                     ? roster.count + " 人观看" +
                         (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
                     : root.joined ? "观战 · " + root.roomCode : "观战"
@@ -1054,7 +1273,7 @@ ApplicationWindow {
             SpectateButton {
                 id: shareEnd
                 visible: !root.settingsOpen && call.state !== CallController.Idle
-                text: root.hosting ? "结束共享" : "离开"
+                text: root.hosting ? "结束共享" : "离开房间"
                 destructive: true
                 Layout.alignment: Qt.AlignVCenter
                 leftPadding: root.collapsed ? 8 : 12
@@ -1071,7 +1290,7 @@ ApplicationWindow {
             SpectateButton {
                 visible: root.settingsOpen
                 text: "返回"
-                onClicked: root.settingsOpen = false
+                onClicked: root.closeSettingsPage()
             }
         }
     }
@@ -1133,6 +1352,7 @@ ApplicationWindow {
                     onClicked: root.requestRoom(true)
                 }
             }
+            RoomLimitPicker { Layout.alignment: Qt.AlignRight; live: false }
             Item { Layout.fillHeight: true }
         }
 
@@ -1157,8 +1377,8 @@ ApplicationWindow {
             Item { Layout.fillWidth: true }
             RoomIcon {
                 glyph: "users"
-                text: "成员 · " + roster.count
-                caption: "成员 " + roster.count
+                text: "成员 · " + root.roomCount + " / " + root.roomLimit
+                caption: "成员 " + root.roomCount
                 compactIcon: root.hosting
                 toolbarAction: root.hosting
                 selected: root.membersVisible
@@ -1209,7 +1429,7 @@ ApplicationWindow {
             RoomActions { id: hostActions }
             RoomIcon {
                 glyph: "users"
-                text: "成员 " + roster.count
+                text: "成员 " + root.roomCount + " / " + root.roomLimit
                 compactIcon: true
                 toolbarAction: true
                 selected: root.membersVisible
@@ -1273,11 +1493,22 @@ ApplicationWindow {
                 Layout.preferredWidth: 255
                 clip: true
 
+                RowLayout {
+                    visible: root.membersVisible
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        text: "成员 " + root.roomCount + " / " + root.roomLimit
+                        color: "#ffd18f"
+                    }
+                    RoomLimitPicker { visible: root.hosting; live: true }
+                }
+
                 ListView {
                     visible: root.membersVisible
                     model: call.members
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(contentHeight, 130)
+                    Layout.preferredHeight: Math.min(contentHeight, 115)
                     clip: true
                     delegate: RowLayout {
                         required property string name
@@ -1297,6 +1528,22 @@ ApplicationWindow {
                             visible: !root.hosting && camera && cameraShown
                             text: root.cameraPeer === peerId ? "收起" : "看摄像头"
                             onClicked: root.cameraPeer = root.cameraPeer === peerId ? "" : peerId
+                        }
+                        RoomIcon {
+                            visible: root.hosting
+                            compactIcon: true
+                            glyph: "ellipsis"
+                            text: "管理 " + (name || peer)
+                            onClicked: memberActions.open()
+                            Menu {
+                                id: memberActions
+                                x: parent.width - width
+                                y: -height
+                                MenuItem {
+                                    text: "移出房间"
+                                    onTriggered: root.changeRoom("DELETE", "/members/" + peerId)
+                                }
+                            }
                         }
                     }
                 }
@@ -1433,6 +1680,15 @@ ApplicationWindow {
             enabled: !!call.recording.length || call.sharing || !!picture.pictureSize.width
             onClicked: call.recording.length ? call.stopRecording()
                 : root.recordGame()
+        }
+        RoomIcon {
+            visible: !call.recording.length
+            glyph: "chevron"
+            text: "录制选项"
+            compactIcon: true
+            toolbarAction: root.hosting
+            enabled: call.sharing || root.hasPicture
+            onClicked: root.openRecordingOptions()
         }
         RoomIcon {
             visible: root.hosting
@@ -2369,6 +2625,17 @@ ApplicationWindow {
         choices: [{ id: "", name: "系统默认" }].concat(devices)
     }
 
+    component RoomLimitPicker: SettingsPicker {
+        required property bool live
+        Accessible.name: "房间人数上限（含房主）"
+        enabled: !root.opening && !root.roomChange
+        choices: [{ id: "1", name: "上限 1 人" }, { id: "2", name: "上限 2 人" },
+                  { id: "3", name: "上限 3 人" }, { id: "4", name: "上限 4 人" }]
+        defaultChoice: "4"
+        selected: String(live ? root.roomLimit : preferences.roomLimit)
+        onChosen: id => root.setRoomLimit(Number(id))
+    }
+
     component SettingsHeading: Label {
         Layout.fillWidth: true
         Layout.topMargin: 9
@@ -2412,10 +2679,57 @@ ApplicationWindow {
         }
     }
 
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.margins: 15
+        spacing: 8
+        visible: root.settingsOpen && root.settingsPage !== "main"
+        Label {
+            visible: root.settingsPage === "update" || root.settingsPage === "update-progress"
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: root.settingsInk
+            text: root.settingsPage === "update"
+                ? "当前版本 " + root.testVersion + "，可更新到 " + root.offeredVersion + "。"
+                : root.updateMessage
+        }
+        CheckBox {
+            id: stopUpdateReminder
+            visible: root.settingsPage === "update"
+            text: "不再提示此版本"
+        }
+        SettingsCheck {
+            visible: root.settingsPage === "recording"
+            text: "录制房间语音"
+            checked: root.recordVoicesOnce
+            onToggled: next => root.recordVoicesOnce = next
+        }
+        SettingsCheck {
+            visible: root.settingsPage === "recording"
+            text: "录制游戏声音"
+            checked: root.recordGameSoundOnce
+            onToggled: next => root.recordGameSoundOnce = next
+        }
+        Item { Layout.fillHeight: true }
+        SpectateButton {
+            Layout.alignment: Qt.AlignRight
+            visible: root.settingsPage === "update" || root.settingsPage === "recording"
+            highlighted: true
+            text: root.settingsPage === "update" ? "更新" : "开始录制"
+            onClicked: {
+                if (root.settingsPage === "update") root.startOfferedUpdate()
+                else {
+                    root.recordGame(root.recordVoicesOnce, root.recordGameSoundOnce)
+                    root.closeSettingsPage()
+                }
+            }
+        }
+    }
+
     Flickable {
         anchors.fill: parent
         anchors.margins: 15
-        visible: root.settingsOpen
+        visible: root.settingsOpen && root.settingsPage === "main"
         clip: true
         contentWidth: width
         boundsBehavior: Flickable.StopAtBounds
@@ -2447,7 +2761,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 columns: 2
                 columnSpacing: 16
-                rowSpacing: 10
+                rowSpacing: root.settingsRowSpacing
                 SettingsLabel { text: "你的昵称" }
                 TextField {
                     id: settingsName
@@ -2588,10 +2902,11 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 columns: 2
                 columnSpacing: 16
-                rowSpacing: 2
+                rowSpacing: root.settingsRowSpacing
                 SettingsLabel { text: "房主录制分辨率" }
                 SettingsPicker {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Accessible.name: "房主录制分辨率"
                     enabled: !call.recording.length
                     choices: [{id: "720", name: "720p"}, {id: "1080", name: "1080p"}, {id: "1440", name: "1440p"}]
@@ -2602,6 +2917,7 @@ ApplicationWindow {
                 SettingsLabel { text: "录像格式" }
                 SettingsPicker {
                     Layout.fillWidth: true
+                    Layout.minimumWidth: 0
                     Accessible.name: "录像格式"
                     enabled: !call.recording.length
                     choices: [{id: "mkv", name: "MKV"}, {id: "mp4", name: "MP4"}]
@@ -2627,7 +2943,12 @@ ApplicationWindow {
                 SpectateButton { visible: !!call.recorded; text: "打开录像目录"; onClicked: call.showRecorded() }
             }
             SettingsCheck {
-                text: "录制时保存游戏声音"
+                text: "录制房间语音"
+                checked: preferences.recordRoomVoice
+                onToggled: next => preferences.recordRoomVoice = next
+            }
+            SettingsCheck {
+                text: "录制游戏声音"
                 checked: preferences.recordGameSound
                 onToggled: next => preferences.recordGameSound = next
             }
@@ -2642,25 +2963,15 @@ ApplicationWindow {
                 Label { Layout.fillWidth: true; text: root.testVersion }
                 SpectateButton {
                     text: "检查测试版更新"
-                    onClicked: updateFeedback.text = call.launchTestUpdater()
-                        ? "正在检查测试版…" : "更新器无法启动，请稍后重试。"
+                    enabled: !root.updateCheckAt
+                    onClicked: root.checkUpdate(true)
                 }
             }
             Label {
-                id: updateFeedback
                 visible: text.length > 0
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                Timer {
-                    interval: 400
-                    repeat: true
-                    running: root.settingsOpen
-                    triggeredOnStart: true
-                    onTriggered: {
-                        const status = call.testUpdateStatus(root.sessionStartedAt)
-                        if (status) updateFeedback.text = status
-                    }
-                }
+                text: root.updateMessage
             }
             Label {
                 visible: root.hosting

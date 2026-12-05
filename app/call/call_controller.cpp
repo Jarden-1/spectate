@@ -14,6 +14,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QUuid>
 #include <QVariantMap>
 #ifdef Q_OS_ANDROID
 #include <QPermissions>
@@ -395,7 +396,7 @@ void CallController::join(const QString& link) {
     openSpectateRoom(link, false);
 }
 
-void CallController::openSpectateRoom(const QString& link, bool host) {
+void CallController::openSpectateRoom(const QString& link, bool host, bool managed) {
     if (state_ != State::Idle) return;
     const std::optional<RatsLink> url = parse_rats_link(link.trimmed().toStdString());
     if (!url) {
@@ -405,6 +406,7 @@ void CallController::openSpectateRoom(const QString& link, bool host) {
     LOG_INFO("app", "opening room");
     CallConfig config = environment_.call;
     config.discoverable = false;
+    config.managed_room = managed;
     config.dial = url->url;
     // The room's servers first: they are what its invites name on.
     config.servers = url->via;
@@ -421,6 +423,25 @@ void CallController::openSpectateRoom(const QString& link, bool host) {
         return;
     }
     start(std::move(config), host ? State::InRoom : State::Joining);
+}
+
+QString CallController::spectatePeerId() const {
+    return call_ ? id_of(call_->id()) : QString{};
+}
+
+QString CallController::newSpectateClientKey() const {
+    return QUuid::createUuid().toString(QUuid::Id128);
+}
+
+void CallController::setSpectatePeers(const QStringList& peers) {
+    if (!call_) return;
+    std::vector<PeerId> members;
+    for (const QString& id : peers) {
+        if (const auto member = PeerId::from_hex(id.toStdString())) members.push_back(*member);
+    }
+    call_->set_room_members(std::move(members));
+    if (state_ == State::Joining) set_state(State::InRoom);
+    update_members();
 }
 
 void CallController::enter(const QString& group) {
@@ -1055,7 +1076,7 @@ void CallController::roomChime() {
 #endif
 }
 
-bool CallController::launchTestUpdater() {
+bool CallController::launchTestUpdater(bool checkOnly) {
     const QDir companion(QCoreApplication::applicationDirPath());
     const QFileInfo updater(companion.filePath("../../../BazzarSpectateUpdater.exe"));
     QFile bundled(companion.filePath("../media/BazzarSpectateUpdater.exe"));
@@ -1077,7 +1098,8 @@ bool CallController::launchTestUpdater() {
         }
     }
     if (!QFileInfo::exists(updater.absoluteFilePath()) ||
-        !QProcess::startDetached(updater.absoluteFilePath(), {"--from-game"},
+        !QProcess::startDetached(updater.absoluteFilePath(),
+                                 {checkOnly ? QStringLiteral("--check-from-game") : QStringLiteral("--from-game")},
                                                       updater.absolutePath())) {
         set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
         return false;
@@ -1878,17 +1900,18 @@ void CallController::recordGameWithSound(const QUrl& folder, bool sound) {
     recordGameConfigured(folder, sound, 1080, QStringLiteral("mp4"));
 }
 
-void CallController::recordGameConfigured(const QUrl& folder, bool sound, int lines, const QString& format) {
+void CallController::recordGameConfigured(const QUrl& folder, bool sound, int lines,
+                                          const QString& format, bool roomVoice) {
     const QString path = folder.isEmpty()
         ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
         : folder.toLocalFile();
     const uint32_t resolution = lines == 720 || lines == 1440 ? uint32_t(lines) : 1080;
     const MediaContainer container = format == QStringLiteral("mkv") ? MediaContainer::Matroska : MediaContainer::Mp4;
-    start_recording(true, path, true, sound, resolution, container);
+    start_recording(true, path, true, sound, resolution, container, roomVoice);
 }
 
 void CallController::start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound,
-                                     uint32_t lines, MediaContainer container) {
+                                     uint32_t lines, MediaContainer container, bool roomVoice) {
     if (!call_ || !recording_.isEmpty()) return;
     if (folder.isEmpty() || !QDir().mkpath(folder)) {
         set_notice(tr("There is no folder to keep a recording in."));
@@ -1913,8 +1936,9 @@ void CallController::start_recording(bool video, const QString& folder, bool gam
     const QString path = free_path(folder, name);
     if (Result<void> started =
             call_->record({.kind = video ? RecordingKind::Video : RecordingKind::Sound,
-                           .path = path.toStdString(), .video_only = gameOnly && !gameSound,
-                           .game_audio_only = gameOnly && gameSound,
+                           .path = path.toStdString(), .video_only = gameOnly && !gameSound && !roomVoice,
+                           .game_audio_only = gameOnly && gameSound && !roomVoice,
+                           .voice_only = gameOnly && roomVoice && !gameSound,
                            .video_container = container, .local_lines = lines}, std::move(source));
         !started) {
         set_notice(tr("The recording cannot begin: %1 cannot be written.")

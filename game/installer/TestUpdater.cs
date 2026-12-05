@@ -25,7 +25,8 @@ namespace BazzarSpectate.Installer
         private static void Main(string[] args)
         {
             Application.EnableVisualStyles();
-            bool fromGame = args.Length == 1 && args[0] == "--from-game";
+            bool checkOnly = args.Length == 1 && args[0] == "--check-from-game";
+            bool fromGame = checkOnly || (args.Length == 1 && args[0] == "--from-game");
             try
             {
                 string loader = AppDomain.CurrentDomain.BaseDirectory;
@@ -57,7 +58,7 @@ namespace BazzarSpectate.Installer
                         var open = OpenSource(source);
                         if (!automated) File.WriteAllText(sourceFile, source.Trim());
                         Report("正在检查测试版…");
-                        string result = Update(target, open, current, automated);
+                        string result = checkOnly ? Check(open, current) : Update(target, open, current, automated);
                         Report(result);
                         if (!automated && !fromGame)
                         {
@@ -188,6 +189,25 @@ namespace BazzarSpectate.Installer
         private static string OlderChannel(string current, string offered)
         {
             return "当前已安装 " + current + "，测试渠道为 " + offered + "，已保留当前版本。";
+        }
+
+        private static string Check(Func<string, Stream> open, string current)
+        {
+            using (var input = open(Manifest))
+            using (var buffer = new MemoryStream())
+            {
+                CopyBounded(input, buffer, 1024 * 1024);
+                buffer.Position = 0;
+                using (var reader = new StreamReader(buffer))
+                {
+                    string version = reader.ReadLine();
+                    Version offered = ParseVersion(version, "更新清单里的版本号无效。");
+                    if (current == null) return "available|" + version;
+                    int order = offered.CompareTo(ParseVersion(current, "已安装的版本号无效。"));
+                    if (order > 0) return "available|" + version;
+                    return order < 0 ? OlderChannel(current, version) : UpToDate(current);
+                }
+            }
         }
 
         private static string Update(string target, Func<string, Stream> open, string current, bool automated)
