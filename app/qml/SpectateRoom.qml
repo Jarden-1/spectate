@@ -1634,9 +1634,11 @@ ApplicationWindow {
         color: "#120c09"
         visible: root.viewerVisible
         onClosing: event => {
+            if (!root.watching || root.quitting || root.gameShutdown || root.practiceExiting)
+                return
             event.accepted = false
             if (root.practiceMode) root.returnFromPractice()
-            else if (root.watching) call.leave()
+            else call.leave()
         }
 
         VideoView { id: picture; anchors.fill: parent }
