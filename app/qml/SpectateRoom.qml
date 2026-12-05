@@ -122,6 +122,7 @@ ApplicationWindow {
     property string watchedPeer: ""
     readonly property bool joined: call.state === CallController.InRoom
     readonly property bool watching: joined && !hosting
+    readonly property bool videoFrameAvailable: picture.pictureSize.width > 0
     readonly property bool viewerVisible: watching && viewerProtected && gameFocused &&
         (!practiceMode || practiceShown)
     readonly property bool viewerPointerInside: viewerVisible && pictureHover.hovered && !laserActive
@@ -732,8 +733,8 @@ ApplicationWindow {
                 viewerVisible: root.viewerVisible,
                 viewerWidth: viewerSurface.visible ? viewerSurface.width : 0,
                 viewerHeight: viewerSurface.visible ? viewerSurface.height : 0,
-                cameraPreviewReady: !!dockSelf.pictureSize.width,
-                remoteCameraReady: !!dockRemote.pictureSize.width,
+                cameraPreviewReady: speakerDock.localFrameAvailable,
+                remoteCameraReady: speakerDock.remoteFrameAvailable,
                 laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : pictureMarks.hasLocalTrail,
                 companionPid: root.companionPid,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
@@ -1032,15 +1033,15 @@ ApplicationWindow {
             }
             root.fps = Math.round(1000 * count / Math.max(1, now - root.lastSample))
             root.stalled = root.hasPicture && now - root.lastFrame > 2000
-            root.standalonePictureReady = root.hasPicture && !root.stalled && picture.pictureSize.width > 0
+            root.standalonePictureReady = root.hasPicture && !root.stalled && root.videoFrameAvailable
             root.lastFrames = frames
             root.lastSample = now
             if (++root.fpsSamples % 5 === 0)
                 console.info("Spectate game-video submission FPS", root.fps,
                              picture.pictureSize.width, picture.pictureSize.height)
-            if (root.hasPicture && !picture.pictureSize.width && root.joined)
+            if (root.hasPicture && !root.videoFrameAvailable && root.joined)
                 root.status = "等待房主画面…"
-            else if (picture.pictureSize.width)
+            else if (root.videoFrameAvailable)
                 root.status = ""
         }
     }
@@ -1663,7 +1664,7 @@ ApplicationWindow {
             cursor: pictureHover.point.position
             videoRect: {
                 const size = picture.pictureSize
-                if (!size.width || !size.height) return Qt.rect(0, 0, 0, 0)
+                if (size.width <= 0 || size.height <= 0) return Qt.rect(0, 0, 0, 0)
                 const factor = Math.min(width / size.width, height / size.height)
                 const w = size.width * factor, h = size.height * factor
                 return Qt.rect((width - w) / 2, (height - h) / 2, w, h)
@@ -1671,7 +1672,7 @@ ApplicationWindow {
         }
         Label {
             anchors.centerIn: parent
-            visible: !picture.pictureSize.width
+            visible: !root.videoFrameAvailable
             text: "等待房主画面…"
         }
         Label {
@@ -1754,7 +1755,7 @@ ApplicationWindow {
             compactIcon: true
             toolbarAction: true
             selected: call.recording.length > 0
-            enabled: !!call.recording.length || call.sharing || !!picture.pictureSize.width
+            enabled: !!call.recording.length || call.sharing || root.videoFrameAvailable
             onClicked: call.recording.length ? call.stopRecording()
                 : root.recordGame()
         }
@@ -2221,6 +2222,8 @@ ApplicationWindow {
         property real remoteLastFrame: 0
         readonly property bool showingCamera: visible && mode === "camera"
         readonly property bool showingSelf: selfPinned || !cameraPeer
+        readonly property bool localFrameAvailable: dockSelf.pictureSize.width > 0
+        readonly property bool remoteFrameAvailable: dockRemote.pictureSize.width > 0
         readonly property bool toolsVisible: mode !== "tab" && (root.speakerPointerInside || (keyboardInUse && active))
         readonly property real cameraDisplayWidth: Math.min(root.gameWidth, cameraWidth)
         property var activeNames: call.speaking && !call.muted
@@ -2414,12 +2417,13 @@ ApplicationWindow {
                     property bool stale: false
                     anchors.centerIn: parent
                     anchors.verticalCenterOffset: speakerDock.showingSelf && !call.camera ? 13 : 0
-                    visible: speakerDock.showingSelf ? !dockSelf.pictureSize.width : !dockRemote.pictureSize.width || stale
+                    visible: speakerDock.showingSelf ? !speakerDock.localFrameAvailable
+                        : !speakerDock.remoteFrameAvailable || stale
                     padding: 6
                     color: "#d4b99c"
                     background: Rectangle { radius: 5; color: "#e6271b14" }
                     text: speakerDock.showingSelf ? (call.camera ? "正在开启摄像头…" : "暂无摄像头画面")
-                        : stale ? (dockRemote.pictureSize.width ? "摄像头画面停滞" : "摄像头暂无画面")
+                        : stale ? (speakerDock.remoteFrameAvailable ? "摄像头画面停滞" : "摄像头暂无画面")
                         : "正在连接摄像头…"
                 }
                 IconImage {
