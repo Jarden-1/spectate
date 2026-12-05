@@ -102,7 +102,7 @@ Rectangle {
             const itemArt = "22222222222222222222222222222222"
             const skillArt = "33333333333333333333333333333333"
             const encounter = { id: "monster", artId: portrait, name: "焚毁机器人", kind: "monster", details: "战斗", tier: 2,
-                rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3,
+                rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3, health: 2325,
                 lineup: [{ name: "测试技能", artId: skillArt, active: "获得护盾", tier: 3, skill: true },
                     { name: "测试物品", artId: itemArt, span: 3, tier: 2, cooldown: "4.0", size: "大型",
                         types: ["地产"], active: "减速3件物品1秒", passive: "触发减速时加速", skill: false }] }
@@ -125,6 +125,12 @@ Rectangle {
             compare(board.encounter.name, "焚毁机器人")
             compare(board.items[0].name, "测试物品")
             compare(board.skills[0].name, "测试技能")
+            const health = findChild(board.contentItem, "monsterHealthBar")
+            const track = findChild(health, "monsterHealthTrack")
+            verify(health.visible && track.clip)
+            verify(track.x > 0 && track.x < health.capWidth)
+            compare(health.width - track.x - track.width, track.x)
+            verify(track.y > 0 && track.y + track.height < health.height)
             const skillColumn = findChild(board.contentItem, "monsterSkills")
             const skillRow = findChild(skillColumn, "monsterSkillRow")
             tryVerify(() => skillColumn.width > skillRow.width &&
