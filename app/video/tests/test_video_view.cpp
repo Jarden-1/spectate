@@ -141,6 +141,19 @@ TEST_F(VideoViewTest, APictureOfAnotherShapeIsFittedAnew) {
     EXPECT_EQ(view_->pictureSize(), QSize(31, 63));
 }
 
+TEST_F(VideoViewTest, ImageClarityCanEnhanceAnUpscaledFrameWithoutAnotherPicture) {
+    show(stripes(64, 32));
+    const QImage original = draw();
+    ASSERT_FALSE(original.isNull());
+    view_->setUpscaleClarity(true);
+    const QImage sharpened = draw();
+    ASSERT_EQ(sharpened.size(), original.size());
+    EXPECT_NE(sharpened, original);
+    EXPECT_EQ(view_->pictureSize(), QSize(64, 32));
+    view_->setUpscaleClarity(false);
+    EXPECT_EQ(draw(), original);
+}
+
 TEST_F(VideoViewTest, AResizedViewFitsThePictureAgain) {
     // Each grab of a window not on screen draws a scene graph of its own: the
     // picture is drawn again on the new one without a new picture to show.

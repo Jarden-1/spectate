@@ -521,6 +521,7 @@ ApplicationWindow {
             break
         case "focusToolbar": focusToolbar(); break
         case "focusSpeaker": focusSpeaker(); break
+        case "members": toggleMembers(); break
         case "copyPanel":
             if (root.hostControlsVisible || root.watching || root.settingsOpen) ++root.panelCaptureRevision
             break
@@ -565,6 +566,7 @@ ApplicationWindow {
             break
         case "mirror": preferences.mirrorSelf = !preferences.mirrorSelf; break
         case "fps": preferences.showFps = !preferences.showFps; break
+        case "textClarity": preferences.textClarity = request.value === "true"; break
         case "gameVolume": call.shareVolume = Number(request.value); break
         case "folder": recordingFolder.open(); break
         case "update": checkUpdate(true); break
@@ -735,6 +737,8 @@ ApplicationWindow {
                 viewerVisible: root.viewerVisible,
                 viewerWidth: viewerSurface.visible ? viewerSurface.width : 0,
                 viewerHeight: viewerSurface.visible ? viewerSurface.height : 0,
+                membersVisible: membersPanel.visible,
+                textClarity: preferences.textClarity,
                 cameraPreviewReady: speakerDock.localFrameAvailable,
                 remoteCameraReady: speakerDock.remoteFrameAvailable,
                 laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : pictureMarks.hasLocalTrail,
@@ -837,6 +841,12 @@ ApplicationWindow {
 
     function togglePanel() {
         collapsed = !collapsed
+    }
+
+    function toggleMembers() {
+        if (!roomControlsVisible || settingsOpen) return
+        collapsed = false
+        membersVisible = !membersVisible
     }
 
     function openSharedSettings() {
@@ -1564,7 +1574,7 @@ ApplicationWindow {
                     compactIcon: true
                     toolbarAction: true
                     selected: root.membersVisible
-                    onClicked: root.membersVisible = !root.membersVisible
+                    onClicked: root.toggleMembers()
                 }
                 RoomIcon {
                     glyph: "message-square"
