@@ -25,6 +25,12 @@ server {
         add_header Content-Disposition 'attachment; filename="Bazaar-spectate-Windows-x64.zip"';
         add_header Cache-Control "no-cache";
     }
+    location = /files/Bazaar-Spectate-Setup-x64.exe {
+        try_files $uri =404;
+        default_type application/octet-stream;
+        add_header Content-Disposition 'attachment; filename="Bazaar-Spectate-Setup-x64.exe"';
+        add_header Cache-Control "no-cache";
+    }
     location = /test-update/manifest.txt {
         try_files $uri =404;
         add_header Cache-Control "no-cache";

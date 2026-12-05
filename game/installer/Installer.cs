@@ -45,10 +45,8 @@ namespace BazaarSpectate.Installer
 
         private static void Install(string game)
         {
-            string package = AppDomain.CurrentDomain.BaseDirectory;
             string loader = Path.Combine(game, "BepInEx");
             string target = Path.Combine(loader, "plugins", "BazzarSpectate");
-            string manifest = Path.Combine(package, "package-manifest.txt");
 
             using (var operation = new Mutex(false, PluginInstall.UpdateMutex))
             {
@@ -64,6 +62,8 @@ namespace BazaarSpectate.Installer
                 {
                     if (PluginInstall.InUse(target)) throw new IOException("请先关闭《The Bazaar》和观战，再运行安装程序。");
                     PluginInstall.RecoverInterruptedReplace(target);
+                    string package = StandalonePackage.Open(work);
+                    string manifest = Path.Combine(package, "package-manifest.txt");
                     if (!File.Exists(manifest)) throw new IOException("请先完整解压安装包。");
                     using (var reader = File.OpenText(manifest))
                     {
@@ -76,7 +76,7 @@ namespace BazaarSpectate.Installer
                             throw new IOException("完整安装包缺少观战助手或更新器。");
                         PluginInstall.StageLocal(Path.Combine(package, "BazzarSpectate"), staged, version, files);
                     }
-                    if (!File.Exists(Path.Combine(loader, "core", "BepInEx.dll"))) InstallLoader(game);
+                    if (!File.Exists(Path.Combine(loader, "core", "BepInEx.dll"))) InstallLoader(game, package);
                     Directory.CreateDirectory(Path.GetDirectoryName(target));
                     if (PluginInstall.InUse(target)) throw new IOException("游戏已启动，安装已取消。");
                     string updater = Path.Combine(loader, PluginInstall.UpdaterFile);
@@ -157,11 +157,11 @@ namespace BazaarSpectate.Installer
             }
         }
 
-        private static void InstallLoader(string directory)
+        private static void InstallLoader(string directory, string package)
         {
             if (!Directory.Exists(Path.Combine(directory, "MonoBleedingEdge")))
                 throw new InvalidOperationException("这版安装包支持 Windows x64 Mono 版《The Bazaar》。");
-            string archive = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, LoaderArchive);
+            string archive = Path.Combine(package, LoaderArchive);
             if (!File.Exists(archive))
                 throw new InvalidOperationException("这个游戏目录未安装 BepInEx，且安装包缺少加载组件。");
             using (var algorithm = SHA256.Create())
