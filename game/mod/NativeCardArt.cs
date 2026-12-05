@@ -10,6 +10,7 @@ using Newtonsoft.Json;
 using TheBazaar;
 using TheBazaar.Assets.Scripts.ScriptableObjectsScripts;
 using TheBazaar.DataManagement.Json;
+using TheBazaar.UI;
 using TheBazaar.UI.Tooltips;
 using TMPro;
 using UnityEngine;
@@ -40,6 +41,8 @@ namespace BazzarSpectate
             AccessTools.Field(typeof(TooltipClockController), "ClockBackground");
         private static readonly System.Reflection.MethodInfo TooltipHeroIcon =
             AccessTools.Method(typeof(TooltipHeroIconController), "GetHeroIcon");
+        private static readonly System.Reflection.FieldInfo PreviewFrames =
+            AccessTools.Field(typeof(CardPreviewBase), "_cardTierFrameSO");
 
         internal static IEnumerator Load(string output, Action<string> warn)
         {
@@ -154,6 +157,7 @@ namespace BazzarSpectate
             var wait = new WaitForSecondsRealtime(.35f);
             string request = Path.Combine(output, "portraits.json");
             DateTime handled = default;
+            bool loadedDecorations = false;
             while (Directory.Exists(output))
             {
                 yield return wait;
@@ -185,7 +189,75 @@ namespace BazzarSpectate
                     if (template == null || string.IsNullOrWhiteSpace(template.ArtKey)) continue;
                     yield return LoadPortrait(template.ArtKey, file, template.Type == ECardType.Skill, warn);
                 }
+                if (!loadedDecorations && Directory.Exists(output))
+                {
+                    loadedDecorations = true;
+                    SaveHealthArt(output, warn);
+                    yield return LoadItemFrames(output, warn);
+                }
             }
+        }
+
+        private static IEnumerator LoadItemFrames(string output, Action<string> warn)
+        {
+            var loader = Resources.FindObjectsOfTypeAll<AssetLoader>().FirstOrDefault();
+            if (!loader) yield break;
+            string[] sizes = { "Small", "Medium", "Large" };
+            for (int size = 0; size < sizes.Length; ++size)
+            {
+                var field = AccessTools.Field(typeof(AssetLoader), sizes[size] + "CardUIAssetRef");
+                if (!(field?.GetValue(loader) is AssetReference reference) || !reference.RuntimeKeyIsValid()) continue;
+                var preview = Addressables.LoadAssetAsync<GameObject>(reference.RuntimeKey);
+                try
+                {
+                    yield return preview;
+                    if (preview.Status != AsyncOperationStatus.Succeeded) continue;
+                    var card = preview.Result.GetComponentInChildren<CardPreviewBase>(true);
+                    if (!card || !(PreviewFrames?.GetValue(card) is CardTierFrameSO frames)) continue;
+                    for (int tier = 0; tier < 5; ++tier)
+                    {
+                        var rarity = frames.GetAssetReferenceByRarity((ETier)tier);
+                        if (rarity == null || !rarity.RuntimeKeyIsValid()) continue;
+                        var frame = Addressables.LoadAssetAsync<GameObject>(rarity.RuntimeKey);
+                        try
+                        {
+                            yield return frame;
+                            if (frame.Status != AsyncOperationStatus.Succeeded) continue;
+                            var images = frame.Result.GetComponentsInChildren<Image>(true);
+                            var face = images.Select(image => image.sprite).FirstOrDefault(sprite =>
+                                sprite && sprite.name.StartsWith("Card_Frame_", StringComparison.OrdinalIgnoreCase));
+                            if (!face && images.Length == 1) face = images[0].sprite;
+                            if (face) SavePortrait(face, Path.Combine(output, $"item-frame-{size + 1}-{tier}.png"), warn);
+                        }
+                        finally { Addressables.Release(frame); }
+                        yield return null;
+                    }
+                }
+                finally { Addressables.Release(preview); }
+            }
+        }
+
+        private static void SaveHealthArt(string output, Action<string> warn)
+        {
+            // The game colors its neutral fill texture in the health-bar material.
+            var healthGreen = new Color32(73, 199, 57, 255);
+            var pieces = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["HealthBar_TUI"] = "health-fill",
+                ["HealthBar_End_TUI"] = "health-end",
+                ["HealthBar_Gloss_TUI"] = "health-gloss"
+            };
+            foreach (var sprite in Resources.FindObjectsOfTypeAll<Sprite>())
+                if (sprite && pieces.TryGetValue(sprite.name, out var key))
+                    SavePortrait(sprite, Path.Combine(output, key + ".png"), warn,
+                        tint: key == "health-fill" ? (Color32?)healthGreen : null);
+            foreach (var texture in Resources.FindObjectsOfTypeAll<Texture2D>())
+                if (texture && pieces.TryGetValue(texture.name, out var key))
+                {
+                    var file = Path.Combine(output, key + ".png");
+                    if (!File.Exists(file)) SavePortrait(texture, file, warn,
+                        tint: key == "health-fill" ? (Color32?)healthGreen : null);
+                }
         }
 
         private static IEnumerator LoadPortrait(string artKey, string file, bool skill, Action<string> warn)
@@ -223,10 +295,12 @@ namespace BazzarSpectate
             }
         }
 
-        private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false, bool round = false)
+        private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false,
+            bool round = false, Color32? tint = null)
         {
             try
             {
+                if (File.Exists(file)) return;
                 Texture texture;
                 Rect crop;
                 if (art is Sprite sprite && (!sprite.packed || sprite.packingRotation == SpritePackingRotation.None))
@@ -246,7 +320,7 @@ namespace BazzarSpectate
                     float side = Mathf.Min(crop.width, crop.height);
                     crop = new Rect(crop.center - Vector2.one * (side / 2f), Vector2.one * side);
                 }
-                var png = PreviewPixels(texture, crop, round ? 144 : 580, opaque, round);
+                var png = PreviewPixels(texture, crop, round ? 144 : 580, opaque, round, tint);
                 if (!Directory.Exists(Path.GetDirectoryName(file))) return;
                 File.WriteAllBytes(file + ".tmp", png);
                 File.Move(file + ".tmp", file);
@@ -254,7 +328,8 @@ namespace BazzarSpectate
             catch (Exception error) { warn(Path.GetFileName(file) + ": " + error.Message); }
         }
 
-        private static byte[] PreviewPixels(Texture texture, Rect rect, int maxSize = 96, bool opaque = false, bool round = false)
+        private static byte[] PreviewPixels(Texture texture, Rect rect, int maxSize = 96, bool opaque = false,
+            bool round = false, Color32? tint = null)
         {
             float ratio = Mathf.Min(1, (float)maxSize / Mathf.Max(rect.width, rect.height));
             int width = Mathf.Max(1, Mathf.RoundToInt(rect.width * ratio));
@@ -269,6 +344,18 @@ namespace BazzarSpectate
                 RenderTexture.active = render;
                 image = new Texture2D(width, height, opaque ? TextureFormat.RGB24 : TextureFormat.RGBA32, false);
                 image.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
+                if (tint.HasValue)
+                {
+                    var color = tint.Value;
+                    var pixels = image.GetPixels32();
+                    for (int i = 0; i < pixels.Length; ++i)
+                    {
+                        pixels[i].r = (byte)(pixels[i].r * color.r / 255);
+                        pixels[i].g = (byte)(pixels[i].g * color.g / 255);
+                        pixels[i].b = (byte)(pixels[i].b * color.b / 255);
+                    }
+                    image.SetPixels32(pixels);
+                }
                 if (round)
                 {
                     var colors = image.GetPixels32();

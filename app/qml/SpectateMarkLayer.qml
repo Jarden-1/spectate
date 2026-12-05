@@ -300,15 +300,15 @@ Item {
         readonly property var items: lineup.filter(entry => entry && !entry.skill)
         readonly property var skills: lineup.filter(entry => entry?.skill)
         readonly property int slots: items.reduce((sum, item) => sum + cardSpan(item), 0)
-        readonly property var tierNames: ["青铜", "白银", "黄金", "钻石", "传说"]
         readonly property var tierColors: ["#db9467", "#c6d2e7", "#ffe079", "#95e8fa", "#ff9e62"]
         readonly property var rewards: [
-            { label: "金币", value: Number(encounter?.gold || 0), icon: "coins" },
+            { label: "金币", value: Number(encounter?.gold || 0), icon: overlay.cardArt["stat-coins"] ? "stat-coins" : "coins" },
             { label: "经验", value: Number(encounter?.experience || 0), icon: "xp" }
         ].filter(reward => reward.value > 0)
         property var selected: null
-        property var hovered: null
-        readonly property var detail: hovered || selected
+        property Item hoveredTile: null
+        property Item focusedTile: null
+        readonly property Item inspectedTile: hoveredTile || focusedTile
         function cardSpan(item) { return Math.max(1, Math.min(3, Number(item?.span) || 1)) }
         function portrait(id) {
             return typeof id === "string" && /^[a-f0-9]{32}$/.test(id) ? overlay.cardArt["card/" + id] || "" : ""
@@ -325,7 +325,8 @@ Item {
         onClosed: {
             encounter = null
             selected = null
-            hovered = null
+            hoveredTile = null
+            focusedTile = null
         }
         background: Rectangle {
             radius: 11
@@ -466,21 +467,64 @@ Item {
                                 GradientStop { position: 0; color: "#375b36" }
                                 GradientStop { position: 1; color: "#203c26" }
                             }
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                source: overlay.cardArt["health-fill"] || ""
+                            }
+                            Image {
+                                anchors.fill: parent
+                                anchors.margins: 1
+                                source: overlay.cardArt["health-gloss"] || ""
+                                opacity: .16
+                            }
+                            Repeater {
+                                model: 2
+                                delegate: Image {
+                                    required property int index
+                                    anchors.top: parent.top
+                                    anchors.bottom: parent.bottom
+                                    x: index === 0 ? 0 : parent.width - width
+                                    width: 17
+                                    mirror: index === 1
+                                    source: overlay.cardArt["health-end"] || ""
+                                }
+                            }
                             Label {
                                 anchors.centerIn: parent
                                 text: parent.visible ? "生命值  " + Number(monsterBoard.encounter.health) : ""
                                 color: "#e6f1c6"
                                 font.bold: true
+                                style: Text.Outline
+                                styleColor: "#18271b"
                             }
                         }
-                        Flow {
+                        Item {
+                            id: skillTiles
+                            objectName: "monsterSkills"
                             Layout.fillWidth: true
-                            Layout.preferredHeight: implicitHeight
+                            Layout.preferredHeight: skillRows.implicitHeight
                             visible: monsterBoard.skills.length > 0
-                            spacing: 9
-                            Repeater {
-                                model: monsterBoard.skills
-                                delegate: MonsterTile { width: 54; height: 54 }
+                            readonly property int perRow: Math.max(1, Math.floor((width + skillRows.spacing) / (54 + skillRows.spacing)))
+                            Column {
+                                id: skillRows
+                                width: parent.width
+                                spacing: 8
+                                Repeater {
+                                    model: Math.ceil(monsterBoard.skills.length / skillTiles.perRow)
+                                    delegate: Row {
+                                        id: skillRow
+                                        objectName: "monsterSkillRow"
+                                        required property int index
+                                        readonly property int first: index * skillTiles.perRow
+                                        anchors.horizontalCenter: parent.horizontalCenter
+                                        spacing: skillRows.spacing
+                                        Repeater {
+                                            model: monsterBoard.skills.slice(skillRow.first, skillRow.first + skillTiles.perRow)
+                                            delegate: MonsterTile { width: 54; height: 54 }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -499,7 +543,8 @@ Item {
                     ScrollBar.horizontal: ScrollBar { policy: itemStrip.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                     Row {
                         id: itemTiles
-                        readonly property real slot: Math.max(42, (itemStrip.width - Math.max(0, monsterBoard.items.length - 1) * spacing) / Math.max(1, monsterBoard.slots))
+                        readonly property real slot: Math.max(42, Math.min(itemStrip.height / 2,
+                            (itemStrip.width - Math.max(0, monsterBoard.items.length - 1) * spacing) / Math.max(1, monsterBoard.slots)))
                         spacing: 5
                         Repeater {
                             model: monsterBoard.items
@@ -513,10 +558,10 @@ Item {
                 ColumnLayout {
                     Layout.fillWidth: true
                     spacing: 2
-                    visible: !!monsterBoard.detail
+                    visible: !!monsterBoard.selected && !monsterBoard.inspectedTile
                     Label {
                         Layout.fillWidth: true
-                        text: String(monsterBoard.detail?.name ?? "").slice(0, 100)
+                        text: String(monsterBoard.selected?.name ?? "").slice(0, 100)
                         visible: !!text.length
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
@@ -525,7 +570,7 @@ Item {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: cardNote.lines(monsterBoard.detail?.details).slice(0, 8)
+                        text: cardNote.lines(monsterBoard.selected?.details).slice(0, 8)
                             .map(line => cardNote.nativeEffect(line)).join("<br>")
                         visible: !!text.length
                         textFormat: Text.RichText
@@ -541,17 +586,23 @@ Item {
         id: tile
         required property var modelData
         readonly property bool skill: modelData?.skill === true
-        readonly property string quality: monsterBoard.tierNames[modelData?.tier] ?? ""
+        objectName: skill ? "monsterSkillTile" : "monsterItemTile"
+        readonly property bool hasTier: monsterBoard.tierColors[modelData?.tier] !== undefined
         readonly property color rim: monsterBoard.tierColors[modelData?.tier] ?? "#b79261"
         text: String(modelData?.name ?? "").slice(0, 100)
-        Accessible.name: [text, quality].filter(Boolean).join("，")
+        Accessible.name: text
         hoverEnabled: true
         onHoveredChanged: {
-            if (hovered) monsterBoard.hovered = modelData
-            else if (monsterBoard.hovered === modelData) monsterBoard.hovered = null
+            if (hovered) monsterBoard.hoveredTile = tile
+            else if (monsterBoard.hoveredTile === tile) monsterBoard.hoveredTile = null
+        }
+        onVisualFocusChanged: {
+            if (visualFocus) monsterBoard.focusedTile = tile
+            else if (monsterBoard.focusedTile === tile) monsterBoard.focusedTile = null
         }
         onClicked: monsterBoard.selected = modelData
         background: Rectangle {
+            visible: nativeFrame.status !== Image.Ready
             radius: tile.skill ? width / 2 : 5
             border.color: tile.hovered || tile.activeFocus ? Qt.lighter(tile.rim, 1.2) : tile.rim
             border.width: tile.hovered || tile.activeFocus ? 2 : 1
@@ -578,6 +629,21 @@ Item {
                 asynchronous: true
                 clip: true
             }
+            Image {
+                id: nativeFrame
+                anchors.fill: parent
+                source: tile.skill || !tile.hasTier ? "" : overlay.cardArt[
+                    "item-frame-" + monsterBoard.cardSpan(tile.modelData) + "-" + tile.modelData.tier] || ""
+                asynchronous: true
+            }
+            Rectangle {
+                anchors.fill: parent
+                radius: tile.skill ? width / 2 : 4
+                color: "transparent"
+                border.color: "#fff1bc"
+                border.width: 1
+                visible: nativeFrame.status === Image.Ready && (tile.hovered || tile.activeFocus)
+            }
             Label {
                 anchors.fill: parent
                 anchors.margins: 5
@@ -592,64 +658,61 @@ Item {
                 maximumLineCount: tile.skill ? 2 : 4
                 font.pixelSize: tile.skill ? 10 : 12
             }
-            Label {
-                anchors.right: parent.right
-                anchors.bottom: parent.bottom
-                anchors.margins: 7
-                visible: !tile.skill && tile.quality.length > 0
-                text: tile.quality
-                leftPadding: 3
-                rightPadding: 3
-                topPadding: 1
-                bottomPadding: 1
-                font.pixelSize: 10
-                font.bold: true
-                color: tile.rim
-                background: Rectangle { color: "#ed171210"; radius: 2; border.color: Qt.darker(tile.rim, 1.7) }
-            }
         }
     }
 
     Item {
         id: cardNote
         objectName: "spectateCardNote"
-        visible: overlay.canInspect && !overlay.drawing && !monsterBoard.visible && !!overlay.inspectedCard
-        readonly property var card: overlay.inspectedCard
-        readonly property string cardId: card?.id || ""
+        parent: monsterBoard.visible ? Overlay.overlay : overlay
+        z: monsterBoard.visible ? 10 : 0
+        readonly property Item boardTile: monsterBoard.visible ? monsterBoard.inspectedTile : null
+        readonly property var card: monsterBoard.visible ? boardTile?.modelData : overlay.inspectedCard
+        visible: !overlay.drawing && !!card && (monsterBoard.visible || overlay.canInspect)
+        readonly property string cardId: card?.id || card?.artId || ""
         // CardData.Tier is ETier: Bronze is 0 and Legendary is 4.
         readonly property int tier: card?.tier ?? 0
         readonly property color rim: ["#bb7c45", "#bac7df", "#f7c36a", "#97d8ed", "#f0864d"][tier] ?? "#a5784c"
         readonly property color glint: tier === 3 ? "#e8f8ff" : tier === 4 ? "#ffe29c" : Qt.lighter(rim, 1.28)
         readonly property color rimShade: tier === 4 ? "#a23928" : Qt.darker(rim, 2.25)
-        readonly property var upgrades: Array.isArray(card?.upgrades) ? card.upgrades.slice(0, 6) : []
-        readonly property var enchants: Array.isArray(card?.enchantments) ? card.enchantments.slice(0, 24) : []
-        readonly property bool isItem: !card?.kind || card.kind === "item"
+        readonly property var upgrades: list(card?.upgrades, 6)
+        readonly property var enchants: list(card?.enchantments, 24)
+        readonly property bool isItem: !card?.skill && (!card?.kind || card.kind === "item")
         readonly property bool isMonster: card?.kind === "monster"
-        readonly property bool showEnchants: isItem && overlay.inspectEnchants
+        readonly property bool showEnchants: isItem && overlay.inspectEnchants && (!boardTile || enchants.length > 0)
         readonly property var activeLines: lines(card?.active)
         readonly property var passiveLines: lines(card?.passive)
         readonly property var legacyLines: !activeLines.length && !passiveLines.length ? lines(card?.details) : []
         readonly property string cooldown: typeof card?.cooldown === "string" ? card.cooldown.slice(0, 10) : ""
         readonly property string clockArt: artSource("clock-" + tier) || artSource("clock-face")
-        readonly property var chips: [card?.size].concat(Array.isArray(card?.types) ? card.types.slice(0, 6) : [])
+        readonly property var chips: [card?.size].concat(list(card?.types, 6))
             .filter(label => typeof label === "string" && label.length > 0)
-        readonly property string heroes: (Array.isArray(card?.heroes) ? card.heroes.slice(0, 4) : [])
+        readonly property string heroes: list(card?.heroes, 4)
             .filter(label => typeof label === "string" && label.length > 0).join(" / ").slice(0, 70)
-        readonly property string heroArt: Array.isArray(card?.heroKeys) && card.heroKeys.length === 1 &&
-            typeof card.heroKeys[0] === "string" ? heroSource(card.heroKeys[0]) : ""
+        readonly property var heroKeys: list(card?.heroKeys, 4)
+        readonly property string heroArt: heroKeys.length === 1 && typeof heroKeys[0] === "string" ? heroSource(heroKeys[0]) : ""
         readonly property real scrollLimit: Math.max(0, note.implicitHeight + 24 - height)
         property real scrollOffset: 0
         onCardIdChanged: scrollOffset = 0
+        onBoardTileChanged: scrollOffset = 0
         onShowEnchantsChanged: scrollOffset = 0
         onScrollLimitChanged: scrollOffset = Math.min(scrollLimit, scrollOffset)
-        readonly property real cardLeft: overlay.videoRect.x + (card?.rect[0] ?? 0) * overlay.videoRect.width
-        readonly property real cardRight: cardLeft + (card?.rect[2] ?? 0) * overlay.videoRect.width
-        readonly property real cardTop: overlay.videoRect.y + (card?.rect[1] ?? 0) * overlay.videoRect.height
-        width: Math.min(396, Math.max(1, overlay.width - 16))
-        height: Math.min(note.implicitHeight + 24, Math.max(1, overlay.height - 16))
-        x: Math.max(8, Math.min(overlay.width - width - 8,
-            cardRight + width + 16 < overlay.width ? cardRight + 12 : cardLeft - width - 12))
-        y: Math.max(8, Math.min(overlay.height - height - 8, cardTop))
+        readonly property rect targetRect: boardTile ? boardTile.mapToItem(parent, 0, 0, boardTile.width, boardTile.height) : Qt.rect(
+            overlay.videoRect.x + (card?.rect?.[0] ?? 0) * overlay.videoRect.width,
+            overlay.videoRect.y + (card?.rect?.[1] ?? 0) * overlay.videoRect.height,
+            (card?.rect?.[2] ?? 0) * overlay.videoRect.width, (card?.rect?.[3] ?? 0) * overlay.videoRect.height)
+        readonly property real viewWidth: parent?.width ?? overlay.width
+        readonly property real viewHeight: parent?.height ?? overlay.height
+        readonly property real targetRight: targetRect.x + targetRect.width
+        readonly property bool fitsRight: targetRight + width + 20 <= viewWidth
+        readonly property bool fitsLeft: targetRect.x - width - 20 >= 0
+        width: Math.min(396, Math.max(1, viewWidth - 16))
+        height: Math.min(note.implicitHeight + 24, Math.max(1, viewHeight - 16))
+        x: Math.max(8, Math.min(viewWidth - width - 8,
+            fitsRight ? targetRight + 12 : fitsLeft ? targetRect.x - width - 12 : targetRect.x))
+        y: Math.max(8, Math.min(viewHeight - height - 8, boardTile && !fitsRight && !fitsLeft
+            ? (targetRect.y >= height + 20 ? targetRect.y - height - 12 : targetRect.y + targetRect.height + 12)
+            : targetRect.y))
         clip: true
 
         function outline(inset) {
@@ -675,6 +738,11 @@ Item {
 
         function lines(value) {
             return typeof value === "string" ? value.slice(0, 4400).split(/\n+/).filter(line => line.trim().length) : []
+        }
+
+        function list(value, limit) {
+            return value && typeof value === "object" && Number.isSafeInteger(value.length)
+                ? Array.prototype.slice.call(value, 0, limit) : []
         }
 
         function artSource(key) {
@@ -876,20 +944,35 @@ Item {
                         visible: status === Image.Ready
                         fillMode: Image.PreserveAspectFit
                     }
-                    Column {
+                    Item {
+                        id: clockDial
+                        readonly property real diskSize: clockFace.visible ? Math.min(clockFace.paintedWidth, clockFace.paintedHeight)
+                            : cooldownBadge.height
+                        width: diskSize
+                        height: diskSize
                         anchors.centerIn: parent
-                        anchors.horizontalCenterOffset: clockFace.visible && clockFace.sourceSize.width > clockFace.sourceSize.height * 1.07 ? -6 : 0
-                        spacing: -1
+                        anchors.horizontalCenterOffset: clockFace.visible ? (diskSize - clockFace.paintedWidth) / 2 : 0
                         Text {
-                            anchors.horizontalCenter: parent.horizontalCenter
+                            objectName: "cooldownNumber"
+                            width: parent.width
+                            y: parent.height * .43 - height / 2
+                            horizontalAlignment: Text.AlignHCenter
                             text: cardNote.cooldown
                             color: "#fff9ee"
                             style: Text.Outline
                             styleColor: "#120e0a"
-                            font.pixelSize: 24
+                            font.pixelSize: text.length > 4 ? 19 : 24
                             font.bold: true
                         }
-                        Text { anchors.horizontalCenter: parent.horizontalCenter; text: "秒"; color: "#edb46d"; font.pixelSize: 11; font.bold: true }
+                        Text {
+                            width: parent.width
+                            y: parent.height * .71 - height / 2
+                            horizontalAlignment: Text.AlignHCenter
+                            text: "秒"
+                            color: "#edb46d"
+                            font.pixelSize: 11
+                            font.bold: true
+                        }
                     }
                 }
                 Column {

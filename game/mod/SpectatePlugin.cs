@@ -218,6 +218,13 @@ namespace BazzarSpectate
                 {
                     foreach (var card in snapshot.cards) card.enchantments = null;
                     payload = JsonConvert.SerializeObject(snapshot);
+                    if (Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes)
+                    {
+                        foreach (var card in snapshot.cards)
+                            if (card.lineup != null)
+                                foreach (var member in card.lineup) member.active = member.passive = null;
+                        payload = JsonConvert.SerializeObject(snapshot);
+                    }
                     for (int index = snapshot.cards.Length - 1; index >= 0 && Encoding.UTF8.GetByteCount(payload) > maxSnapshotBytes; --index)
                     {
                         var card = snapshot.cards[index];

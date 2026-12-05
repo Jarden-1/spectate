@@ -12,6 +12,7 @@ using BazaarGameClient.Domain.Tooltips;
 using BazaarGameShared.Domain.Cards;
 using BazaarGameShared.Domain.Cards.Encounter.Combat;
 using BazaarGameShared.Domain.Cards.Interfaces;
+using BazaarGameShared.Domain.Cards.Item;
 using BazaarGameShared.Domain.Core.Types;
 using BazaarGameShared.Domain.Values;
 using Newtonsoft.Json;
@@ -77,6 +78,10 @@ namespace BazzarSpectate
         {
             public string name, details, artId;
             public int tier, span;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string subtitle, active, passive, size, cooldown;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string[] types, heroes, heroKeys;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
             public bool skill;
         }
@@ -259,46 +264,57 @@ namespace BazzarSpectate
             void Add(TCardInstance instance, bool skill)
             {
                 var template = catalog.GetCardById(instance.TemplateId);
-                var title = template?.Localization?.Title;
-                string name = Plain(title?.Text, 100);
-                string details = "";
+                if (template == null) return;
+                var face = new MonsterCard
+                {
+                    name = Plain(template.Localization?.Title?.Text, 100), details = "",
+                    artId = instance.TemplateId.ToString("N"), tier = Mathf.Clamp((int)instance.Tier, 0, 5),
+                    span = template.Size == ECardSize.Large ? 3 : template.Size == ECardSize.Medium ? 2 : 1, skill = skill
+                };
                 try
                 {
-                    var live = Data.GetCard(instance.InstanceId);
-                    if (template != null)
+                    var card = Data.GetCard(instance.InstanceId);
+                    if (card?.Template == null)
                     {
-                        Card card = live;
-                        if (card?.Template == null)
-                        {
-                            card = skill ? (Card)new SkillCard() : new ItemCard();
-                            card.Type = template.Type;
-                            card.Template = template;
-                            card.TemplateId = instance.TemplateId;
-                            card.Tier = instance.Tier;
-                        }
-                        var tooltipData = new CardTooltipData(card, template);
-                        var translated = Plain(tooltipData.GetTitle(), 100);
-                        if (translated.Length > 0) name = translated;
-                        bool fromPreview = !ReferenceEquals(card, live);
-                        if (fromPreview && instance.Attributes != null)
-                        {
-                            card.Attributes = TheBazaar.CardExtensions.BuildAttributeDictionaryForTier(card, template, instance.Tier);
-                            foreach (var attribute in instance.Attributes)
-                                card.Attributes[attribute.Key] = attribute.Value;
-                            tooltipData = new CardTooltipData(card, template);
-                        }
-                        if (!fromPreview || instance.Attributes?.Count > 0)
-                        {
-                            var effects = ReadEffects(tooltipData);
-                            details = string.Join("\n", effects.active.Concat(effects.passive));
-                            if (details.Length > 440) details = Plain(details, 220);
-                        }
+                        // Match CardPreviewBase: seed starting-tier attributes, then apply the
+                        // encounter card's tier and enchantment on a local copy.
+                        card = DTOUtils.CreateCard(instance.TemplateId.ToString(), template.Type);
+                        card.Template = template;
+                        card.Size = template.Size;
+                        card.Tags = template.Tags;
+                        card.Attributes = instance.Attributes == null ? new Dictionary<ECardAttributeType, int>()
+                            : new Dictionary<ECardAttributeType, int>(instance.Attributes);
+                        if (template is IHasTierData tierData)
+                            foreach (var stage in tierData.Tiers.Where(stage => stage.Key <= template.StartingTier).OrderBy(stage => stage.Key))
+                                foreach (var attribute in stage.Value.Attributes) card.Attributes[attribute.Key] = attribute.Value;
+                        card.Tier = instance.Tier;
+                        var attributes = TheBazaar.CardExtensions.BuildAttributeDictionaryForTier(card, template, instance.Tier);
+                        if (card is ItemCard item && template is TCardItem itemTemplate && instance is TCardInstanceItem encounterItem)
+                            TheBazaar.CardExtensions.ApplyPreviewEnchantment(itemTemplate, item, attributes, encounterItem.EnchantmentType);
+                        card.Attributes = attributes;
                     }
+                    var tooltipData = new CardTooltipData(card, template);
+                    var translated = Plain(tooltipData.GetTitle(), 100);
+                    if (translated.Length > 0 && translated != face.name)
+                    {
+                        if (face.name.Length > 0) face.subtitle = face.name;
+                        face.name = translated;
+                    }
+                    face.heroKeys = template.Heroes?.Select(hero => hero.ToString()).Take(4).ToArray();
+                    face.heroes = face.heroKeys?.Select(Localize).Where(label => label.Length > 0).ToArray();
+                    if (!skill)
+                    {
+                        face.size = Localize(template.Size.ToString());
+                        face.types = template.Tags?.Select(tag => Localize(tag.ToString())).Where(label => label.Length > 0).Take(6).ToArray();
+                        face.cooldown = FormatCooldown(tooltipData.GetCurrentAttributeValue(ECardAttributeType.CooldownMax));
+                    }
+                    var effects = ReadEffects(tooltipData);
+                    face.active = MonsterEffectBlock(effects.active);
+                    face.passive = MonsterEffectBlock(effects.passive);
+                    face.details = Plain(string.Join("\n", effects.active.Concat(effects.passive)), 180);
                 }
-                catch (Exception) { /* A not-yet-instantiated card still has a localized name and tier. */ }
-                if (name.Length > 0) lineup.Add(new MonsterCard { name = name, details = details,
-                    artId = instance.TemplateId.ToString("N"), tier = Mathf.Clamp((int)instance.Tier, 0, 5),
-                    span = template?.Size == ECardSize.Large ? 3 : template?.Size == ECardSize.Medium ? 2 : 1, skill = skill });
+                catch (Exception) { /* The lineup can still display the known card art and tier. */ }
+                if (face.name.Length > 0) lineup.Add(face);
             }
             if (player.Hand?.Items != null) foreach (var item in player.Hand.Items.Take(10)) Add(item, false);
             if (player.Skills != null) foreach (var skill in player.Skills.Take(10)) Add(skill, true);
@@ -307,6 +323,13 @@ namespace BazzarSpectate
                 entry.lineup = lineup.ToArray();
                 MonsterLineups.Add(tooltip.CardInstance, entry.lineup);
             }
+        }
+
+        private static string MonsterEffectBlock(string[] lines)
+        {
+            if (lines.Length == 0) return null;
+            var block = string.Join("\n", lines.Take(6));
+            return block.Length <= 460 ? block : Plain(block, 460);
         }
 
         private static Effects ReadEffects(CardTooltipData tooltip)
