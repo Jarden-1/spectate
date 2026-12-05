@@ -49,7 +49,7 @@ if ($PublishHost) {
     foreach ($path in @('download', 'test-update/manifest.txt', "files/$archive")) {
         $name = ($path -split '/')[-1]
         $timeout = if ($name -eq $archive) { 300 } else { 20 }
-        Invoke-WebRequest -Uri "$base/${path}?release=$Version" -OutFile (Join-Path $public $name) -TimeoutSec $timeout
+        Invoke-WebRequest -Uri "$base/${path}?release=$Version" -OutFile (Join-Path $public $name) -TimeoutSec $timeout -NoProxy
     }
     if (!(Get-Content -LiteralPath "$public/download" -Raw).Contains('<span class="version">' + $Version + '</span>') -or
         (Get-FileHash -LiteralPath "$public/manifest.txt").Hash -ne (Get-FileHash -LiteralPath "$channel/manifest.txt").Hash -or
