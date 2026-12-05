@@ -1,4 +1,5 @@
 using BepInEx;
+using Newtonsoft.Json;
 using System;
 using System.Diagnostics;
 using System.Globalization;
@@ -36,6 +37,7 @@ namespace BazzarSpectate
         private bool pointerOverViewerControls, forcedBackgroundUpdates;
         private float nextLaserFrame, nextCards;
         private bool cardReadFailed;
+        private int lastVisibleCardCount = -1;
         private Device[] menuDevices;
         private string selectedDevice;
         private Vector2 deviceScroll;
@@ -85,7 +87,7 @@ namespace BazzarSpectate
             public bool settingsOpen, settingsProtected, updateAvailable;
             public bool laserActive, laserAvailable;
             public uint companionPid;
-            public string laserKey = "Alt";
+            public int[] laserKeys = new[] { 0x12 };
             public string updateMessage = "";
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
@@ -205,9 +207,8 @@ namespace BazzarSpectate
             }
             if (state.laserAvailable && gameFocused && state.companionPid != 0)
             {
-                int key = state.laserKey.Length == 2 && state.laserKey[0] == 'F'
-                    ? 0x70 + state.laserKey[1] - '1' : 0x12;
-                if ((GetAsyncKeyState(key) & 0x8000) != 0)
+                if (state.laserKeys != null && state.laserKeys.Length > 0 &&
+                    Array.TrueForAll(state.laserKeys, key => (GetAsyncKeyState(key) & 0x8000) != 0))
                     AllowSetForegroundWindow(state.companionPid);
             }
             if (state.joined && !Application.runInBackground)
@@ -216,7 +217,7 @@ namespace BazzarSpectate
                 forcedBackgroundUpdates = true;
             }
             else if (!state.joined) RestoreBackgroundUpdates();
-            if (state.hosting && (gameFocused || state.laserActive) && now >= nextCards)
+            if (state.hosting && now >= nextCards)
             {
                 nextCards = now + .35f;
                 PublishVisibleCards();
@@ -270,7 +271,16 @@ namespace BazzarSpectate
         private void PublishVisibleCards()
         {
             if (cardReadFailed) return;
-            try { Send("visibleCards", JsonUtility.ToJson(VisibleCards.Read())); }
+            try
+            {
+                var snapshot = VisibleCards.Read();
+                if (snapshot.cards.Length != lastVisibleCardCount)
+                {
+                    lastVisibleCardCount = snapshot.cards.Length;
+                    Logger.LogInfo("Spectate visible cards: " + lastVisibleCardCount);
+                }
+                Send("visibleCards", JsonConvert.SerializeObject(snapshot));
+            }
             catch (Exception error)
             {
                 cardReadFailed = true;
@@ -1190,6 +1200,7 @@ namespace BazzarSpectate
         private void StopLocal()
         {
             RestoreBackgroundUpdates();
+            lastVisibleCardCount = -1;
             companion?.Dispose();
             companion = null;
             video?.Dispose();
