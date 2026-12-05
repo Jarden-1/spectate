@@ -1,6 +1,20 @@
 # Bazaar Spectate 开发规范
 
-2026 年 12 月 5 日整理，组件和发布入口更新至 `0.3.0-dev.31`。历史反馈及实际验收见 [问题记录](SPECTATE-ISSUES.md)，结构变更和未完成的验证见 [项目审查报告](SPECTATE-CODE-REVIEW.md)。
+2026 年 12 月 5 日核对，代码和发布入口以 `0.3.0-dev.32` 对应的仓库实现为基线。历史反馈及实际验收见 [问题记录](SPECTATE-ISSUES.md)，结构变更和未完成的验证见 [项目审查报告](SPECTATE-CODE-REVIEW.md)。
+
+规范采用 Google 的小改动与代码评审实践、VS Code 的源码分层实践，以及 Kubernetes 的模块评审责任和分层测试实践。涉及 Spectate 的角色、协议、运行平台和发版行为，以对应实现、项目设计和问题验收记录为依据。
+
+## 如何使用这本手册
+
+日常修改先查第 2 节的目录和编码要求，再按第 5 节选择验证。跨模块、协议、配置迁移或安装更新先写设计记录。发布按第 6 节核对实际产物。已有实现由 [设计文档](SPECTATE-DESIGN.md) 和 [文件地图](SPECTATE-FILE-MAP.md) 描述，协议细节以 [协议说明](SPECTATE-WIRE.md) 为入口。
+
+项目规则由不同证据落实。C++ 格式和已有自动回归以 [CI 配置](../.github/workflows/ci.yml) 为准。依赖方向、状态归属和兼容性由代码评审确认。Windows 游戏内窗口行为和双机媒体链路由实机验证确认。选择适用检查时，在 PR 里写出对应命令和结果。
+
+### 随代码更新手册
+
+每次修改代码后，通过 [项目审查 skill](../.agents/skills/spectate-review/SKILL.md) 判断是否需要维护本手册。新增可复用组件、改变模块职责或入口、变更协议和兼容约定、调整 CI 命令或发布路径，都会影响后续开发者的选择，应同步更新对应章节。只修实现细节、文字或测试数据时，审查结论写明判断即可。
+
+可复用组件写清文件入口、职责、典型调用点、属性或信号约定、适用角色及适用边界。已有多个实际调用者，或新组件被明确设计为同一类场景的公共入口时，再纳入复用指南。当前例子是 `SpectateRoomRequest.qml`，房间会话用于管理请求生命周期，复用时仍由会话处理房间状态和业务结果。文件清单、协议字段和单次验收结论分别维护在 [文件地图](SPECTATE-FILE-MAP.md)、[协议说明](SPECTATE-WIRE.md) 和 [问题记录](SPECTATE-ISSUES.md)，手册引用这些入口。
 
 ## 1. 从反馈到合并
 
@@ -9,6 +23,18 @@
 3. 开工前查同类组件、入口和历史修法。反馈有变化时记录被更新的验收条件，例如 SP-119 更新了 SP-113 的品质文字要求。
 4. 改完逐项填修复版本与证据。用「自动验证通过」「本机实机通过」「跨设备待复核」区分证据。完整状态见 [SP-106 和 SP-109](SPECTATE-ISSUES.md#L398)。
 5. 复核差异与相关结果后推送分支并合并到 `main`。涉及发行时按第 6 节核验。用户要求先讨论或只审查时，对应回合交付讨论或文档。
+
+### 设计记录与变更拆分
+
+改动公共接口、跨进程协议、模块依赖方向、安装事务，或者改变房主与观众的状态语义时，在动手前把设计写进关联问题或 PR。要长期维护的决定同步到设计文档或协议说明。记录应能回答以下问题。
+
+1. 当前行为是什么，用户遇到了什么问题，怎样判定修复完成。
+2. 哪个模块拥有状态，哪些入口读写它，是否能用现有接口完成。
+3. 旧插件、新 Qt、旧用户配置或旧服务端混用时能继续做什么，遇到不支持的行为怎么提示或回退。
+4. 网络超时、退出、重复请求、文件占用或中途重启时，哪个状态与版本应继续可用。
+5. 从哪一层补回归测试，发版后依据什么信号暂停发布或恢复。
+
+拆分时按可独立评审、可独立验证的目的划分。重命名、格式化和依赖升级单独提交。需要同时发布的协议生产者、消费端和契约夹具作为一组交付，或先提交兼容读取再开启新写入。每个中间提交都应能按该阶段声称的兼容范围构建和运行。
 
 ## 2. 代码分工与复用
 
@@ -23,10 +49,45 @@
 
 - 新界面先查房间内的 `RoomActions`、`RoomIcon`，以及共用的 `SpectatePlate`、`SpectateActionButton`、`SpectateSettingsPicker`、`SpectateChatBody` 和 `SpectateCardNote`。可复用的控件通过属性接数据、通过信号报告意图。只有职责和调用者的真实需求稳定后再提取组件。
 - 同一设置的标签、默认值、候选、上下界和状态转换维护在明确的归属处。录制参数在开始录制时从设置读取。旧用户自选配置按兼容逻辑处理。
-- 文件拆分按用户流程和生命周期。超过约 500 行或一个函数超过约 50 行时，审查新改动是否增加了独立职责。稳固的算法、测试和生成文件按职责判断。拆分时优先改善数据流、测试入口及修改影响范围。
+- 文件拆分按用户流程和生命周期。评审时检查是否新增独立职责、状态来源是否集中、改动能否局部验证。发现职责混杂或修改需要跨多个无关文件时，再据此调整边界。
 - 复用已经工作的输入校验、序列化、时钟及路径操作。跨语言共享约定用可比较的夹具或契约，避免靠逐版本人工抄字段。
 - C++ 遵循项目 [.clang-format](../.clang-format) 和 C++20；QML、C#、JavaScript／TypeScript 沿用各自目录的一致命名与缩进。代码评审针对本次修改的可读性，自动格式化限定在有实质变更的片段或独立整理提交。
 - 命名说明单位和状态，例如 `leaseMs`、`captureRect`、`displayedFrameTimestamp`。注释解释约束来源及原因，例如采集隔离、降级防护、帧裁切。可从代码直接读出的动作由命名表达。
+
+### 模块边界和修改入口
+
+| 改动 | 从哪里入手 | 依赖约定 |
+| --- | --- | --- |
+| 游戏菜单、原生卡牌、伴随进程 | [game/mod](../game/mod)、[game/bridge](../game/bridge)、[GameChannel](../app/src/game_channel.h) | 游戏插件与 Qt 通过 IPC 交换命令和状态。原生游戏对象留在插件内，跨进程传可序列化的数据。 |
+| 房间操作、请求和会话 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml)、[SpectateRoomSession.qml](../app/qml/SpectateRoomSession.qml)、[SpectateRoomRequest.qml](../app/qml/SpectateRoomRequest.qml)、[server/rooms](../server/rooms) | 界面发出用户操作，房间会话处理请求结果和成员状态，房间服务负责身份与权限判定。新增房间规则时先明确服务端权威状态，再处理界面反馈。 |
+| 媒体和平台能力 | [app](../app)、[client](../client)、[engine](../engine)、[libratcast](../libratcast)、[server](../server) | CMake 的主要依赖方向为 app 使用 client，client 使用 engine 和 libratcast，engine 使用 libratcast，媒体服务也使用 libratcast。游戏房间号、Qt 控件和 Unity 类型留在各自的业务层。 |
+| Windows 安装、测试更新和网站 | [game/installer](../game/installer)、[tools](../tools)、[website/spectate](../website/spectate)、[website/src](../website/src) | 安装器负责本机文件与进程，发布脚本生成发行产物，下载页消费发布信息。上游 React 站点和观战静态页分别验证。 |
+
+完整文件清单见 [文件地图](SPECTATE-FILE-MAP.md)。新增目标或依赖时，先对照各目录的 `CMakeLists.txt`，通过已有目标和公开接口接入。平台调用按现有平台目录或适配入口放置，避免把 Windows 假设带进跨平台实现。
+
+### 共同仓库与 Spectate 专项
+
+- 顶层 [CMakeLists.txt](../CMakeLists.txt) 控制 app、tests、bench 和 tools 等目标。[CMakePresets.json](../CMakePresets.json) 提供桌面、core、sanitizer 和 Android 配置。改默认值或新增目标时，核对选项关闭后哪些平台仍要构建。
+- [external/librats](../external/librats) 是由 [.gitmodules](../.gitmodules) 声明的依赖。更新 gitlink 时在提交说明里写出依赖版本、API 影响、授权及相关构建证据。
+- Windows 游戏内观战从 `game/mod`、`game/bridge` 进入 `app/src/spectate_window.cpp`。Qt 通用应用入口、媒体核心和跨平台打包仍与 ratcast 共用。改共享层时评估普通 ratcast 客户端、Spectate 伴随进程和服务端的已有调用者。
+
+### 各层的编码要求
+
+| 层 | 开发要求 | 评审关注 |
+| --- | --- | --- |
+| C++ / Qt | 使用现有 CMake 目标和项目的 C++20、clang-format 配置。把资源所有权体现在对象生命周期里，说明 QObject 的父对象或明确持有者。异步回调要能随所属对象或会话结束而失效，跨线程访问按对象的线程归属处理。 | 关闭窗口、切换房间、进程退出时，定时器、窗口句柄和回调能否安全收尾。 |
+| QML | 用属性表示可观察状态，用信号表达用户意图。请求生命周期沿用 `SpectateRoomRequest`，房间状态转换由会话层归并。界面派生状态随同一来源更新。 | 快速双击、加载中切页、超时后迟到响应、重复进房时，按钮和实际房间状态是否一致。 |
+| C# / Unity | 在现有 BepInEx、Roslyn 和游戏运行环境约束下开发。把与 Unity 对象无关的序列化、数值和安装判定留在可独立测试的实现里。按原有游戏生命周期注册和释放事件。 | 游戏对象不可用、切场景、插件重载时能否恢复。新增依赖是否能随现有安装包加载。 |
+| Node 房间服务 | 在 HTTP 边界校验输入与身份，在状态拥有者处统一执行容量、角色和租约规则。修改多步状态时明确每一步失败后可观察到的结果。 | 请求重放或并发时有无重复成员、错误授权或退出旧房间后继续收到旧状态。 |
+| 构建和发布脚本 | 使用项目现有入口和锁定依赖。传入路径按字面路径处理，外部命令失败时保留错误并终止相关步骤。复用已有版本和校验值生成逻辑。 | 重试会写哪些目标，失败后保留哪个可用版本，哪些产物来自同一次构建。 |
+
+新增依赖时在 PR 说明用途、现有实现为何无法满足、许可证和各发行目标的影响。第三方子模块调整单独说明来源和版本。新增持久化字段或公共接口时，同时说明缺省值、迁移和调用方影响。
+
+### 新增依赖时怎么判断
+
+- C++ 新头文件应能独立被包含，直接引入自己用到的类型声明。私有实现依赖放在实现文件或目标的私有链接集合。只有公开头文件或调用者需要的依赖才进入公开接口。
+- 若 QML 需要原生能力，从现有 Qt 对象或信号接口入手。媒体库对应用层提供媒体接口，业务规则和游戏类型由应用或插件适配。评审中说明新增 CMake 链接的方向和对 Windows 之外构建的影响。
+- 若发现必须调整当前边界，把调用者、替代放置位置、受影响平台和测试入口写入设计记录。规则能由目标声明或现有工具表达时，优先用代码和自动检查固化。
 
 ## 3. 交互与画面
 
@@ -35,6 +96,10 @@
 - 通话浮层的展开状态归用户，发言只刷新内容。聊天保留中央对话和左下快捷入口，检查输入、焦点、短消息宽度和收到新消息时的显示。[SP-008](SPECTATE-ISSUES.md#L14) · [SP-065](SPECTATE-ISSUES.md#L310)
 - 物品、技能、遭遇查阅共用提示卡及数据结构。品质主要用框和数值颜色，悬停直接展示适用的升阶数列，当前冷却保留真实精度。怪物阵容悬停保持卡面原框，支持 Esc 或点击外部关闭。血条填充裁在金饰内槽，技能行居中。[SP-099](SPECTATE-ISSUES.md#L391) · [SP-110～122](SPECTATE-ISSUES.md#L402)
 - 素材和效果优先使用可验证的游戏数据。核对来源、可用发行范围、缺失时的行为及没有 Bazaar++ 的设备。游戏内采集排除覆盖聊天、自拍和操作控件。需要核对截图时使用应用现有的本地面板截图方式。[SP-001、009](SPECTATE-ISSUES.md#L7) · [SP-106](SPECTATE-ISSUES.md#L398)
+
+### Windows 界面验收的顺序
+
+在受影响的角色下从游戏菜单打开，对照 [Windows 窗口入口](../app/src/spectate_window.cpp) 确认浮层附着。依次检查显示、鼠标和键盘操作、窗口失焦／切回、关闭后的焦点，以及房间状态是否还与服务端一致。采集排除在观众端确认实际共享画面，叠加层的本地截图用于查布局。快捷键、主题、减弱动效或混合 DPI 只有在影响这些行为时加入当前验收，分别记录实际设备和配置。
 
 ## 4. 接口、错误与兼容
 
@@ -47,7 +112,32 @@
 | 音视频 | 游戏本体 FPS、编码输出 FPS 和观众新帧 FPS 分开记录。房主单路上传、迟到的观众首帧、转发拥塞恢复和被移出后的停流是核心回归。 |
 | 增量与旧配置 | 明确已保存的视频参数、设备、快捷键、旧版本和空值。操作失败时保留可用的旧状态，重试路径带有结束条件。 |
 
+### 跨进程改动的验收
+
+- 修改游戏与 Qt 之间的消息时，沿发送端、IPC 适配层、消费端核对字段、字节限制和失败回退。卡牌快照从 [C# 编码](../game/mod/CardSnapshotWire.cs) 查到 [Qt IPC](../app/src/game_channel.h) 和 QML 消费入口。涉及双方共同解释的行为时，更新 [共享夹具](../app/tests/spectate-wire.json) 及相关 C#、C++、QML 测试。
+- 改房间 HTTP 状态时，检查服务端响应与 QML 的成功、拒绝、超时和退出路径。回归用例至少覆盖本次改变的权限或状态转换。
+- 改协议、配置字段或升级行为时，在 PR 写明旧版本读取新数据、新版本读取旧数据的预期，以及实际验证过的版本组合。
+
+### 混合版本与恢复矩阵
+
+| 链路 | 每次涉及兼容变更时列出的数据组合 | 保留的结果 |
+| --- | --- | --- |
+| Unity 与 Qt | 当前写端→当前读端，旧快照→当前读端，新增可选字段→旧读端。 | 旧字段和默认值保持预期。畸形快照保留最近有效状态，UTF-8 大小按最终载荷判断。 |
+| Qt 与房间服务 | 旧客户端与新服务，新客户端与旧服务，双方新版。只填受影响与项目拟支持的组合。 | 在 PR 写明允许、降级或明确拒绝的结果。保留退出、租约和成员权限的证据。 |
+| 安装器与更新器 | 干净目录、旧版应用新版、同版、已有新版、替换时文件占用。 | 阶段区分下载、替换和启动。防降级生效，替换失败保留旧安装，后续可重试。 |
+
+共享夹具通过只说明已覆盖的契约。记录旧版二进制或双机实测时，另外写出受测版本和部署顺序。现行兼容细节对照 [跨进程协议](SPECTATE-WIRE.md)、[安装事务](../game/installer/PluginInstall.cs) 和 [测试更新器](../game/installer/TestUpdater.cs)。
+
+### 状态、性能和诊断
+
+- 异步操作从发起时就确定所属会话，处理结果前确认它仍然有效。参考 `SpectateRoomRequest` 对当前请求对象的比对和取消逻辑。关闭房间、切换角色和重连时，逐项确认哪些状态随旧会话销毁，哪些用户偏好需要保留。
+- 持久化和跨进程变更按读者、写者、失败恢复三个方面验收。记录谁写入、谁读取、何时生效，检查旧字段、部分写入、重复命令和未知值。协议字段以 [协议说明](SPECTATE-WIRE.md) 为维护入口。
+- 采集、编码、传输或渲染的高频路径增加工作时，记录相同场景下的修改前后数据。按受影响入口检查帧率、耗时、队列积压或内存。把采样场景、分辨率、角色和设备一并写入证据。
+- 日志记录动作、阶段和可关联的匿名标识。对重复异常限制日志频率。令牌、私聊正文和用户本地路径按诊断需要控制记录范围，提交公开证据前清理敏感内容。
+
 ## 5. 最小验证矩阵
+
+先用单元测试验证可独立运行的逻辑，再按改动范围补契约或集成测试。涉及真实窗口、游戏原生对象或跨设备媒体链路时，用实机覆盖该入口。修复可稳定复现的回归时，在能捕获问题的最低测试层保留用例。
 
 按受影响入口选择检查，发布说明标注执行结果与待验收项。截图区分真实对局、单机多个身份和测试夹具。
 
@@ -57,7 +147,70 @@
 | Node 房间、权限和批注 | `node --test server/rooms/annotations.test.mjs`，在临时端口跑权限与房间状态变化。 | 弱网、退出再入房、满员、踢出及其他观众连续播放。 |
 | 卡牌数值与素材 | 品质对比 C# 测试以及 QML 说明渲染。实时数据回归以可核对的游戏版本与场景为准。 | 对照至少一个物品、一个技能和一套怪物阵容。检查无变化的冷却、升级箭头、附魔快捷键、无缓存设备。 |
 | 采集、声音和录制 | 构建受影响的 C++ 目标，跑相关 CTest。录像检查容器、分辨率、音轨组合、停止后是否可播放。 | 新配置 1080p／MP4，用户自选 720p／MKV 等仍可恢复，默认录制双方房间语音。实际游戏窗口和双设备复核。 |
-| 官网与更新 | 上游 React 用锁文件安装后运行构建。观战下载页复核宽窄屏和真实下包，比较页面版本、ZIP 内版本、更新清单及哈希。 | 核对低版提示、默认不勾选的「不再提示」、手动检查、正常退出后替换、旧渠道和损坏包。 |
+| 官网与更新 | 在 `website/` 运行 `npm ci` 和 `npm run build`。观战下载页复核宽窄屏和真实下包，比较页面版本、ZIP 内版本、更新清单及哈希。 | 核对低版提示、默认不勾选的「不再提示」、手动检查、正常退出后替换、旧渠道和损坏包。 |
+
+### CI 与实机证据
+
+[CI 工作流](../.github/workflows/ci.yml)提供 CMake／CTest、Linux Qt 和 QML、Windows 房间与安装契约，以及 clang-format 检查的命令。C# 测试跟随 CI 使用 Roslyn `csc.exe`。改安装和更新事务时，对照 CI 的参数运行 [安装事务测试](../tools/tests/test-spectate-install.ps1)。Windows 游戏内焦点、采集排除和跨设备音视频需单独记录实机结果。
+
+### 按当前工作流选择证据
+
+| 工作流或 job | 触发与验证范围 | 评审时怎么用 |
+| --- | --- | --- |
+| `ci.yml` 的 `libraries`、`windows-media`、`macos-media`、`sanitizers` | 多平台库、Windows vcpkg 媒体构建、macOS 媒体应用及 sanitizer。 | 核对受影响目标在对应平台的构建与 CTest。失败需比对相同环境的基线。 |
+| `ci.yml` 的 `app`、`spectate-contracts` | Linux 的视频绘制、Qt IPC 和 Qt Quick，以及 Windows 的 Node 房间、Roslyn 契约和隔离安装事务。 | 查日志里实际执行的子项。Qt Quick 读取共享夹具所用的 `QML_XHR_ALLOW_FILE_READ=1` 只在测试进程内设置。 |
+| `ci.yml` 的 `format` | 对仓库跟踪且属于指定 C/C++ 扩展名的文件执行 clang-format 检查，排除 `external/`。 | 本地有相同版本时按工作流复现。报告实际格式检查的结果。 |
+| [website.yml](../.github/workflows/website.yml) | React 站点用锁文件构建，符合部署条件时由 `main` 发布到 GitHub Pages。 | 记录对应 PR 的构建结果。观战下载和在线更新链路按第 6 节单独验收。 |
+
+本地跑 Node 房间契约时，测试在回环地址的临时端口启动，使用独立状态和可注入时钟。Qt 测试命令从 CI 的工具链和工作目录复现。Windows 游戏依赖、GPU 编码、实机窗口或双机音频缺失时，写出具体条件。红色检查先分辨环境、已有失败和新回归。仅在相同测试与环境下有基线证据时，记录为已知失败并关联问题。例如 [问题记录](SPECTATE-ISSUES.md) 中 SP-139 的编码失败有独立结论。
+
+### PR 合并前检查
+
+每次评审以改动能否改善代码库质量为准。正确性、权限、兼容、依赖违规和关键验证缺失是阻塞项。已有规则覆盖的格式问题交给自动检查，个人风格偏好作为可选建议。跨房间服务、IPC 或媒体层的改动请熟悉相关模块的维护者复核受影响的边界。
+
+- **范围**　说明改动目标、涉及入口和关联问题编号。跨模块变更按能独立理解和验证的范围拆分。
+- **设计**　指出状态归属、依赖方向和兼容约定。评审检查旧回复、重复操作、窗口关闭或进程退出后的状态收尾。
+- **证据**　记录实际执行的命令和结果。实机验证写出版本、场景和受测角色，未跑或未通过的项保留原因。
+- **交付**　核对问题记录、设计或文件地图是否需要同步。发行改动附版本和校验证据。
+
+### 测试应该证明什么
+
+| 测试层 | 要证明的行为 | 典型证据 |
+| --- | --- | --- |
+| 单元与组件 | 最小逻辑在正常值、边界值和错误输入下都可预期。 | 一条具体断言对应一个可观察结果，修复前用例能复现问题。 |
+| 契约与集成 | 不同进程或语言对同一字段、状态和错误的解释一致。 | 同一份夹具通过相关 C#、Qt 和 QML 测试。HTTP 用例通过真实路由验证授权和状态转换。 |
+| 包级冒烟 | 从实际生成的安装包能完成首次启动和核心路径。 | 记录包版本、提交或哈希，安装后通过游戏菜单打开观战，再完成开房、观看和退出。 |
+| 实机回归 | 窗口、采集、输入设备和跨设备传输符合预期。 | 记录游戏与客户端版本、房间角色、窗口模式和设备组合，附现象或日志。 |
+
+修复超时、并发和乱序问题时，用可控的回调、时钟或测试输入驱动顺序。优先断言最终状态和副作用次数。测试应能定位是哪一步失败，重试结果仍需保留首次失败的证据。发布冒烟的测试记录应与实际分发版本对应。
+
+### 按改动类型准备 PR
+
+| 改动示例 | 评审材料 | 最低验证证据 |
+| --- | --- | --- |
+| 修改踢出成员后的界面 | 说明服务端什么时候确认移出、观众什么时候停流以及超时怎么显示。 | 房间 HTTP 测试覆盖权限与状态变化，QML 测试覆盖旧响应，实机记录被移出和其他观众继续播放。 |
+| 给卡牌快照添加字段 | 列出生产者、消费方、字段缺省值和旧版本组合。 | 更新适用的共享夹具，核对 C# 编码、Qt 读取和 QML 展示，记录至少一种真实卡牌场景。 |
+| 修改 Windows 浮层或采集排除 | 说明窗口创建、焦点恢复和窗口句柄失效时的处理。 | 组件回归加 Windows 游戏内验证，注明窗口模式、缩放、共享角色和观察到的采集结果。 |
+| 调整安装路径或升级流程 | 说明替换顺序、已有版本判定和失败恢复。 | 运行安装事务测试，核对旧版升级、文件占用和包校验。发行时另记录实际下载与启动版本。 |
+
+PR 描述可用以下结构。验证结果按实际填写，保留未执行和未通过的项目。
+
+```markdown
+## 变更与关联问题
+- 用户可观察的行为
+- 问题编号及受影响入口
+
+## 设计与兼容
+- 状态由谁维护，变更跨过哪些边界
+- 旧版本、失败、退出和重试时的行为
+
+## 验证结果
+- 自动检查命令及结果
+- 实机版本、设备、角色、场景及结果
+- 待复核项及原因
+```
+
+合并前确认本次改动的阻塞项已处理。必需实机项未通过时保留未通过状态。仅在无法取得环境时，将对应项记为待复核，并在问题记录与 PR 中写明仍缺少的证据。
 
 ## 6. 发布和交接
 
@@ -67,3 +220,45 @@
 - 官网域名、下载文件名和更新地址改动时，核对现有客户端保存的地址、HTTP 跳转、DNS 与证书。安装目录和设置标识关乎覆盖安装与旧配置读取，变更时需要独立验证迁移。
 - 用户正在开房时按现有更新器的等待流程处理。安装状态区分已下载待应用、已写入磁盘和新版已启动。
 - 开发产物放在忽略目录或临时目录。仓库保留必要的源码、可复现脚本、测试小样、授权素材和文档。审查报告和截图链接标明来源及复核范围，历史问题记录保留原结论与后续变化。
+
+### 三条发布路径
+
+| 路径 | 现有入口 | 验收及失败处置 |
+| --- | --- | --- |
+| ratcast 多平台产物 | [release.yml](../.github/workflows/release.yml) 构建 Windows、Linux、macOS 和 Android。主分支执行保留构建产物，`v*` 标签发布 GitHub Release。 | 逐个平台核对日志、产物与版本。标签发布前确认关联提交和所有打包检查。 |
+| React 站点 | [website.yml](../.github/workflows/website.yml) 打包 `website/dist`，GitHub Pages 部署消费该产物。 | 验证受影响的站点路由和构建产物，确认对应部署状态。 |
+| Spectate 游戏插件、官网与在线更新 | [统一入口](../tools/release-spectate.ps1) 调用 [构建脚本](../tools/build-game-mod.ps1) 和 [测试清单脚本](../tools/publish-test-update.ps1)，输出版本化本地候选目录。显式提供发布主机后，由 [站点发布器](../tools/publish-spectate-site.py) 在远端验包、替换对象与公开文件，再由入口回查公网版本和哈希。 | 候选包先独立装机。发布后比对同一版本的页面、ZIP、清单和 SHA-256，实际执行旧版发现新版与同版不更新。旧域名的下载页面可以重定向，依赖旧地址的更新器需要清单与对象直接响应，按 [Nginx 配置](../server/deploy/spectate-download.nginx) 单独核查。远端依次替换多个公开文件，清单最后切换。中途失败时分别查公网三个端点，再判断重试或恢复。 |
+
+发布器拒绝用更低版本替换在线清单，也拒绝同版本换成不同清单。客户端同样校验版本并防降级。用户已装入有问题的新版本时，按现有递增版本机制出修复包并验证升级；单纯将网站指针改回旧清单无法让这些客户端自动降级。研究或代码审查可先验证本地产物和历史证据，公网动作取决于本次任务的发布范围。
+
+### 发布前按顺序核对
+
+1. **构建可追溯**　记录提交、发行版本和产物哈希。核对 ZIP、下载页和测试更新清单引用同一个版本。
+2. **安装可恢复**　验证已有新版、干净安装、旧版升级和文件占用。更新失败时核对旧版本能否启动、配置能否继续读取。
+3. **真实包能运行**　从将要分发的包安装，经游戏菜单启动，完成受影响的核心场景。涉及服务端兼容时，按设计记录覆盖旧客户端仍在使用的组合。
+4. **公开指针最后切换**　先验证上传对象的可访问性和哈希，再切换下载或更新清单。切换后用旧版和同版分别验证升级判定。
+5. **回退依据可查**　保留上一个可用包及其校验证据。发现安装失败、核心链路中断或兼容性回归时，先暂停扩大分发，按设计记录检查旧包、服务端和现有用户配置能否组合恢复。
+
+## 7. 上游实践与在本项目的落点
+
+### 从上游入口追到执行记录
+
+| 上游 | 贡献到发布的核查路径 | 对本项目的补充 |
+| --- | --- | --- |
+| VS Code | [贡献入口](https://github.com/microsoft/vscode/blob/main/CONTRIBUTING.md) → [构建与贡献说明](https://github.com/microsoft/vscode/wiki/How-to-Contribute) → [目录与环境](https://github.com/microsoft/vscode/wiki/Source-Code-Organization)及[导入检查实现](https://github.com/microsoft/vscode/blob/main/.eslint-plugin-local/code-import-patterns.ts) → [测试分层](https://github.com/microsoft/vscode/wiki/Writing-Tests) → [PR 工作流](https://github.com/microsoft/vscode/blob/main/.github/workflows/pr.yml)与 [Linux 测试 job](https://raw.githubusercontent.com/microsoft/vscode/main/.github/workflows/pr-linux-test.yml) → [候选版验收](https://github.com/microsoft/vscode/wiki/Endgame-testing-and-verification)与[发布分支和 tag](https://github.com/microsoft/vscode/wiki/Release-Process)与[产品发行流水线](https://github.com/microsoft/vscode/blob/main/build/azure-pipelines/product-release.yml)。 | 写清运行环境、测试证据和成品冒烟的对应关系。把候选包的验收步骤写到其他维护者能复现。 |
+| Kubernetes | [贡献入口](https://github.com/kubernetes/kubernetes/blob/master/CONTRIBUTING.md) → [PR 流程](https://www.kubernetes.dev/docs/guide/pull-requests/)与 [OWNERS](https://www.kubernetes.dev/docs/guide/owners/) → [staging 边界](https://github.com/kubernetes/kubernetes/blob/master/staging/README.md) → [Makefile](https://github.com/kubernetes/kubernetes/blob/master/build/root/Makefile)与[测试分层](https://www.kubernetes.dev/docs/guide/contributing/) → [集成](https://github.com/kubernetes/test-infra/blob/master/config/jobs/kubernetes/sig-testing/integration.yaml)与[一致性 job](https://github.com/kubernetes/test-infra/blob/master/config/jobs/kubernetes/sig-testing/conformance-e2e.yaml)与 [Prow/Tide](https://github.com/kubernetes/test-infra/blob/master/config/prow/config.yaml) → [发行周期](https://github.com/kubernetes/sig-release/blob/master/releases/release_phases.md)、[发布基础设施](https://github.com/kubernetes/release)和[混合版本政策](https://kubernetes.io/releases/version-skew-policy/)。 | 将模块复核、契约测试、自动检查和发布阻塞项连起来。写明跨版本组合与恢复条件，保留失败证据。 |
+| Airbnb JavaScript | [规则、团队改编方式和包目录](https://github.com/airbnb/javascript) → [包入口及测试脚本](https://github.com/airbnb/javascript/blob/master/packages/eslint-config-airbnb/package.json)与[规则用例](https://github.com/airbnb/javascript/blob/master/packages/eslint-config-airbnb/test/test-base.js) → [Node 与 ESLint CI 矩阵](https://github.com/airbnb/javascript/blob/master/.github/workflows/node.yml) → 同一包的发布前检查与[版本变更记录](https://github.com/airbnb/javascript/blob/master/packages/eslint-config-airbnb/CHANGELOG.md)。 | 成熟约定要落到可运行的检查，同时让文档、规则、测试和发布记录能相互核对。 |
+| Google Engineering Practices 与 Style Guides | [作者指南](https://google.github.io/eng-practices/review/developer/)和[评审指南](https://google.github.io/eng-practices/review/reviewer/)分别面向提交和审批。[C++ 指南](https://google.github.io/styleguide/cppguide.html)补充头文件和直接依赖规则。公开 [Style Guides](https://github.com/google/styleguide) 按语言组织，提供 [PR 模板](https://github.com/google/styleguide/blob/gh-pages/.github/PULL_REQUEST_TEMPLATE.md)和 [Jekyll 配置](https://github.com/google/styleguide/blob/gh-pages/_config.yml)。Engineering Practices 另外公开 [Pages 发布工作流](https://github.com/google/eng-practices/blob/master/.github/workflows/jekyll-gh-pages.yml)。公开资料适用于贡献评审和编码规范，产品级 CI 与发布流程由 VS Code 和 Kubernetes 的公开实现提供参照。 | 把变更拆分、评审意见和语言习惯落实在本仓库的实际调用路径与工具配置，发布规则引用可核查的产品仓库。 |
+
+核对目录时记录的上游源码基线为 VS Code `d70ca378e048`，Kubernetes `2e9613925f74`，test-infra `47dbd02e6000`，sig-release `c82397f4a12c`，Airbnb JavaScript `8ed19247bef1`，Google Engineering Practices `3bb3ec25b3b0` 和 Style Guides `d565ff3b40f1`。Wiki 和官网指南使用核对当日的公开内容。
+
+### Spectate 逐章核对索引
+
+| 手册章节 | 本轮检查的仓库证据 | 以后遇到哪类变化时更新 |
+| --- | --- | --- |
+| 1 反馈到合并 | [AGENTS.md](../AGENTS.md) 和 [问题记录](SPECTATE-ISSUES.md) 的编号、版本、验证字段。 | 反馈、分支、复核或证据要求变化。 |
+| 2 代码分工 | 顶层与 app、client、engine、server 的 CMake 目标，游戏插件和房间会话入口。 | 新模块或公共组件、目标依赖、平台职责或装配入口变化。 |
+| 3 交互与画面 | [Windows 浮层](../app/src/spectate_window.cpp)、[房间界面](../app/qml/SpectateRoom.qml) 与 [QML 测试](../app/tests)。 | 角色、焦点、采集或可复用控件的行为变化。 |
+| 4 接口与兼容 | [Qt IPC](../app/src/game_channel.h)、[C# 解码](../game/mod/SpectateGameState.cs)、[Node 房间入口](../server/rooms/index.mjs) 与安装事务。 | 写读端、字段、版本、授权状态或恢复承诺变化。 |
+| 5 验证 | Actions job、测试文件、[共享夹具](../app/tests/spectate-wire.json) 与 [安装事务测试](../tools/tests/test-spectate-install.ps1)。 | 检查命令、环境、触发条件或验证证据要求变化。 |
+| 6 发布 | `release.yml`、`website.yml`、游戏插件打包和站点发布脚本。 | 产物、版本来源、发布顺序、公开入口或回退方式变化。 |
