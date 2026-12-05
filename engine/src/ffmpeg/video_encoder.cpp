@@ -37,6 +37,9 @@ extern "C" {
 #ifdef __ANDROID__
 #include "android/mediacodec_encoder.h"
 #endif
+#ifdef RATCAST_OPENH264
+#include "openh264/video_encoder.h"
+#endif
 
 #include "librats/util/logger.h"
 
@@ -122,6 +125,14 @@ void tune_nvenc(const VideoEncoderConfig&, AVCodecContext&, av::Dictionary& opti
     options.set("forced-idr", "1");
 }
 
+void tune_av1_nvenc(const VideoEncoderConfig& config, AVCodecContext& context,
+                    av::Dictionary& options) {
+    tune_nvenc(config, context, options);
+    // The first pass estimates complexity at quarter resolution within the
+    // current frame, improving CBR without enabling lookahead.
+    options.set("multipass", "qres");
+}
+
 void tune_qsv(const VideoEncoderConfig&, AVCodecContext&, av::Dictionary& options) {
     options.set("preset", "veryfast");
     options.set("async_depth", "1");
@@ -175,7 +186,7 @@ void tune_openh264(const VideoEncoderConfig&, AVCodecContext&, av::Dictionary& o
 // Best first within each codec. VAAPI is missing on purpose: it takes only
 // pictures already in GPU memory, which arrive with DMA-BUF capture.
 constexpr Candidate kCandidates[] = {
-    {"av1_nvenc", Codec::AV1, true, true, true, tune_nvenc, false, nullptr, false, true},
+    {"av1_nvenc", Codec::AV1, true, true, true, tune_av1_nvenc, false, nullptr, false, true},
     {"av1_qsv", Codec::AV1, true, true, true, tune_qsv},
     {"av1_amf", Codec::AV1, true, false, true, tune_amf},
     // Before 2.3 (Ubuntu 24.04 has 1.7) it never waits for a picture in low
@@ -205,7 +216,11 @@ constexpr Candidate kCandidates[] = {
     {"h264_mediacodec", Codec::H264, true, true, false, nullptr, false,
      android::open_mediacodec_encoder},
 #endif
+#ifdef RATCAST_OPENH264
+    {"libopenh264", Codec::H264, false, false, false, tune_openh264, false, openh264::open_encoder},
+#else
     {"libopenh264", Codec::H264, false, false, false, tune_openh264},
+#endif
 };
 
 /// The pixel formats `codec` takes, terminated by AV_PIX_FMT_NONE.
@@ -673,7 +688,7 @@ Result<std::unique_ptr<VideoEncoder>> open_video_encoder(const VideoEncoderConfi
         if (candidate.open_native) {
             if (Result<std::unique_ptr<VideoEncoder>> encoder = candidate.open_native(config))
                 return chosen(std::move(*encoder));
-            continue;
+            if (!candidate.tune) continue;
         }
         const AVCodec* codec = avcodec_find_encoder_by_name(candidate.name);
         if (!codec) continue;

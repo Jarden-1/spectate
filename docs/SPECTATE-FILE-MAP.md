@@ -743,6 +743,13 @@
 | [ts_io_unavailable.cpp](../engine/src/ts/ts_io_unavailable.cpp) | 环境缺少MPEG 传输流 I/O时的回退实现 |
 | [ts_url.h](../engine/src/ts/ts_url.h) | 解析传输流输入和输出地址相关声明与类型 |
 
+### `engine/src/openh264/`
+
+| 文件 | 职责 |
+| --- | --- |
+| [video_encoder.cpp](../engine/src/openh264/video_encoder.cpp) | 软件 H.264 回退，使用 OpenH264 原生接口按帧间隔调节码率、按观战需要生成关键帧，并输出同一媒体帧格式 |
+| [video_encoder.h](../engine/src/openh264/video_encoder.h) | 提供给现有编码器候选表的软件 H.264 打开入口 |
+
 ### `engine/src/video/`
 
 | 文件 | 职责 |
