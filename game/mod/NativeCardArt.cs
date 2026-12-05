@@ -2,10 +2,18 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
 using HarmonyLib;
+using Newtonsoft.Json;
+using TheBazaar;
+using TheBazaar.Assets.Scripts.ScriptableObjectsScripts;
+using TheBazaar.DataManagement.Json;
 using TheBazaar.UI.Tooltips;
 using TMPro;
 using UnityEngine;
+using UnityEngine.AddressableAssets;
+using UnityEngine.ResourceManagement.AsyncOperations;
 using UnityEngine.U2D;
 using UnityEngine.UI;
 
@@ -15,11 +23,11 @@ namespace BazzarSpectate
     {
         private static readonly Dictionary<string, string> IconKeys = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
         {
-            ["Ammo"] = "ammo", ["Burn"] = "burn", ["Charge"] = "charge", ["Cooldown"] = "cooldown",
+            ["Ammo"] = "ammo", ["Burn"] = "burn", ["Charge"] = "charge", ["Cooldown"] = "cooldown", ["Coins"] = "coins",
             ["CritChance"] = "crit", ["Damage"] = "damage", ["Flying"] = "flying", ["Freeze"] = "freeze",
             ["Haste"] = "haste", ["Heal"] = "heal", ["Health"] = "heal", ["MaxHPHeart"] = "health",
             ["Multicast"] = "multicast", ["Poison"] = "poison", ["Rage"] = "rage", ["Regen"] = "regen",
-            ["Reload"] = "reload", ["Shield"] = "shield", ["Slow"] = "slow", ["Slowness"] = "slow"
+            ["Reload"] = "reload", ["Shield"] = "shield", ["Slow"] = "slow", ["Slowness"] = "slow", ["XP"] = "xp"
         };
 
         private static readonly Dictionary<string, string> HeroKeys = new Dictionary<string, string>
@@ -108,9 +116,110 @@ namespace BazzarSpectate
             }
         }
 
-        private static byte[] PreviewPixels(Texture texture, Rect rect)
+        internal static IEnumerator LoadRequestedPortraits(string output, Action<string> warn)
         {
-            float ratio = Mathf.Min(1, 96f / Mathf.Max(rect.width, rect.height));
+            var attempted = new HashSet<Guid>();
+            var wait = new WaitForSecondsRealtime(.35f);
+            string request = Path.Combine(output, "portraits.json");
+            DateTime handled = default;
+            while (Directory.Exists(output))
+            {
+                yield return wait;
+                if (!File.Exists(request) || !Data.IsManagerCreated()) continue;
+                object source = Data.GetStatic();
+                if (source is Task<JsonGameDataManager> pending)
+                    source = pending.Status == TaskStatus.RanToCompletion ? pending.Result : null;
+                if (!(source is JsonGameDataManager catalog)) continue;
+
+                string[] keys;
+                try
+                {
+                    var metadata = new FileInfo(request);
+                    if (metadata.LastWriteTimeUtc == handled || metadata.Length > 1536) continue;
+                    keys = JsonConvert.DeserializeObject<string[]>(File.ReadAllText(request));
+                    handled = metadata.LastWriteTimeUtc;
+                }
+                catch (Exception) { continue; }
+                if (keys == null) continue;
+                foreach (var key in keys.Take(21))
+                {
+                    if (!Directory.Exists(output) || attempted.Count >= 240) break;
+                    if (!Guid.TryParseExact(key, "N", out var id) || !attempted.Add(id)) continue;
+                    var file = Path.Combine(output, "card-" + id.ToString("N") + ".png");
+                    if (File.Exists(file)) continue;
+                    BazaarGameShared.Domain.Cards.ITCard template;
+                    try { template = catalog.GetCardById(id); }
+                    catch (Exception) { continue; }
+                    if (template == null || string.IsNullOrWhiteSpace(template.ArtKey)) continue;
+                    yield return LoadPortrait(template.ArtKey, file, warn);
+                }
+            }
+        }
+
+        private static IEnumerator LoadPortrait(string artKey, string file, Action<string> warn)
+        {
+            var asset = Addressables.LoadAssetAsync<UnityEngine.Object>(artKey);
+            AsyncOperationHandle<Material> material = default;
+            try
+            {
+                yield return asset;
+                if (asset.Status != AsyncOperationStatus.Succeeded) yield break;
+                var art = asset.Result;
+                if (art is CardAssetDataSO card && card.cardMaterialReference != null && card.cardMaterialReference.RuntimeKeyIsValid())
+                {
+                    material = Addressables.LoadAssetAsync<Material>(card.cardMaterialReference.RuntimeKey);
+                    yield return material;
+                    if (material.Status == AsyncOperationStatus.Succeeded)
+                    {
+                        var cardMaterial = material.Result;
+                        art = cardMaterial.HasProperty("_MainTex") ? cardMaterial.GetTexture("_MainTex") : cardMaterial.mainTexture;
+                    }
+                }
+                else if (art is EncounterAssetDataSO encounter)
+                {
+                    art = encounter.portraitTextureReference;
+                    SavePortrait(encounter.backgroundTextureReference, Path.ChangeExtension(file, null) + "-bg.png", warn);
+                }
+                // The item material uses texture alpha as an effect mask. The board
+                // shows the complete illustration without that shader effect.
+                SavePortrait(art, file, warn, opaque: asset.Result is CardAssetDataSO);
+            }
+            finally
+            {
+                if (material.IsValid()) Addressables.Release(material);
+                if (asset.IsValid()) Addressables.Release(asset);
+            }
+        }
+
+        private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false)
+        {
+            try
+            {
+                Texture texture;
+                Rect crop;
+                if (art is Sprite sprite && (!sprite.packed || sprite.packingRotation == SpritePackingRotation.None))
+                {
+                    texture = sprite.texture;
+                    crop = sprite.textureRect;
+                }
+                else if (art is Texture pixels)
+                {
+                    texture = pixels;
+                    crop = new Rect(0, 0, pixels.width, pixels.height);
+                }
+                else return;
+
+                var png = PreviewPixels(texture, crop, 580, opaque);
+                if (!Directory.Exists(Path.GetDirectoryName(file))) return;
+                File.WriteAllBytes(file + ".tmp", png);
+                File.Move(file + ".tmp", file);
+            }
+            catch (Exception error) { warn(Path.GetFileName(file) + ": " + error.Message); }
+        }
+
+        private static byte[] PreviewPixels(Texture texture, Rect rect, int maxSize = 96, bool opaque = false)
+        {
+            float ratio = Mathf.Min(1, (float)maxSize / Mathf.Max(rect.width, rect.height));
             int width = Mathf.Max(1, Mathf.RoundToInt(rect.width * ratio));
             int height = Mathf.Max(1, Mathf.RoundToInt(rect.height * ratio));
             var previous = RenderTexture.active;
@@ -121,7 +230,7 @@ namespace BazzarSpectate
                 Graphics.Blit(texture, render, new Vector2(rect.width / texture.width, rect.height / texture.height),
                     new Vector2(rect.x / texture.width, rect.y / texture.height));
                 RenderTexture.active = render;
-                image = new Texture2D(width, height, TextureFormat.RGBA32, false);
+                image = new Texture2D(width, height, opaque ? TextureFormat.RGB24 : TextureFormat.RGBA32, false);
                 image.ReadPixels(new Rect(0, 0, width, height), 0, 0, false);
                 return image.EncodeToPNG();
             }

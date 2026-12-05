@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Layouts
 import QtQuick.Shapes
 
 Item {
@@ -14,6 +15,7 @@ Item {
     property bool inspectEnchants: false
     property string enchantShortcutLabel: "Ctrl"
     property var cardArt: ({})
+    signal requestBoardArt(var ids)
     property point cursor: Qt.point(-1, -1)
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
     readonly property point pointed: normalized(cursor.x, cursor.y)
@@ -285,6 +287,7 @@ Item {
             const encounter = overlay.inside(point) ? overlay.marks.cardAt(point, overlay.frameNow()) : null
             if (encounter?.kind !== "monster") return
             monsterBoard.encounter = encounter
+            overlay.requestBoardArt([encounter.artId].concat(monsterBoard.lineup.map(entry => entry?.artId)))
             monsterBoard.open()
         }
     }
@@ -294,65 +297,268 @@ Item {
         objectName: "spectateMonsterBoard"
         property var encounter: null
         readonly property var lineup: Array.isArray(encounter?.lineup) ? encounter.lineup.slice(0, 20) : []
-        readonly property var rows: lineup.filter(entry => !entry?.skill).concat(lineup.filter(entry => entry?.skill))
+        readonly property var items: lineup.filter(entry => entry && !entry.skill)
+        readonly property var skills: lineup.filter(entry => entry?.skill)
+        readonly property var rows: items.concat(skills)
+        readonly property int slots: items.reduce((sum, item) => sum + cardSpan(item), 0)
+        readonly property var rewards: [
+            { label: "金币", value: Number(encounter?.gold || 0), icon: "coins" },
+            { label: "经验", value: Number(encounter?.experience || 0), icon: "xp" }
+        ].filter(reward => reward.value > 0)
+        property var selected: null
+        property var hovered: null
+        readonly property var detail: hovered || selected
+        function cardSpan(item) { return Math.max(1, Math.min(3, Number(item?.span) || 1)) }
+        function portrait(id) {
+            return typeof id === "string" && /^[a-f0-9]{32}$/.test(id) ? overlay.cardArt["card/" + id] || "" : ""
+        }
+        function portraitBackground(id) {
+            return typeof id === "string" && /^[a-f0-9]{32}$/.test(id) ? overlay.cardArt["card/" + id + "/background"] || "" : ""
+        }
         anchors.centerIn: Overlay.overlay
-        width: Math.min(500, overlay.width - 24)
-        height: Math.min(overlay.height - 24, monsterHeading.height + Math.max(24, monsterRows.contentHeight) + 48)
-        padding: 16
+        width: Math.max(0, Math.min(825, overlay.width - 26))
+        height: Math.max(0, Math.min(overlay.height - 26, boardContents.implicitHeight + topPadding + bottomPadding))
+        padding: 18
         focus: true
         closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-        onClosed: encounter = null
-        background: Rectangle {
-            color: "#f52a1d12"
-            border.color: "#c68d4c"
-            radius: 8
+        onClosed: {
+            encounter = null
+            selected = null
+            hovered = null
         }
-        contentItem: Column {
-            spacing: 12
-            Label {
-                id: monsterHeading
-                width: parent.width
-                text: monsterBoard.encounter?.name ?? ""
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-                color: "#ffe0b6"
-                font.pixelSize: 21
-                font.bold: true
+        background: Rectangle {
+            radius: 11
+            border.color: "#bc8849"
+            gradient: Gradient {
+                GradientStop { position: 0; color: "#fa342415" }
+                GradientStop { position: 1; color: "#fd19120e" }
             }
-            ListView {
-                id: monsterRows
-                width: parent.width
-                height: Math.max(0, parent.height - monsterHeading.height - parent.spacing)
-                clip: true
-                spacing: 6
-                model: monsterBoard.rows
-                ScrollBar.vertical: ScrollBar {}
-                Label {
-                    visible: !monsterRows.count
-                    text: "当前没有可查看的怪物配置"
-                    color: "#d5ad77"
+        }
+        contentItem: Flickable {
+            id: boardScroll
+            contentWidth: width
+            contentHeight: boardContents.implicitHeight
+            clip: true
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            ColumnLayout {
+                id: boardContents
+                width: boardScroll.width
+                spacing: 13
+                GridLayout {
+                    Layout.fillWidth: true
+                    columns: width >= 470 ? 2 : 1
+                    columnSpacing: 18
+                    rowSpacing: 12
+                    Rectangle {
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: parent.columns === 2 ? parent.width * .49 : parent.width
+                        Layout.preferredHeight: Math.min(216, parent.width * .37)
+                        radius: 6
+                        color: "#201710"
+                        border.color: "#936235"
+                        clip: true
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            source: monsterBoard.portraitBackground(monsterBoard.encounter?.artId)
+                            fillMode: Image.PreserveAspectCrop
+                            asynchronous: true
+                            clip: true
+                        }
+                        Image {
+                            anchors.fill: parent
+                            anchors.margins: 2
+                            source: monsterBoard.portrait(monsterBoard.encounter?.artId)
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 6
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                text: monsterBoard.encounter?.name ?? ""
+                                textFormat: Text.PlainText
+                                color: "#ffdfae"
+                                font.pixelSize: 24
+                                font.bold: true
+                                wrapMode: Text.Wrap
+                            }
+                            Label {
+                                visible: monsterBoard.encounter?.level > 0
+                                text: visible ? "等级 " + Number(monsterBoard.encounter.level) : ""
+                                color: "#8dd6f0"
+                                font.bold: true
+                            }
+                            ToolButton {
+                                text: "×"
+                                Accessible.name: "关闭怪物预览"
+                                palette.buttonText: "#ffe2bb"
+                                background: Rectangle {
+                                    color: parent.hovered ? "#594125" : "transparent"
+                                    radius: 4
+                                }
+                                onClicked: monsterBoard.close()
+                            }
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: monsterBoard.encounter?.subtitle ?? ""
+                            visible: !!text.length
+                            textFormat: Text.PlainText
+                            color: "#dcb995"
+                            wrapMode: Text.Wrap
+                        }
+                        RowLayout {
+                            visible: monsterBoard.rewards.length > 0
+                            spacing: 15
+                            Repeater {
+                                model: monsterBoard.rewards
+                                delegate: RowLayout {
+                                    required property var modelData
+                                    spacing: 5
+                                    Image {
+                                        Layout.preferredWidth: 20
+                                        Layout.preferredHeight: 20
+                                        visible: status === Image.Ready
+                                        source: overlay.cardArt[parent.modelData.icon] || ""
+                                        fillMode: Image.PreserveAspectFit
+                                    }
+                                    Label {
+                                        text: parent.modelData.label + " " + parent.modelData.value
+                                        color: "#f4c58a"
+                                    }
+                                }
+                            }
+                        }
+                        Label {
+                            visible: monsterBoard.encounter?.health > 0
+                            text: visible ? "生命值  " + Number(monsterBoard.encounter.health) : ""
+                            color: "#bde2a8"
+                            font.bold: true
+                        }
+                    }
                 }
-                delegate: Column {
-                    required property var modelData
-                    width: ListView.view.width - 12
-                    spacing: 3
+                Rectangle {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 1
+                    color: "#775638"
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    visible: monsterBoard.skills.length > 0
+                    Label { text: "技能"; color: "#eccc9f"; font.bold: true }
+                    Flow {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: implicitHeight
+                        spacing: 7
+                        Repeater {
+                            model: monsterBoard.skills
+                            delegate: MonsterTile {
+                                width: 46
+                                height: 46
+                            }
+                        }
+                    }
+                }
+                Flickable {
+                    id: itemStrip
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.max(92, Math.min(156, width * .25)) + (interactive ? 7 : 0)
+                    visible: monsterBoard.items.length > 0
+                    contentWidth: itemTiles.width
+                    contentHeight: itemTiles.height
+                    interactive: contentWidth > width
+                    clip: true
+                    flickableDirection: Flickable.HorizontalFlick
+                    boundsBehavior: Flickable.StopAtBounds
+                    ScrollBar.horizontal: ScrollBar { policy: itemStrip.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                    Row {
+                        id: itemTiles
+                        readonly property real slot: Math.max(42, (itemStrip.width - Math.max(0, monsterBoard.items.length - 1) * spacing) / Math.max(1, monsterBoard.slots))
+                        spacing: 5
+                        Repeater {
+                            model: monsterBoard.items
+                            delegate: MonsterTile {
+                                width: itemTiles.slot * monsterBoard.cardSpan(modelData)
+                                height: itemStrip.height - (itemStrip.interactive ? 7 : 0)
+                            }
+                        }
+                    }
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumHeight: 38
+                    spacing: 2
                     Label {
-                        width: parent.width
-                        text: (parent.modelData?.skill ? "技能 · " : "物品 · ") + String(parent.modelData?.name ?? "").slice(0, 100)
+                        Layout.fillWidth: true
+                        text: String(monsterBoard.detail?.name ?? "").slice(0, 100)
+                        visible: !!text.length
                         textFormat: Text.PlainText
                         wrapMode: Text.Wrap
-                        color: "#ffd28f"
+                        color: "#f7d09e"
                         font.bold: true
                     }
                     Label {
-                        width: parent.width
-                        text: typeof parent.modelData?.details === "string" ? parent.modelData.details.slice(0, 220) : ""
+                        Layout.fillWidth: true
+                        text: cardNote.lines(monsterBoard.detail?.details).slice(0, 8)
+                            .map(line => cardNote.nativeEffect(line)).join("<br>")
                         visible: !!text.length
-                        textFormat: Text.PlainText
+                        textFormat: Text.RichText
                         wrapMode: Text.Wrap
                         color: "#e1c3a0"
                     }
                 }
+            }
+        }
+    }
+
+    component MonsterTile: AbstractButton {
+        id: tile
+        required property var modelData
+        readonly property bool skill: modelData?.skill === true
+        readonly property color rim: ["#bc8056", "#aab9d1", "#e9b869", "#8dd4ee", "#f19658"][modelData?.tier] || "#b79261"
+        text: String(modelData?.name ?? "").slice(0, 100)
+        Accessible.name: text
+        hoverEnabled: true
+        onHoveredChanged: {
+            if (hovered) monsterBoard.hovered = modelData
+            else if (monsterBoard.hovered === modelData) monsterBoard.hovered = null
+        }
+        onClicked: monsterBoard.selected = modelData
+        background: Rectangle {
+            radius: tile.skill ? width / 2 : 5
+            color: "#1b1510"
+            border.color: tile.hovered || tile.activeFocus ? "#ffeead" : tile.rim
+            border.width: tile.hovered || tile.activeFocus ? 2 : 1
+        }
+        contentItem: Item {
+            Image {
+                id: artwork
+                anchors.fill: parent
+                anchors.margins: tile.skill ? 6 : 3
+                source: monsterBoard.portrait(tile.modelData?.artId)
+                fillMode: tile.skill ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                asynchronous: true
+                clip: true
+            }
+            Label {
+                anchors.fill: parent
+                anchors.margins: 5
+                visible: artwork.status !== Image.Ready
+                text: tile.text
+                textFormat: Text.PlainText
+                color: "#efd4af"
+                wrapMode: Text.WrapAnywhere
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                elide: Text.ElideRight
+                maximumLineCount: tile.skill ? 2 : 4
+                font.pixelSize: tile.skill ? 10 : 12
             }
         }
     }

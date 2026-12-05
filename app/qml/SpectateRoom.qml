@@ -1725,6 +1725,7 @@ ApplicationWindow {
                     id: pictureMarks
                     anchors.fill: parent
                     cardArt: root.cardArt
+                    onRequestBoardArt: ids => { if (gameArtChannel) gameArtChannel.requestPortraits(ids) }
                     marks: roomMarks
                     frameNow: root.viewFrame
                     drawing: root.laserActive

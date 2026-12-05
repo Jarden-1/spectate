@@ -139,6 +139,8 @@ namespace BazzarSpectate
                     launch.EnvironmentVariables.Remove("QT_QPA_PLATFORM_PLUGIN_PATH");
                     companion = Process.Start(launch);
                     StartCoroutine(NativeCardArt.Load(art, message => Logger.LogDebug("Spectate card art: " + message)));
+                    StartCoroutine(NativeCardArt.LoadRequestedPortraits(art,
+                        message => Logger.LogWarning("Spectate board art: " + message)));
                 }
             }
             catch (Exception error)

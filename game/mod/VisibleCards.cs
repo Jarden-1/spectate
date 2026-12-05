@@ -66,15 +66,17 @@ namespace BazzarSpectate
             public string kind;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public MonsterCard[] lineup;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public string artId;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
-            public int level, gold, experience;
+            public int level, gold, experience, health;
         }
 
         [Serializable]
         internal sealed class MonsterCard
         {
-            public string name, details;
-            public int tier;
+            public string name, details, artId;
+            public int tier, span;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
             public bool skill;
         }
@@ -237,6 +239,7 @@ namespace BazzarSpectate
         {
             entry.details = Plain(tooltip.GetCardDescription().Item1, 500);
             if (entry.kind != "monster") return;
+            entry.artId = tooltip.CardInstance.TemplateId.ToString("N");
             entry.level = Convert.ToInt32(tooltip.GetPVEEncounterLevel());
             if (tooltip.CardTemplate is TCardEncounterCombat combat)
             {
@@ -245,6 +248,8 @@ namespace BazzarSpectate
             }
             var player = tooltip.Monster?.Player;
             if (player == null || !Data.IsManagerCreated()) return;
+            if (player.Attributes != null && player.Attributes.TryGetValue(EPlayerAttributeType.HealthMax, out var health))
+                entry.health = Convert.ToInt32(health);
             if (MonsterLineups.TryGetValue(tooltip.CardInstance, out var known))
             {
                 entry.lineup = known;
@@ -260,27 +265,45 @@ namespace BazzarSpectate
             {
                 var template = catalog.GetCardById(instance.TemplateId);
                 var title = template?.Localization?.Title;
-                string name = Plain(title == null ? null : new LocalizableText(title.Key).GetLocalizedText(), 100);
-                if (name.Length == 0) name = Plain(title?.Text, 100);
+                string name = Plain(title?.Text, 100);
                 string details = "";
                 try
                 {
                     var live = Data.GetCard(instance.InstanceId);
-                    if (live?.Template != null)
+                    if (template != null)
                     {
-                        var item = CardTooltipData.CreateCardTooltipData(live);
-                        if (item != null)
+                        Card card = live;
+                        if (card?.Template == null)
                         {
-                            var translated = Plain(item.GetTitle(), 100);
-                            if (translated.Length > 0) name = translated;
-                            var effects = ReadEffects(item);
-                            details = Plain(string.Join("\n", effects.active.Concat(effects.passive)), 220);
+                            card = skill ? (Card)new SkillCard() : new ItemCard();
+                            card.Type = template.Type;
+                            card.Template = template;
+                            card.TemplateId = instance.TemplateId;
+                            card.Tier = instance.Tier;
+                        }
+                        var tooltipData = new CardTooltipData(card, template);
+                        var translated = Plain(tooltipData.GetTitle(), 100);
+                        if (translated.Length > 0) name = translated;
+                        bool fromPreview = !ReferenceEquals(card, live);
+                        if (fromPreview && instance.Attributes != null)
+                        {
+                            card.Attributes = TheBazaar.CardExtensions.BuildAttributeDictionaryForTier(card, template, instance.Tier);
+                            foreach (var attribute in instance.Attributes)
+                                card.Attributes[attribute.Key] = attribute.Value;
+                            tooltipData = new CardTooltipData(card, template);
+                        }
+                        if (!fromPreview || instance.Attributes?.Count > 0)
+                        {
+                            var effects = ReadEffects(tooltipData);
+                            details = string.Join("\n", effects.active.Concat(effects.passive));
+                            if (details.Length > 440) details = Plain(details, 220);
                         }
                     }
                 }
                 catch (Exception) { /* A not-yet-instantiated card still has a localized name and tier. */ }
                 if (name.Length > 0) lineup.Add(new MonsterCard { name = name, details = details,
-                    tier = Mathf.Clamp((int)instance.Tier, 0, 5), skill = skill });
+                    artId = instance.TemplateId.ToString("N"), tier = Mathf.Clamp((int)instance.Tier, 0, 5),
+                    span = template?.Size == ECardSize.Large ? 3 : template?.Size == ECardSize.Medium ? 2 : 1, skill = skill });
             }
             if (player.Hand?.Items != null) foreach (var item in player.Hand.Items.Take(10)) Add(item, false);
             if (player.Skills != null) foreach (var skill in player.Skills.Take(10)) Add(skill, true);
