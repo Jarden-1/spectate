@@ -189,7 +189,7 @@ jobs:
       # Sanitizer options and suppressions come with the test presets.
       - run: >
           sudo apt-get update && sudo apt-get install -y ninja-build pkg-config
-          libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libopus-dev
+          libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libopenh264-dev libopus-dev
           libpipewire-0.3-dev libglib2.0-dev dbus libwebrtc-audio-processing-dev
           libxcb1-dev libxcb-shm0-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-composite0-dev xvfb
       - run: cmake --preset ${{ matrix.preset }} -DRATCAST_BUILD_APP=OFF
