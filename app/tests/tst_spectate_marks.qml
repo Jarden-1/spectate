@@ -103,8 +103,9 @@ Rectangle {
             const skillArt = "33333333333333333333333333333333"
             const encounter = { id: "monster", artId: portrait, name: "焚毁机器人", kind: "monster", details: "战斗", tier: 2,
                 rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3,
-                lineup: [{ name: "测试技能", artId: skillArt, details: "获得护盾", tier: 3, skill: true },
-                    { name: "测试物品", artId: itemArt, span: 3, tier: 2, skill: false }] }
+                lineup: [{ name: "测试技能", artId: skillArt, active: "获得护盾", tier: 3, skill: true },
+                    { name: "测试物品", artId: itemArt, span: 3, tier: 2, cooldown: "4.0", size: "大型",
+                        types: ["地产"], active: "减速3件物品1秒", passive: "触发减速时加速", skill: false }] }
             const event = { id: "event", name: "测试遭遇", kind: "event", details: "测试遭遇的描述", tier: 0,
                 rect: [.6, .25, .2, .4] }
             marks.cardSnapshots = [{ frame: 2080, items: [encounter, event] }]
@@ -124,12 +125,44 @@ Rectangle {
             compare(board.encounter.name, "焚毁机器人")
             compare(board.items[0].name, "测试物品")
             compare(board.skills[0].name, "测试技能")
-            compare(board.tierNames[board.items[0].tier], "黄金")
-            compare(board.tierNames[board.skills[0].tier], "钻石")
+            const skillColumn = findChild(board.contentItem, "monsterSkills")
+            const skillRow = findChild(skillColumn, "monsterSkillRow")
+            tryVerify(() => skillColumn.width > skillRow.width &&
+                Math.abs(skillRow.x + skillRow.width / 2 - skillColumn.width / 2) <= 1)
+            const itemTile = findChild(board.contentItem, "monsterItemTile")
+            const skillTile = findChild(board.contentItem, "monsterSkillTile")
+            compare(itemTile.Accessible.name, "测试物品")
+            compare(skillTile.Accessible.name, "测试技能")
+            verify(itemTile.hasTier && skillTile.hasTier)
+            verify(itemTile.rim !== skillTile.rim)
+            mouseMove(itemTile, itemTile.width / 2, itemTile.height / 2)
+            tryVerify(() => note.visible && note.card?.name === "测试物品")
+            compare(note.cooldown, "4.0")
+            compare(note.chips.join(" / "), "大型 / 地产")
+            compare(note.activeLines[0], "减速3件物品1秒")
+            compare(note.passiveLines[0], "触发减速时加速")
+            const digits = findChild(note, "cooldownNumber")
+            compare(digits.horizontalAlignment, Text.AlignHCenter)
+            compare(digits.width, digits.parent.width)
+            verify(note.x >= 8 && note.x + note.width <= note.viewWidth - 8)
+            mouseMove(skillTile, skillTile.width / 2, skillTile.height / 2)
+            tryVerify(() => note.visible && note.card?.name === "测试技能")
+            compare(note.cooldown, "")
+            compare(note.activeLines[0], "获得护盾")
+            mouseMove(layer, 5, 5)
+            tryVerify(() => !note.visible)
             compare(board.slots, 3)
             compare(boardArtRequest.count, 1)
             compare(boardArtRequest.signalArguments[0][0].join(","), [portrait, skillArt, itemArt].join(","))
             compare(marks.visibleMarks.length, 0)
+            const skillRows = skillRow.parent
+            const manySkills = Array.from({ length: 8 }, (_, i) => Object.assign({}, encounter.lineup[0], { name: "技能" + i }))
+            board.encounter = Object.assign({}, encounter, { lineup: manySkills })
+            tryVerify(() => {
+                const rows = skillRows.children.filter(child => child.objectName === "monsterSkillRow")
+                return rows.length > 1 && rows.every(row => row.width > 0 &&
+                    Math.abs(row.x + row.width / 2 - skillColumn.width / 2) <= 1)
+            })
             layer.canInspectMonster = false
             tryCompare(board, "visible", false)
         }

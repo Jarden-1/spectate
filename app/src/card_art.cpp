@@ -21,7 +21,7 @@ extern "C" {
 }
 
 namespace {
-constexpr const char* icon_keys[] = {"ammo", "burn", "charge", "coins", "cooldown", "crit", "damage", "flying", "freeze",
+constexpr const char* icon_keys[] = {"ammo", "burn", "charge", "coins", "stat-coins", "cooldown", "crit", "damage", "flying", "freeze",
     "haste", "heal", "health", "multicast", "poison", "rage", "regen", "reload", "shield", "slow", "xp"};
 constexpr const char* hero_keys[] = {"Dooley", "Jules", "Karnok", "Mak", "Pygmalien", "Stelle", "TheDragons", "Vanessa"};
 
@@ -123,9 +123,15 @@ QVariantMap native_card_art(const QString& directory)
     };
     for (const auto* key : icon_keys) add(QString::fromLatin1(key), QString::fromLatin1(key));
     add(QStringLiteral("clock-face"), QStringLiteral("clock-face"));
+    for (const auto* piece : {"health-fill", "health-end", "health-gloss"})
+        add(QString::fromLatin1(piece), QString::fromLatin1(piece));
     for (int tier = 0; tier < 5; ++tier) {
         const auto key = QStringLiteral("clock-") + QString::number(tier);
         add(key, key);
+        for (int span = 1; span <= 3; ++span) {
+            const auto frame = QStringLiteral("item-frame-%1-%2").arg(span).arg(tier);
+            add(frame, frame);
+        }
     }
     for (const auto* key : hero_keys) {
         const auto hero = QString::fromLatin1(key).toLower();
