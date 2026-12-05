@@ -22,7 +22,8 @@ namespace BazzarSpectate
         private string pendingMessage = "", messageError = "", inviteValidation = "";
         private string headerHint = "";
         private string deviceMenu = "", layoutDeviceMenu = "", updateStatusPath, updateNotice = "";
-        private bool choosingRoomLimit, layoutChoosingRoomLimit;
+        private bool choosingRoomLimit;
+        private Rect roomLimitAnchor;
         private readonly DateTime pluginStartedAt = DateTime.UtcNow;
         private Rect deviceAnchor, deviceViewport;
         private Rect lastStage;
@@ -48,10 +49,10 @@ namespace BazzarSpectate
         private Vector2 chatScroll, memberScroll, settingsScroll;
         private float requestedVolume = -1, volumeSentAt;
         private GUIStyle heading, button, primaryButton, panel, body, inputStyle, textButton, slider, thumb, errorText;
-        private GUIStyle rowLabel, sectionLabel, deviceButton, deviceOption, videoLabel, headerButton;
+        private GUIStyle rowLabel, sectionLabel, deviceButton, pickerOption, selectedPickerOption, videoLabel, headerButton;
         private Font panelFont;
         private Texture2D panelBackground, backdrop, control, hover, primary, primaryHover, field;
-        private Texture2D rail, knob, stageBadge, micFill;
+        private Texture2D rail, knob, stageBadge, micFill, pickerHighlight;
         private GUISkin settingsSkin;
         private Texture2D settingsScrollTrack, settingsScrollThumb;
         private Texture2D[] toolbarIcons;
@@ -328,6 +329,7 @@ namespace BazzarSpectate
         {
             if (state.joined || state.joining || hostPending || joinPending) Send("leave");
             hostPending = joinPending = false;
+            choosingRoomLimit = false;
             hostLaunchFrame = -1;
             open = settings = false;
         }
@@ -380,11 +382,11 @@ namespace BazzarSpectate
             if (Event.current.type == EventType.Layout)
             {
                 layoutDeviceMenu = deviceMenu;
-                layoutChoosingRoomLimit = choosingRoomLimit;
             }
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
             {
                 if (settings && deviceMenu.Length != 0) deviceMenu = "";
+                else if (choosingRoomLimit) choosingRoomLimit = false;
                 else if (settings) CloseSettings();
                 else CloseView();
                 Event.current.Use();
@@ -397,7 +399,7 @@ namespace BazzarSpectate
             float h = Screen.height / scale;
             bool viewing = state.joined && !settings;
             float width = Mathf.Min(w - 42, viewing ? 1320 : 560);
-            float height = Mathf.Min(h - 46, settings ? 640 : viewing ? 804 : layoutChoosingRoomLimit ? 348 : 308);
+            float height = Mathf.Min(h - 46, settings ? 640 : viewing ? 804 : 308);
             var area = new Rect((w - width) / 2, (h - height) / 2, width, height);
             GUI.DrawTexture(new Rect(0, 0, w, h), backdrop);
             GUI.Box(area, GUIContent.none, panel);
@@ -407,6 +409,7 @@ namespace BazzarSpectate
             GUILayout.FlexibleSpace();
             if (!settings && snapshot.Length != 0 && HeaderControl(new GUIContent(toolbarIcons[7], "观战设置"), 39))
             {
+                choosingRoomLimit = false;
                 if (state.settingsProtected) Send("openSettings");
                 else
                 {
@@ -447,6 +450,7 @@ namespace BazzarSpectate
             else DrawEntry();
             GUILayout.EndArea();
             if (settings && deviceMenu.Length != 0 && deviceMenu == layoutDeviceMenu) DrawDeviceMenu(area);
+            if (!settings && !viewing && choosingRoomLimit) DrawRoomLimitMenu(area, h);
             if (Event.current.type == EventType.Repaint && headerHint.Length != 0)
             {
                 Vector2 pointer = Event.current.mousePosition;
@@ -503,8 +507,11 @@ namespace BazzarSpectate
             GUILayout.Label("自动共享当前游戏窗口", rowLabel, GUILayout.Height(44));
             GUILayout.FlexibleSpace();
             GUI.enabled = enabled && !busy && ready;
-            if (GUILayout.Button("上限 " + Mathf.Clamp(state.roomLimit, 1, 4) + " 人 ▾",
-                textButton, GUILayout.Width(82), GUILayout.Height(44)))
+            var limitLabel = new GUIContent("上限 " + Mathf.Clamp(state.roomLimit, 1, 4) + " 人 ▾");
+            float limitWidth = Mathf.Ceil(deviceButton.CalcSize(limitLabel).x) + 6;
+            var limitRect = GUILayoutUtility.GetRect(limitWidth, 44, GUILayout.Width(limitWidth), GUILayout.Height(44));
+            if (Event.current.type == EventType.Repaint) roomLimitAnchor = limitRect;
+            if (GUI.Button(limitRect, limitLabel, deviceButton))
                 choosingRoomLimit = !choosingRoomLimit;
             if (GUILayout.Button(hostPending ? "开房中…" : "创建房间", button, GUILayout.Width(112), GUILayout.Height(44)))
             {
@@ -518,26 +525,43 @@ namespace BazzarSpectate
             }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
-            if (layoutChoosingRoomLimit)
-            {
-                GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-                for (int limit = 1; limit <= 4; ++limit)
-                {
-                    if (!GUILayout.Button(limit + " 人", state.roomLimit == limit ? primaryButton : button,
-                        GUILayout.Width(55), GUILayout.Height(32))) continue;
-                    Send("roomLimit", limit.ToString(CultureInfo.InvariantCulture));
-                    choosingRoomLimit = false;
-                }
-                GUILayout.EndHorizontal();
-            }
             var feedback = notice.Length != 0 ? notice : state.status;
             if (!inviteError && (busy || !ready || feedback.Length != 0))
                 GUILayout.Label(feedback.Length != 0 ? feedback : "正在连接房间…", body);
         }
 
+        private void DrawRoomLimitMenu(Rect area, float screenHeight)
+        {
+            if (roomLimitAnchor.width <= 0) return;
+            const int rowHeight = 34;
+            const int padding = 3;
+            const int menuHeight = rowHeight * 4 + padding * 2;
+            var anchor = roomLimitAnchor;
+            anchor.position += new Vector2(area.x + 22, area.y + 16);
+            float top = anchor.yMax + menuHeight <= screenHeight - 4 ? anchor.yMax : anchor.y - menuHeight;
+            var popup = new Rect(anchor.x, top, anchor.width, menuHeight);
+            if (Event.current.type == EventType.MouseDown && !popup.Contains(Event.current.mousePosition))
+            {
+                if (anchor.Contains(Event.current.mousePosition)) return;
+                choosingRoomLimit = false;
+                Event.current.Use();
+                return;
+            }
+            GUI.Box(popup, GUIContent.none, panel);
+            for (int limit = 1; limit <= 4; ++limit)
+            {
+                var row = new Rect(popup.x + padding, popup.y + padding + (limit - 1) * rowHeight,
+                    popup.width - padding * 2, rowHeight);
+                if (!GUI.Button(row, "上限 " + limit + " 人", limit == state.roomLimit ? selectedPickerOption : pickerOption))
+                    continue;
+                Send("roomLimit", limit.ToString(CultureInfo.InvariantCulture));
+                choosingRoomLimit = false;
+            }
+        }
+
         private void JoinRoom()
         {
+            choosingRoomLimit = false;
             string code = invite.Trim().ToUpperInvariant();
             if (code.Length != 8 || Array.Exists(code.ToCharArray(), letter => RoomAlphabet.IndexOf(letter) < 0))
             {
@@ -967,7 +991,7 @@ namespace BazzarSpectate
             }
             GUI.Box(popup, GUIContent.none, panel);
             GUILayout.BeginArea(new Rect(popup.x + 7, popup.y + 5, popup.width - 14, popup.height - 10));
-            deviceScroll = GUILayout.BeginScrollView(deviceScroll);
+            deviceScroll = GUILayout.BeginScrollView(deviceScroll, GUIStyle.none, settingsSkin.verticalScrollbar);
             ChooseDevice("", "系统默认");
             foreach (var device in menuDevices) ChooseDevice(device.id, device.name + (device.missing ? "（不可用）" : ""));
             if (failed && GUILayout.Button("设备检测失败，重新检测", textButton, GUILayout.Height(29))) Send("devices");
@@ -980,13 +1004,11 @@ namespace BazzarSpectate
         private void ChooseDevice(string id, string name)
         {
             var rect = GUILayoutUtility.GetRect(100, 36, GUILayout.ExpandWidth(true));
-            if (GUI.Button(rect, name, deviceOption))
+            if (GUI.Button(rect, name, id == selectedDevice ? selectedPickerOption : pickerOption))
             {
                 if (id != selectedDevice) Send(deviceMenu, id);
                 deviceMenu = "";
             }
-            if (id == selectedDevice && Event.current.type == EventType.Repaint)
-                GUI.Label(new Rect(rect.xMax - 27, rect.y, 20, rect.height), "✓", sectionLabel);
         }
 
         private void InitStyles()
@@ -1039,8 +1061,17 @@ namespace BazzarSpectate
             sectionLabel.normal.textColor = gold;
             deviceButton = new GUIStyle(button) { alignment = TextAnchor.MiddleLeft, padding = new RectOffset(14, 10, 0, 0),
                 clipping = TextClipping.Clip };
-            deviceOption = new GUIStyle(deviceButton) { padding = new RectOffset(7, 27, 0, 0) };
             field = PanelArt.Plate(new Color(.23f, .15f, .09f), new Color(.105f, .066f, .04f), false, 5);
+            pickerHighlight = PanelArt.Plate(new Color(.53f, .30f, .115f), new Color(.29f, .14f, .065f), true, 5);
+            pickerOption = new GUIStyle(deviceButton) { padding = new RectOffset(9, 8, 0, 0) };
+            pickerOption.normal.background = field;
+            pickerOption.normal.textColor = new Color32(244, 189, 135, 255);
+            pickerOption.hover.background = pickerHighlight;
+            pickerOption.active.background = pickerHighlight;
+            pickerOption.focused.background = pickerHighlight;
+            selectedPickerOption = new GUIStyle(pickerOption);
+            selectedPickerOption.normal.background = pickerHighlight;
+            selectedPickerOption.normal.textColor = gold;
             inputStyle = new GUIStyle(GUI.skin.textField)
                 { font = panelFont, fontSize = 18, alignment = TextAnchor.MiddleLeft, border = new RectOffset(10, 10, 10, 10),
                   padding = new RectOffset(14, 10, 5, 5) };
@@ -1116,7 +1147,7 @@ namespace BazzarSpectate
                 remote?.Dispose();
             }
             menu?.Dispose();
-            foreach (var texture in new[] { panelBackground, backdrop, control, hover, primary, primaryHover, field, rail, knob })
+            foreach (var texture in new[] { panelBackground, backdrop, control, hover, primary, primaryHover, field, pickerHighlight, rail, knob })
                 if (texture != null) Destroy(texture);
             if (stageBadge != null) Destroy(stageBadge);
             if (micFill != null) Destroy(micFill);
