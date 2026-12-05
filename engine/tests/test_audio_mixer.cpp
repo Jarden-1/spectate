@@ -173,4 +173,28 @@ TEST(AudioMixer, ATapHearsWhatTheDeviceIsGiven) {
     EXPECT_TRUE(heard.empty()) << "no longer once stopped";
 }
 
+TEST(AudioMixer, AVoiceOnlyTapExcludesGameSoundFromTheRecordingMix) {
+    HandOutput device;
+    AudioMixer mixer(device);
+    auto game = mixer.input(true);
+    auto voice = mixer.input();
+    ASSERT_TRUE(game->start(constant(0.25f), {}));
+    ASSERT_TRUE(voice->start(constant(0.5f), {}));
+    std::vector<float> heard;
+    const auto tap = [&](std::span<const float> out, Timestamp) {
+        heard.assign(out.begin(), out.end());
+    };
+
+    mixer.set_tap(tap, true);
+    EXPECT_EQ(device.pull(), std::vector<float>(8, 0.75f));
+    EXPECT_EQ(heard, std::vector<float>(8, 0.5f));
+
+    voice->stop();
+    EXPECT_EQ(device.pull(), std::vector<float>(8, 0.25f));
+    EXPECT_EQ(heard, std::vector<float>(8, 0.0f));
+
+    mixer.set_tap(tap);
+    EXPECT_EQ(device.pull(), heard);
+}
+
 }  // namespace

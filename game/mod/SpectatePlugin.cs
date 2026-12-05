@@ -22,6 +22,7 @@ namespace BazzarSpectate
         private string pendingMessage = "", messageError = "", inviteValidation = "";
         private string headerHint = "";
         private string deviceMenu = "", layoutDeviceMenu = "", updateStatusPath, updateNotice = "";
+        private bool choosingRoomLimit, layoutChoosingRoomLimit;
         private readonly DateTime pluginStartedAt = DateTime.UtcNow;
         private Rect deviceAnchor, deviceViewport;
         private Rect lastStage;
@@ -69,7 +70,8 @@ namespace BazzarSpectate
             public string recordingFolder = "", recorded = "", recordFileType = "mp4";
             public float volume = 1, microphoneLevel;
             public int unread, chatReply, deviceFailures;
-            public bool chatSent;
+            public int roomCount, roomLimit = 4;
+            public bool chatSent, copied, recordVoice = true;
             public bool settingsOpen, settingsProtected;
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
@@ -375,7 +377,11 @@ namespace BazzarSpectate
             if (state.settingsOpen || !open || state.hosting || (!state.joined && !GameMenu.AtMainMenu())) return;
             InitStyles();
             headerHint = "";
-            if (Event.current.type == EventType.Layout) layoutDeviceMenu = deviceMenu;
+            if (Event.current.type == EventType.Layout)
+            {
+                layoutDeviceMenu = deviceMenu;
+                layoutChoosingRoomLimit = choosingRoomLimit;
+            }
             if (Event.current.type == EventType.KeyDown && Event.current.keyCode == KeyCode.Escape)
             {
                 if (settings && deviceMenu.Length != 0) deviceMenu = "";
@@ -391,7 +397,7 @@ namespace BazzarSpectate
             float h = Screen.height / scale;
             bool viewing = state.joined && !settings;
             float width = Mathf.Min(w - 42, viewing ? 1320 : 560);
-            float height = Mathf.Min(h - 46, settings ? 640 : viewing ? 804 : 308);
+            float height = Mathf.Min(h - 46, settings ? 640 : viewing ? 804 : layoutChoosingRoomLimit ? 348 : 308);
             var area = new Rect((w - width) / 2, (h - height) / 2, width, height);
             GUI.DrawTexture(new Rect(0, 0, w, h), backdrop);
             GUI.Box(area, GUIContent.none, panel);
@@ -410,9 +416,11 @@ namespace BazzarSpectate
                     Send("devices");
                 }
             }
-            string closeLabel = settings ? "返回" : state.joined ? "离开" : hostPending || joinPending ? "取消" : "";
+            if (viewing && HeaderControl(new GUIContent(state.copied ? "已复制" : "复制房间号"), 108))
+                Send("copyRoom");
+            string closeLabel = settings ? "返回" : state.joined ? "离开房间" : hostPending || joinPending ? "取消" : "";
             var closeControl = closeLabel.Length > 0 ? new GUIContent(closeLabel) : new GUIContent(toolbarIcons[8], "关闭");
-            if (HeaderControl(closeControl, closeLabel.Length > 0 ? 54 : 39))
+            if (HeaderControl(closeControl, viewing ? 86 : closeLabel.Length > 0 ? 54 : 39))
             {
                 if (settings) CloseSettings();
                 else CloseView();
@@ -495,8 +503,12 @@ namespace BazzarSpectate
             GUILayout.Label("自动共享当前游戏窗口", rowLabel, GUILayout.Height(44));
             GUILayout.FlexibleSpace();
             GUI.enabled = enabled && !busy && ready;
+            if (GUILayout.Button("上限 " + Mathf.Clamp(state.roomLimit, 1, 4) + " 人 ▾",
+                textButton, GUILayout.Width(82), GUILayout.Height(44)))
+                choosingRoomLimit = !choosingRoomLimit;
             if (GUILayout.Button(hostPending ? "开房中…" : "创建房间", button, GUILayout.Width(112), GUILayout.Height(44)))
             {
+                choosingRoomLimit = false;
                 hostPending = true;
                 inviteError = false;
                 inviteValidation = "";
@@ -506,6 +518,19 @@ namespace BazzarSpectate
             }
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
+            if (layoutChoosingRoomLimit)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                for (int limit = 1; limit <= 4; ++limit)
+                {
+                    if (!GUILayout.Button(limit + " 人", state.roomLimit == limit ? primaryButton : button,
+                        GUILayout.Width(55), GUILayout.Height(32))) continue;
+                    Send("roomLimit", limit.ToString(CultureInfo.InvariantCulture));
+                    choosingRoomLimit = false;
+                }
+                GUILayout.EndHorizontal();
+            }
             var feedback = notice.Length != 0 ? notice : state.status;
             if (!inviteError && (busy || !ready || feedback.Length != 0))
                 GUILayout.Label(feedback.Length != 0 ? feedback : "正在连接房间…", body);
@@ -540,7 +565,7 @@ namespace BazzarSpectate
                 if (!state.camera) own.ClearTexture();
                 Send("camera");
             }
-            if (RoomButton(4, "成员 " + state.members.Length, members)) members = !members;
+            if (RoomButton(4, "成员 " + state.roomCount + "/" + state.roomLimit, members)) members = !members;
             if (RoomButton(5, "聊天" + (state.unread > 0 ? " " + state.unread : ""), chat))
             {
                 chat = !chat;
@@ -554,6 +579,8 @@ namespace BazzarSpectate
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && (video.Texture != null || state.recording);
             if (RoomButton(6, state.recording ? "停止录制" : "录制", state.recording)) Send("record");
+            if (!state.recording && state.settingsProtected &&
+                GUILayout.Button("▾", textButton, GUILayout.Width(32), GUILayout.Height(46))) Send("recordOptions");
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
 
@@ -730,7 +757,7 @@ namespace BazzarSpectate
             GUILayout.BeginVertical(GUILayout.Width(width));
             if (members)
             {
-                GUILayout.Label("房间成员", body);
+                GUILayout.Label("房间成员 " + state.roomCount + " / " + state.roomLimit, body);
                 memberScroll = GUILayout.BeginScrollView(memberScroll, GUILayout.Height(chat ? 133 : height - 28));
                 foreach (var member in state.members)
                 {
@@ -856,7 +883,8 @@ namespace BazzarSpectate
                 Send("recordingFileType", state.recordFileType == "mp4" ? "mkv" : "mp4");
             GUI.enabled = recordingOptionsEnabled;
             GUILayout.EndHorizontal();
-            SettingSwitch("录制包含游戏声音", state.recordSound, "recordSound");
+            SettingSwitch("录制房间语音", state.recordVoice, "recordVoice");
+            SettingSwitch("录制游戏声音", state.recordSound, "recordSound");
             GUILayout.BeginHorizontal();
             GUILayout.Label(state.recordingFolder.Length == 0 ? "Windows 视频" : state.recordingFolder, rowLabel, GUILayout.Height(36));
             GUILayout.FlexibleSpace();

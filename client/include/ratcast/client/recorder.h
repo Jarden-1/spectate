@@ -68,6 +68,7 @@ struct RecorderConfig {
     std::string path;
     bool video_only = false;  ///< omit all audio from a video recording
     bool game_audio_only = false;  ///< record the share's audio without the room mix
+    bool voice_only = false;       ///< record room speech without the share's audio
     MediaContainer video_container = MediaContainer::Matroska;
     uint32_t local_lines = 1080;  ///< upper resolution limit for a local source
     /// The sound's, in Opus: stereo at 48 kHz.
@@ -120,6 +121,7 @@ public:
     /// left out) and channels (one or two).
     void heard(std::span<const float> samples, const AudioFormat& format, Timestamp at);
     bool game_audio_only() const noexcept;
+    bool voice_only() const noexcept;
     bool takes_stream_video() const noexcept;
 
     /// A frame of this side's own sound, as `description` says (Opus): its

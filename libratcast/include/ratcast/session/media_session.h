@@ -374,6 +374,8 @@ public:
     // ── Driven by the network and a timer ───────────────────────────────────
 
     void on_peer_connected(const PeerId& peer);
+    /// Recognize a forwarder identified by the rendezvous client.
+    void recognize_forwarder(const PeerId& peer) { on_forwarder(peer); }
     /// What was sent to `peer` lately may be lost (librats' on_peer_rerouted: its
     /// link lost a cross-connect race): the streams offered are announced again
     /// and the subscriptions asked again — what is sent once, on connect.

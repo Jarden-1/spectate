@@ -3,7 +3,9 @@ import { createServer } from 'node:http';
 
 const alphabet = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 const maxRooms = 256;
+const maxPeople = 4;
 const roomLifetimeMs = 12 * 60 * 60 * 1000;
+const memberLeaseMs = 35_000;
 const mediaEndpoint = process.env.SPECTATE_MEDIA_ENDPOINT ?? '127.0.0.1:7700';
 const rooms = new Map();
 
@@ -15,44 +17,148 @@ function reply(response, status, data) {
     response.end(JSON.stringify(data));
 }
 
-const server = createServer((request, response) => {
-    const now = Date.now();
+async function readBody(request) {
+    const parts = [];
+    let total = 0;
+    for await (const part of request) {
+        total += part.length;
+        if (total > 4096) return null;
+        parts.push(part);
+    }
+    if (total === 0) return {};
+    const body = JSON.parse(Buffer.concat(parts).toString('utf8'));
+    return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
+}
+
+function validLimit(limit) {
+    return Number.isInteger(limit) && limit >= 1 && limit <= maxPeople;
+}
+
+function validClient(key) {
+    return typeof key === 'string' && /^[a-f0-9]{32}$/.test(key);
+}
+
+function validPeer(peer) {
+    return typeof peer === 'string' && /^[a-f0-9]{64}$/.test(peer);
+}
+
+function cleanup(now) {
     for (const [code, room] of rooms) {
-        if (room.expiresAt <= now) rooms.delete(code);
-    }
-
-    if (request.method === 'GET' && request.url === '/health') {
-        return reply(response, 200, { status: 'ok' });
-    }
-
-    if (request.method === 'POST' && request.url === '/rooms') {
-        if (rooms.size >= maxRooms) {
-            return reply(response, 503, { error: 'Room capacity reached.' });
+        if (room.expiresAt <= now || room.owner.expiresAt <= now) {
+            rooms.delete(code);
+            continue;
         }
-
-        let code;
-        do {
-            code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
-        } while (rooms.has(code));
-
-        const secret = randomBytes(16).toString('base64url');
-        const link = `rats://r/${secret}?via=${mediaEndpoint}`;
-        const ownerToken = randomBytes(32).toString('base64url');
-        rooms.set(code, { link, ownerToken, expiresAt: now + roomLifetimeMs });
-        return reply(response, 201, { code, link, ownerToken });
+        for (const [key, member] of room.members) {
+            if (member.expiresAt <= now) room.members.delete(key);
+        }
     }
+}
 
-    const match = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})$/.exec(request.url ?? '');
-    const room = match && rooms.get(match[1]);
-    if (room && request.method === 'GET') {
-        return reply(response, 200, { link: room.link });
+function snapshot(room) {
+    return {
+        limit: room.limit,
+        count: room.members.size + 1,
+        peers: [room.owner, ...room.members.values()].map(member => member.peer).filter(Boolean),
+    };
+}
+
+function newMember(key, now) {
+    return { key, token: randomBytes(32).toString('base64url'), expiresAt: now + memberLeaseMs, peer: '' };
+}
+
+function createRoom(body, response, now) {
+    if (!validClient(body.clientKey)) return reply(response, 426, { error: 'update' });
+    if (!validLimit(body.limit)) return reply(response, 400, { error: 'invalid_limit' });
+    if (rooms.size >= maxRooms) return reply(response, 503, { error: 'unavailable' });
+    let code;
+    do {
+        code = Array.from({ length: 8 }, () => alphabet[randomInt(alphabet.length)]).join('');
+    } while (rooms.has(code));
+    const secret = randomBytes(16).toString('base64url');
+    const owner = newMember(body.clientKey, now);
+    const room = {
+        link: `rats://r/${secret}?via=${mediaEndpoint}`,
+        owner,
+        limit: body.limit,
+        members: new Map(),
+        removed: new Set(),
+        expiresAt: now + roomLifetimeMs,
+    };
+    rooms.set(code, room);
+    return reply(response, 201, { code, link: room.link, token: owner.token, ...snapshot(room) });
+}
+
+function joinRoom(room, body, response, now) {
+    const key = body.clientKey;
+    if (!validClient(key)) return reply(response, 400, { error: 'invalid_client' });
+    if (room.removed.has(key)) return reply(response, 403, { error: 'removed' });
+    if (room.owner.key === key) return reply(response, 409, { error: 'already_joined' });
+    if (room.members.has(key)) return reply(response, 409, { error: 'already_joined' });
+    if (room.members.size + 1 >= room.limit) return reply(response, 409, { error: 'full' });
+    const member = newMember(key, now);
+    room.members.set(key, member);
+    return reply(response, 200, { link: room.link, token: member.token, ...snapshot(room) });
+}
+
+async function handle(request, response) {
+    const method = request.method;
+    const body = method === 'POST' ? await readBody(request) : {};
+    if (!body) return reply(response, 400, { error: 'invalid_request' });
+    const now = Date.now();
+    cleanup(now);
+    if (method === 'GET' && request.url === '/health') return reply(response, 200, { status: 'ok' });
+    if (method === 'POST' && request.url === '/rooms') return createRoom(body, response, now);
+
+    const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|members\/[a-f0-9]{64}))?$/.exec(request.url ?? '');
+    const room = path && rooms.get(path[1]);
+    if (!room) return reply(response, 404, { error: 'not_found' });
+    const action = path[2];
+    if (action === 'join' && method === 'POST') return joinRoom(room, body, response, now);
+    if (!action && method === 'GET') return reply(response, 426, { error: 'update' });
+
+    const bearer = request.headers.authorization;
+    const owner = bearer === `Bearer ${room.owner.token}`;
+    const member = owner ? room.owner : [...room.members.values()].find(entry => bearer === `Bearer ${entry.token}`);
+    if (!member) return reply(response, 403, { error: 'removed' });
+    if (action === 'session' && method === 'POST') {
+        if (!validPeer(body.peer)) return reply(response, 400, { error: 'invalid_peer' });
+        if ((member.peer && body.peer !== member.peer) ||
+            [room.owner, ...room.members.values()].some(other => other !== member && other.peer === body.peer))
+            return reply(response, 409, { error: 'peer_conflict' });
+        member.peer = body.peer;
+        member.expiresAt = now + memberLeaseMs;
+        return reply(response, 200, snapshot(room));
     }
-    if (room && request.method === 'DELETE' &&
-        request.headers.authorization === `Bearer ${room.ownerToken}`) {
-        rooms.delete(match[1]);
+    if (action === 'session' && method === 'DELETE' && !owner) {
+        room.members.delete(member.key);
+        return reply(response, 200, snapshot(room));
+    }
+    if (!owner) return reply(response, 403, { error: 'owner_required' });
+    if (!action && method === 'POST') {
+        if (!validLimit(body.limit)) return reply(response, 400, { error: 'invalid_limit' });
+        room.limit = body.limit;
+        return reply(response, 200, snapshot(room));
+    }
+    if (!action && method === 'DELETE') {
+        rooms.delete(path[1]);
         return reply(response, 200, {});
     }
-    return reply(response, 404, { error: 'Room not found.' });
+    if (action?.startsWith('members/') && method === 'DELETE') {
+        const peer = action.slice('members/'.length);
+        const removed = [...room.members.values()].find(entry => entry.peer === peer);
+        if (!removed) return reply(response, 404, { error: 'member_not_found' });
+        room.members.delete(removed.key);
+        room.removed.add(removed.key);
+        return reply(response, 200, snapshot(room));
+    }
+    return reply(response, 404, { error: 'not_found' });
+}
+
+const server = createServer((request, response) => {
+    handle(request, response).catch(() => {
+        if (!response.headersSent && !response.destroyed)
+            reply(response, 400, { error: 'invalid_request' });
+    });
 });
 
 server.listen(Number(process.env.SPECTATE_ROOM_PORT ?? 8790), '127.0.0.1');

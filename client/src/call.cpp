@@ -234,7 +234,8 @@ Call::Call(CallConfig config, CallHandlers handlers)
                           ? std::function<bool(const PeerId&)>([this](const PeerId& peer) {
                                 return is_server(peer);
                             })
-                          : std::function<bool(const PeerId&)>{}}));
+                          : std::function<bool(const PeerId&)>{}},
+        std::chrono::milliseconds(10), config_.managed_room ? Admission::Required : Admission::Everyone));
     // What this side decodes, for senders to code their pictures to it in.
     if (config_.playback.pictures || config_.playback.cameras)
         decodes_ = config_.playback.decodes.value_or(live_video_decoders());
@@ -302,7 +303,13 @@ Call::Call(CallConfig config, CallHandlers handlers)
         meeting.servers = config_.servers;
         rendezvous_ = node_.add_subsystem(std::make_unique<librats::Rendezvous>(meeting));
         // A server learnt of from a member was taken for a member as it came.
-        rendezvous_->on_server_found([this](const PeerId& peer) { notify(handlers_.left, peer); });
+        rendezvous_->on_server_found([this](const PeerId& peer) {
+            if (config_.managed_room) {
+                media_->admit(peer);
+                session().recognize_forwarder(peer);
+            }
+            notify(handlers_.left, peer);
+        });
         rendezvous_->on_servers(
             [this](const PeerId& server, const std::vector<librats::Address>& told) {
                 LOG_DEBUG("call", "server " << server.short_hex() << " told of " << told.size()
@@ -360,7 +367,14 @@ Call::Call(CallConfig config, CallHandlers handlers)
         });
     }
     node_.on_peer_connected([this](const librats::Peer& peer) {
-        if (is_server(peer.id())) return;
+        if (is_server(peer.id())) {
+            if (config_.managed_room) {
+                media_->admit(peer.id());
+                session().recognize_forwarder(peer.id());
+            }
+            return;
+        }
+        if (!media_->admitted(peer.id())) return;
         bool back = false;
         {
             std::lock_guard lock(members_mutex_);
@@ -370,7 +384,7 @@ Call::Call(CallConfig config, CallHandlers handlers)
         notify(handlers_.joined, peer.id());
     });
     node_.on_peer_disconnected([this, redials](const PeerId& peer, librats::CloseReason reason) {
-        if (is_server(peer)) return;
+        if (is_server(peer) || !media_->admitted(peer)) return;
         const bool lost = redials && librats::ReconnectionService::lost(reason);
         {
             std::lock_guard lock(members_mutex_);
@@ -461,8 +475,36 @@ std::vector<std::string> Call::invites() const {
 
 std::vector<PeerId> Call::peers() const {
     std::vector<PeerId> peers = node_.connected_peers();
-    std::erase_if(peers, [this](const PeerId& peer) { return is_server(peer); });
+    std::erase_if(peers, [this](const PeerId& peer) {
+        return is_server(peer) || !media_->admitted(peer);
+    });
     return peers;
+}
+
+void Call::set_room_members(std::vector<PeerId> members) {
+    if (!config_.managed_room) return;
+    std::erase(members, id());
+    for (const auto& [peer, announcements] : room_members_) {
+        if (std::ranges::find(members, peer) != members.end()) continue;
+        media_->dismiss(peer);
+        std::lock_guard lock(members_mutex_);
+        away_.erase(peer);
+        said_.erase(peer);
+    }
+    std::erase_if(room_members_, [&members](const auto& entry) {
+        return std::ranges::find(members, entry.first) == members.end();
+    });
+    const auto connected = node_.connected_peers();
+    for (const PeerId& peer : members) {
+        auto [entry, added] = room_members_.try_emplace(peer, 0);
+        if (added) {
+            media_->admit(peer);
+        } else if (entry->second < 3 && std::ranges::find(connected, peer) != connected.end()) {
+            // Members receive their first directory snapshots at different times.
+            session().on_peer_rerouted(peer);
+            ++entry->second;
+        }
+    }
 }
 
 std::vector<PeerId> Call::away() const {
@@ -740,6 +782,7 @@ Result<void> Call::record(RecorderConfig config, std::unique_ptr<VideoSource> so
     std::lock_guard lifecycle(recording_lifecycle_);
     if (recorder()) return fail(Errc::InvalidArgument);
     const bool mixed_audio = !config.video_only && !config.game_audio_only;
+    const bool voice_only = config.voice_only;
     config.keyframe_needed = [this](const PeerId& peer, StreamId stream) {
         ask_keyframe(peer, stream);
     };
@@ -758,7 +801,7 @@ Result<void> Call::record(RecorderConfig config, std::unique_ptr<VideoSource> so
         mixer_->set_tap([recording, format = config_.playback.sound->format()](
                             std::span<const float> out, Timestamp play_time) {
             recording->heard(out, format, play_time);
-        });
+        }, voice_only);
     }
     // The pictures begin with a keyframe: asked for now, not as they come.
     {
@@ -803,7 +846,8 @@ void Call::sent(const StreamDescription& description, const FrameInfo& info,
         recording->takes_stream_video()) {
         recording->picture(id(), description, info, Buffer::copy_of(payload), info.capture_time);
     } else if (description.kind() == MediaKind::Audio &&
-               (!recording->game_audio_only() || description.id == kScreenSoundStream)) {
+               (!recording->game_audio_only() || description.id == kScreenSoundStream) &&
+               (!recording->voice_only() || description.label == kVoiceLabel)) {
         recording->sound(description, info, Buffer::copy_of(payload));
     }
 }
@@ -851,7 +895,7 @@ void Call::play(Playing<Player>& slot, const PeerId& peer, const StreamDescripti
                 heard(peer, capture_time, play_time);
             };
         }
-        output = mixer_->input();
+        output = mixer_->input(!voice);
         if (!voice) {
             output->set_volume(share_volume_);
         } else if (const auto set = volumes_.find(peer); set != volumes_.end()) {

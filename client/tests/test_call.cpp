@@ -9,6 +9,7 @@
 #include "ratcast/client/camera.h"
 #include "ratcast/client/screen_share.h"
 #include "ratcast/client/voice.h"
+#include "ratcast/session/media_service.h"
 
 #include <gtest/gtest.h>
 
@@ -1047,7 +1048,9 @@ TEST_F(CallTest, TwoMembersWithNoWayBetweenThemMeetThroughAThird) {
 /// carries what no punch gets through.
 class StandInServer {
 public:
-    StandInServer() : node_(node_config()) {
+    explicit StandInServer(bool forward = false) : node_(node_config()) {
+        if (forward)
+            node_.add_subsystem(std::make_unique<MediaService>(SessionHandlers{}, SessionConfig{.forwarder = true}));
         librats::Rendezvous::Config meeting;
         meeting.serve = true;
         node_.add_subsystem(std::make_unique<librats::Rendezvous>(meeting));
@@ -1372,6 +1375,47 @@ TEST_F(CallTest, CallsMeetByPeerIdAtAServerWhichIsNoMember) {
     EXPECT_EQ(host.told_times("joined"), 1u);
     EXPECT_FALSE(guest.told("left"));
     EXPECT_EQ(host->servers(), std::vector<PeerId>{server.id()});
+}
+
+TEST_F(CallTest, RevokingAManagedViewerKeepsTheOtherViewerPlaying) {
+    VideoEncoderConfig probe;
+    probe.width = 320;
+    probe.height = 240;
+    if (!open_video_encoder(probe)) GTEST_SKIP() << "no video encoder here";
+
+    StandInServer server(true);
+    const RoomSecret secret{};
+    CallConfig managed = at_server(server, RatsUrl{secret});
+    managed.mesh = true;
+    managed.managed_room = true;
+    CallConfig hosting = managed;
+    hosting.screen_via_server = true;
+    Side host, removed, stays;
+    host.start(hosting, false, false);
+    removed.start(managed);
+    stays.start(managed);
+    ASSERT_TRUE(wait_for([&] { return !host->servers().empty(); }));
+    EXPECT_TRUE(host->peers().empty());
+    ScreenShareConfig share{.window = true};
+    share.video.bitrate = 1'000'000;
+    ASSERT_TRUE(publish_screen_share(*host,
+        {.pictures = std::make_unique<PatternSource>(PatternConfig{PixelFormat::NV12, 320, 240, 30, 1})},
+        share));
+
+    host->set_room_members({removed->id(), stays->id()});
+    removed->set_room_members({host->id(), stays->id()});
+    stays->set_room_members({host->id(), removed->id()});
+    host->set_room_members({removed->id(), stays->id()});
+    ASSERT_TRUE(wait_for([&] { return removed.pictures() >= 5 && stays.pictures() >= 5; }));
+
+    host->set_room_members({stays->id()});
+    stays->set_room_members({host->id()});
+    EXPECT_EQ(host->peers(), std::vector<PeerId>{stays->id()});
+    std::this_thread::sleep_for(2s);  // Drain pictures sealed with the previous media key.
+    const size_t cut = removed.pictures();
+    const size_t playing = stays.pictures();
+    ASSERT_TRUE(wait_for([&] { return stays.pictures() >= playing + 15; }));
+    EXPECT_EQ(removed.pictures(), cut);
 }
 
 // A room's member that knows no server meets at the one another member names:

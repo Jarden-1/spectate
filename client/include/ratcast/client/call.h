@@ -221,6 +221,7 @@ struct CallConfig {
     /// while the copies through its uplink are short (SessionConfig::relays).
     bool relays = true;
     bool screen_via_server = false;  ///< the game window goes through one server forwarder
+    bool managed_room = false;       ///< Spectate authorizes peers through its room directory
     /// A peer whose link stays silent this long is lost (librats' UDP idle
     /// timeout); zero: librats' own, 45 s. A link silent for less is kept,
     /// and plays on when it hears again.
@@ -314,6 +315,7 @@ public:
     /// call does not listen.
     std::vector<std::string> invites() const;
     std::vector<PeerId> peers() const;
+    void set_room_members(std::vector<PeerId> members);
     /// The peers lost and dialed again (CallConfig::redial_for): none of
     /// peers(), members still.
     std::vector<PeerId> away() const;
@@ -535,6 +537,7 @@ private:
     /// The peers away, and what each member last said of itself: kept while
     /// it is away and as it comes back, until it says again.
     mutable std::mutex members_mutex_;
+    std::map<PeerId, int> room_members_;  ///< indexed by the controller thread
     std::set<PeerId> away_;
     std::map<PeerId, Presence> said_;
     /// The card each member's presence carried, as encoded, and what checking
