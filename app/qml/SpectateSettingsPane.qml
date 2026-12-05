@@ -1,0 +1,387 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Flickable {
+    id: settings
+    required property var room
+    required property var call
+    required property var preferences
+    signal chooseRecordingFolder()
+
+    function resetNickname() {
+        settingsName.text = call.name
+    }
+
+    anchors.fill: parent
+    anchors.margins: 15
+    clip: true
+    contentWidth: width
+    boundsBehavior: Flickable.StopAtBounds
+    contentHeight: settingsContent.implicitHeight
+    ScrollBar.vertical: ScrollBar {
+        id: settingsScrollbar
+        policy: ScrollBar.AlwaysOn
+        implicitWidth: 10
+        padding: 0
+        minimumSize: Math.min(1, 24 / Math.max(1, height))
+        interactive: size < 1
+        Accessible.name: "观战设置滚动条"
+        background: Rectangle {
+            radius: 2
+            color: "#402919"
+        }
+        contentItem: Rectangle {
+            visible: settingsScrollbar.interactive
+            radius: 3
+            color: settingsScrollbar.pressed || settingsScrollbar.hovered ? "#e3a05a" : "#d18b43"
+        }
+    }
+    ColumnLayout {
+        id: settingsContent
+        width: Math.max(0, parent.width - settingsScrollbar.width - 10)
+        spacing: 6
+        SettingsHeading { text: "个人与设备" }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: 16
+            rowSpacing: settings.room.settingsRowSpacing
+            SettingsLabel { text: "你的昵称" }
+            TextField {
+                id: settingsName
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: 40
+                maximumLength: 32
+                leftPadding: 12
+                rightPadding: 12
+                color: settings.room.settingsInk
+                font.weight: Font.DemiBold
+                selectByMouse: true
+                Accessible.name: "你的昵称"
+                onTextEdited: settings.room.queueNickname(text)
+                onEditingFinished: {
+                    settings.room.saveNickname(text)
+                    text = call.name
+                }
+                background: Plate {
+                    corner: 6
+                    lit: settingsName.activeFocus || settingsName.hovered
+                    faceLight: "#b5333031"
+                    faceDark: "#ed201b1b"
+                }
+            }
+            SettingsLabel { text: "麦克风" }
+            DevicePicker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                devices: call.microphoneDevices
+                selected: call.microphoneDevice
+                onChosen: id => call.microphoneDevice = id
+            }
+            SettingsLabel { text: "耳机／扬声器" }
+            DevicePicker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                devices: call.speakerDevices
+                selected: call.speakerDevice
+                onChosen: id => call.speakerDevice = id
+            }
+            SettingsLabel { text: "摄像头" }
+            DevicePicker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                devices: call.cameraDevices
+                selected: call.cameraDevice
+                onChosen: id => call.cameraDevice = id
+            }
+        }
+        Label {
+            visible: settings.room.devicesListed && !call.microphoneDevices.length &&
+                !call.speakerDevices.length && !call.cameraDevices.length && !call.deviceFailures
+            text: "未发现可另选的设备"
+        }
+        Label {
+            visible: !!call.deviceFailures
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: "部分设备检测失败。可使用系统默认，或重新检测。"
+        }
+        Action {
+            visible: !!call.deviceFailures
+            text: "重新检测"
+            onClicked: call.listDevices()
+        }
+        SettingsHeading { text: "观看" }
+        RowLayout {
+            visible: settings.room.hostControlsVisible && !!settings.room.practiceViewer
+            Layout.fillWidth: true
+            SettingsLabel { text: "单机联调"; Layout.fillWidth: true }
+            Action {
+                text: "新增虚拟观众"
+                enabled: settings.room.practiceCreated < 3 && settings.room.roomCount < settings.room.roomLimit
+                onClicked: settings.room.openPracticeViewer(settings.room.practiceCreated + 1)
+            }
+        }
+        RowLayout {
+            visible: settings.room.hostControlsVisible && settings.room.practiceCreated > 0
+            Layout.fillWidth: true
+            SettingsLabel { text: "观众身份" }
+            Picker {
+                Layout.fillWidth: true
+                Accessible.name: "虚拟观众身份"
+                choices: Array.from({length: settings.room.practiceCreated}, (_, index) =>
+                    ({ id: String(index + 1), name: "虚拟观众 " + (index + 1) }))
+                selected: String(settings.room.selectedPractice)
+                onChosen: slot => settings.room.selectedPractice = Number(slot)
+            }
+            Action {
+                text: "切换视角"
+                onClicked: settings.room.openPracticeViewer(settings.room.selectedPractice)
+            }
+        }
+        Repeater {
+            model: ["laser", "enchant"]
+            delegate: RowLayout {
+                id: shortcutRow
+                required property string modelData
+                readonly property bool isLaser: modelData === "laser"
+                readonly property string label: isLaser ? "激光笔快捷键" : "附魔快捷键"
+                Layout.fillWidth: true
+                SettingsLabel { text: shortcutRow.label }
+                Action {
+                    Layout.fillWidth: true
+                    Accessible.name: shortcutRow.label + " " + text
+                    text: settings.room.shortcutCapture === shortcutRow.modelData
+                        ? (settings.room.shortcutCaptureError || "按下 1–2 个键，松开保存")
+                        : Array.from(shortcutRow.isLaser ? settings.room.laserKeyCodes : settings.room.enchantKeyCodes)
+                            .map(settings.room.laserKeyName).join(" + ")
+                    onClicked: {
+                        settings.room.shortcutCapture = settings.room.shortcutCapture === shortcutRow.modelData ? "" : shortcutRow.modelData
+                        settings.room.shortcutCaptureError = ""
+                        if (settings.room.laserCaptureArmed) forceActiveFocus()
+                    }
+                }
+            }
+        }
+        SettingsCheck {
+            text: "显示他人的标记"
+            checked: preferences.showRoomMarks
+            onToggled: next => preferences.showRoomMarks = next
+        }
+        SettingsCheck {
+            text: "悬停查看物品说明"
+            checked: preferences.inspectCards
+            onToggled: next => preferences.inspectCards = next
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            SettingsLabel { text: "游戏播放音量" }
+            Slider {
+                id: settingsVolume
+                Layout.fillWidth: true
+                from: 0
+                to: settings.room.maxGameVolume
+                stepSize: 0.05
+                value: call.shareVolume
+                onMoved: call.shareVolume = value
+                Accessible.name: "游戏播放音量"
+                implicitHeight: 34
+                background: Plate {
+                    x: settingsVolume.leftPadding
+                    y: (settingsVolume.height - height) / 2
+                    width: settingsVolume.availableWidth
+                    height: 10
+                    corner: 4
+                    lit: settingsVolume.visualFocus
+                    faceLight: "#38261b"
+                    faceDark: "#241a14"
+                    Rectangle {
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: 3
+                        width: Math.max(0, (parent.width - 6) * settingsVolume.visualPosition)
+                        height: 4
+                        radius: 1
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: "#ffc06d" }
+                            GradientStop { position: 1; color: "#b96728" }
+                        }
+                    }
+                }
+                handle: Rectangle {
+                    x: settingsVolume.leftPadding + settingsVolume.visualPosition * (settingsVolume.availableWidth - width)
+                    y: (settingsVolume.height - height) / 2
+                    width: 21
+                    height: 21
+                    radius: width / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: settingsVolume.hovered ? "#ffe9a6" : "#e4b366" }
+                        GradientStop { position: 1; color: "#935720" }
+                    }
+                    border.color: settingsVolume.visualFocus ? "#fff1b9" : "#67391d"
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 3
+                        radius: width / 2
+                        gradient: Gradient {
+                            GradientStop { position: 0; color: settingsVolume.pressed ? "#93daef" : "#559fcb" }
+                            GradientStop { position: 1; color: "#234b66" }
+                        }
+                    }
+                }
+            }
+            Label { text: Math.round(call.shareVolume * 100) + "%"; color: settings.room.settingsInk }
+        }
+        SettingsCheck {
+            text: "观看时显示播放帧率"
+            checked: preferences.showFps
+            onToggled: next => preferences.showFps = next
+        }
+        SettingsCheck {
+            text: "镜像本地摄像头画面"
+            checked: preferences.mirrorSelf
+            onToggled: next => preferences.mirrorSelf = next
+        }
+        SettingsHeading { text: "录制" }
+        GridLayout {
+            Layout.fillWidth: true
+            columns: 2
+            columnSpacing: 16
+            rowSpacing: settings.room.settingsRowSpacing
+            SettingsLabel { text: "房主录制分辨率" }
+            Picker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: "房主录制分辨率"
+                enabled: !call.recording.length
+                choices: settings.room.recordResolutions
+                defaultChoice: "1080"
+                selected: preferences.recordingResolution
+                onChosen: id => preferences.recordingResolution = id
+            }
+            SettingsLabel { text: "录像格式" }
+            Picker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: "录像格式"
+                enabled: !call.recording.length
+                choices: settings.room.recordFormats
+                defaultChoice: "mp4"
+                selected: preferences.recordingFileType
+                onChosen: id => preferences.recordingFileType = id
+            }
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: "观众的录像以收到的画面为准。"
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Label {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideMiddle
+                text: preferences.recordingFolder.toString() || "Windows 视频"
+            }
+            Action { text: "更改目录"; onClicked: settings.chooseRecordingFolder() }
+            Action { visible: !!call.recorded; text: "打开录像目录"; onClicked: call.showRecorded() }
+        }
+        SettingsCheck {
+            text: "录制房间语音"
+            checked: preferences.recordRoomVoice
+            onToggled: next => preferences.recordRoomVoice = next
+        }
+        SettingsCheck {
+            text: "录制游戏声音"
+            checked: preferences.recordGameSound
+            onToggled: next => preferences.recordGameSound = next
+        }
+        SettingsCheck {
+            text: "观众离开提示音"
+            checked: preferences.leaveSound
+            onToggled: next => preferences.leaveSound = next
+        }
+        SettingsHeading { text: "更新" }
+        RowLayout {
+            Layout.fillWidth: true
+            Label { Layout.fillWidth: true; text: settings.room.testVersion }
+            Action {
+                text: "检查测试版更新"
+                enabled: !settings.room.updateChecking && !settings.room.updateCheckAt
+                onClicked: settings.room.checkUpdate(true)
+            }
+        }
+        Label {
+            visible: text.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: settings.room.updateMessage
+        }
+        Label {
+            visible: settings.room.hosting
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: "Alt+Shift+S 聚焦共享条，Alt+Shift+D 聚焦通话面板。将指针放在本机面板上按 Alt+Shift+P 可复制面板截图。"
+        }
+    }
+
+    component DevicePicker: Picker {
+        required property var devices
+        choices: [{ id: "", name: "系统默认" }].concat(devices)
+    }
+
+    component SettingsHeading: Label {
+        Layout.fillWidth: true
+        Layout.topMargin: 9
+        font.pixelSize: 17
+        font.bold: true
+        color: "#ffd2a1"
+    }
+
+    component SettingsLabel: Label {
+        font.pixelSize: 15
+        font.weight: Font.DemiBold
+        color: settings.room.settingsAmber
+    }
+
+    component SettingsCheck: RowLayout {
+        id: setting
+        property string text
+        property bool checked
+        signal toggled(bool next)
+        Layout.fillWidth: true
+        SettingsLabel {
+            Layout.fillWidth: true
+            text: setting.text
+            wrapMode: Text.Wrap
+        }
+        Action {
+            Layout.preferredWidth: 57
+            checkable: true
+            checked: setting.checked
+            text: setting.checked ? "开" : "关"
+            Accessible.name: setting.text
+            onToggled: setting.toggled(checked)
+            background: Plate {
+                corner: 6
+                lit: parent.hovered || parent.visualFocus
+                enamel: setting.checked
+                pressed: parent.down
+                faceLight: "#46372d"
+                faceDark: "#211c1a"
+            }
+        }
+    }
+
+    component Picker: SpectateSettingsPicker {
+        settingsInk: settings.room.settingsInk
+        gameGold: settings.room.gameGold
+        motionEnabled: settings.room.motionEnabled
+    }
+
+    component Plate: SpectatePlate { motionEnabled: settings.room.motionEnabled }
+    component Action: SpectateActionButton { motionEnabled: settings.room.motionEnabled }
+
+}

@@ -1,0 +1,151 @@
+param(
+    [Parameter(Mandatory)] [string] $Csc,
+    [string] $Archive
+)
+
+$ErrorActionPreference = 'Stop'
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$temp = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
+$fixture = Join-Path $temp ("spectate-install-test-" + [Guid]::NewGuid().ToString('N'))
+$game = Join-Path $fixture 'Game with spaces'
+$loader = Join-Path $game 'BepInEx'
+$installed = Join-Path $loader 'plugins/BazzarSpectate'
+$package = Join-Path $fixture 'package'
+$payload = Join-Path $package 'BazzarSpectate'
+$updaterName = 'BazzarSpectateUpdater.exe'
+$installer = Join-Path $package 'Install Bazzar spectate.exe'
+$actor = $null
+$worker = $null
+
+function Invoke-Checked([string] $Program, [string[]] $Arguments, [int] $Expected = 0) {
+    $process = Start-Process -FilePath $Program -ArgumentList $Arguments -PassThru -WindowStyle Hidden
+    if (!$process.WaitForExit(45000)) {
+        Stop-Process -Id $process.Id
+        throw "Timed out: $Program"
+    }
+    if ($process.ExitCode -ne $Expected) { throw "Unexpected exit code $($process.ExitCode): $Program" }
+}
+
+function Compile([string] $Output, [string[]] $Sources, [string[]] $References = @(), [string] $Target = 'winexe') {
+    & $Csc /nologo "/target:$Target" /platform:x64 "/out:$Output" @References @Sources
+    if ($LASTEXITCODE) { throw "Cannot compile $Output" }
+}
+
+function Assert-Installed([string] $Expected) {
+    $actual = (Get-Content -LiteralPath (Join-Path $installed 'test-version.txt') -Raw).Trim()
+    if ($actual -cne $Expected) { throw "Expected $Expected, installed $actual" }
+}
+
+try {
+    New-Item -ItemType Directory -Path "$game/TheBazaar_Data/Managed", "$loader/core", $package -Force | Out-Null
+    New-Item -ItemType File -Path "$game/TheBazaar_Data/Managed/TheBazaarRuntime.dll", "$loader/core/BepInEx.dll" | Out-Null
+    $actorSource = Join-Path $fixture 'FakeGame.cs'
+    @'
+using System.IO;
+using System.Threading;
+
+internal static class FakeGame
+{
+    private static void Main(string[] args)
+    {
+        while (!File.Exists(args[0])) Thread.Sleep(50);
+    }
+}
+'@ | Set-Content -LiteralPath $actorSource -Encoding utf8
+    $gameExe = Join-Path $game 'TheBazaar.exe'
+    Compile $gameExe @($actorSource) @() 'exe'
+
+    if ($Archive) {
+        Expand-Archive -LiteralPath $Archive -DestinationPath $package
+    } else {
+        New-Item -ItemType Directory -Path "$payload/media", "$payload/companion/plugins/platforms" -Force | Out-Null
+        $sources = @("$repo/game/installer/GameProcess.cs", "$repo/game/installer/PluginInstall.cs")
+        Compile $installer ($sources + "$repo/game/installer/Installer.cs") @(
+            '/reference:System.Windows.Forms.dll', '/reference:System.IO.Compression.FileSystem.dll')
+        Compile (Join-Path "$payload/media" $updaterName) ($sources + "$repo/game/installer/TestUpdater.cs") @(
+            '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll')
+        Set-Content -LiteralPath "$payload/test-version.txt" -Value '0.3.0-dev.30' -Encoding utf8
+        Set-Content -LiteralPath "$payload/BazzarSpectate.dll" -Value 'fixture plugin' -Encoding utf8
+        Set-Content -LiteralPath "$payload/media/spectate-game-bridge.exe" -Value 'fixture bridge' -Encoding utf8
+        Set-Content -LiteralPath "$payload/companion/ratcast.exe" -Value 'fixture companion' -Encoding utf8
+        Set-Content -LiteralPath "$payload/companion/plugins/platforms/qwindows.dll" -Value 'fixture Qt platform' -Encoding utf8
+        $manifest = @('0.3.0-dev.30') + @(Get-ChildItem -LiteralPath $payload -Recurse -File | Sort-Object FullName | ForEach-Object {
+            $relative = $_.FullName.Substring($payload.Length + 1).Replace('\', '/')
+            (Get-FileHash -LiteralPath $_.FullName).Hash.ToLowerInvariant() + [char]9 + $relative
+        })
+        Set-Content -LiteralPath "$package/package-manifest.txt" -Value $manifest -Encoding utf8
+    }
+
+    $initial = (Get-Content -LiteralPath "$payload/test-version.txt" -Raw).Trim()
+    if ($initial -notmatch '^(\d+\.\d+\.\d+-dev\.)(\d+)$') { throw 'Invalid fixture version' }
+    $next = $Matches[1] + (1 + [int] $Matches[2])
+    Invoke-Checked $installer @('--install-game', ('"' + $game + '"'))
+    Assert-Installed $initial
+    $updater = Join-Path $loader $updaterName
+    foreach ($file in @(Get-Content -LiteralPath "$package/package-manifest.txt" | Select-Object -Skip 1)) {
+        $hash, $relative = $file -split '\t', 2
+        if ((Get-FileHash -LiteralPath (Join-Path $installed $relative)).Hash -ne $hash) {
+            throw "Installed file differs: $relative"
+        }
+    }
+
+    $channel = Join-Path $fixture 'channel'
+    $objects = Join-Path $channel 'objects'
+    New-Item -ItemType Directory -Path $objects -Force | Out-Null
+    $versionFile = Join-Path $fixture 'new-version.txt'
+    Set-Content -LiteralPath $versionFile -Value $next -Encoding utf8
+    $versionHash = (Get-FileHash -LiteralPath $versionFile).Hash.ToLowerInvariant()
+    $rows = @(Get-Content -LiteralPath "$package/package-manifest.txt" | Select-Object -Skip 1 | ForEach-Object {
+        if ($_ -match '\ttest-version\.txt$') { $versionHash + [char]9 + 'test-version.txt' } else { $_ }
+    })
+    Set-Content -LiteralPath "$channel/manifest.txt" -Value (@($next) + $rows) -Encoding utf8
+    Set-Content -LiteralPath "$loader/BazzarSpectate.update-source.txt" -Value $channel -Encoding utf8
+    $probeOutput = Join-Path $fixture 'probe.txt'
+    $probe = Start-Process -FilePath $updater -ArgumentList '--probe-from-game' -WindowStyle Hidden -PassThru -RedirectStandardOutput $probeOutput
+    if (!$probe.WaitForExit(15000)) {
+        Stop-Process -Id $probe.Id
+        throw 'Update probe timed out'
+    }
+    if ($probe.ExitCode -ne 0 -or (Get-Content -LiteralPath $probeOutput -Raw).Trim() -cne "available|$next") {
+        throw 'The installed updater did not offer the new version'
+    }
+
+    Set-Content -LiteralPath "$objects/$versionHash" -Value 'corrupt update' -Encoding utf8
+    Invoke-Checked $updater @('--apply-source', ('"' + $channel + '"')) 1
+    Assert-Installed $initial
+    Copy-Item -LiteralPath $versionFile -Destination "$objects/$versionHash" -Force
+
+    $stop = Join-Path $fixture 'close-game.txt'
+    $actor = Start-Process -FilePath $gameExe -ArgumentList ('"' + $stop + '"') -WindowStyle Hidden -PassThru
+    $worker = Start-Process -FilePath $updater -ArgumentList '--from-game' -WindowStyle Hidden -PassThru
+    $status = Join-Path $loader 'BazzarSpectate.update-status.txt'
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    do {
+        Start-Sleep -Milliseconds 100
+        $message = if (Test-Path -LiteralPath $status) { Get-Content -LiteralPath $status -Raw -ErrorAction SilentlyContinue }
+        if ($worker.HasExited) { throw "Updater exited before the fixture game: $message" }
+    } until ($message -like "$next 已下载*" -or [DateTime]::UtcNow -ge $deadline)
+    if ($message -notlike "$next 已下载*") { throw "Updater did not stage the package while the game was open: $message" }
+    Assert-Installed $initial
+    New-Item -ItemType File -Path $stop | Out-Null
+    if (!$actor.WaitForExit(8000) -or !$worker.WaitForExit(20000) -or $worker.ExitCode -ne 0) {
+        throw 'Updater did not complete after the fixture game closed'
+    }
+    Assert-Installed $next
+
+    Invoke-Checked $installer @('--install-game', ('"' + $game + '"')) 1
+    Assert-Installed $next
+    Write-Output "Install, update discovery, corrupt update rejection, apply on close, and downgrade rejection passed ($initial → $next)."
+} finally {
+    foreach ($process in @($actor, $worker)) {
+        if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }
+    }
+    if (Test-Path -LiteralPath $fixture) {
+        $resolved = (Resolve-Path -LiteralPath $fixture).Path
+        if (![IO.Path]::GetDirectoryName($resolved).Equals($temp, 'OrdinalIgnoreCase') -or
+            [IO.Path]::GetFileName($resolved) -notmatch '^spectate-install-test-[a-f0-9]{32}$') {
+            throw 'Refusing to remove an unexpected fixture directory'
+        }
+        Remove-Item -LiteralPath $resolved -Recurse -Force
+    }
+}

@@ -3,6 +3,23 @@
 以 2026 年 12 月 5 日审查的 `05469d5` 为基准。正文逐项说明 Git 跟踪的 692 个路径，子模块本体列为一个指针。
 目录说明可以先看概览，具体修改入口请在各节按文件名查找。
 
+## dev.31 观战模块调整
+
+| 路径 | 职责 |
+| --- | --- |
+| `app/src/spectate_window.{h,cpp}` | Windows 伴随进程与本机观战入口，负责游戏窗口跟随、浮层、光标、输入和保护截图。 |
+| `app/call/spectate_call.cpp`、`app/call/call_recording.cpp` | 观战房间和共享动作、更新与批注时间，以及通话和游戏录制入口。 |
+| `app/qml/SpectateRoomSession.qml` | 房间续租和成员权限变更请求的生命周期。 |
+| `app/qml/SpectateChatBody.qml`、`SpectateSettingsPane.qml` | 房间聊天和共享的设置内容。 |
+| `app/qml/SpectatePlate.qml`、`SpectateActionButton.qml`、`SpectateSettingsPicker.qml` | 房间与设置共用的底板、操作按钮及选择器。 |
+| `app/qml/SpectateLaserTrace.qml`、`SpectateMonsterBoard.qml`、`SpectateCardNote.qml` | 激光轨迹、怪物阵容和共用说明卡。 |
+| `app/qml/SpectateCardSnapshot.js`、`game/mod/CardSnapshotWire.cs` | Qt 命令解析与 Unity 快照大小校验。 |
+| `app/tests/spectate-wire.json`、`tst_spectate_wire.qml`、`game/tests/CardSnapshotWireTests.cs` | 跨端协议夹具和测试。 |
+| `tools/release-spectate.ps1`、`tools/publish-spectate-site.py`、`tools/tests/test-spectate-install.ps1` | 完整打包发布、服务器校验安装文件，以及安装更新回归。 |
+| `game/mod/FrameReader.cs`、`game/bridge/shared_frames.h` | 已随无调用者的旧帧传输路径移除。 |
+
+## 基准目录概览
+
 | 目录 | 条目数 | 主要职责 |
 | --- | ---: | --- |
 | `.` | 10 | 根目录和项目约定 |

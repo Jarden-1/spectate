@@ -9,6 +9,7 @@ import QtQuick.Layouts
 import QtQuick.Shapes
 import Ratcast.Call
 import Ratcast.Video
+import "SpectateCardSnapshot.js" as CardSnapshot
 
 ApplicationWindow {
     id: root
@@ -159,6 +160,9 @@ ApplicationWindow {
     Material.background: gameInk
     Material.foreground: "#f1dcc1"
     font.family: "Microsoft YaHei UI"
+
+    readonly property alias callController: call
+    readonly property alias spectatePreferences: preferences
 
     Settings {
         id: preferences
@@ -427,51 +431,27 @@ ApplicationWindow {
         call.setSpectatePeers(reply.peers)
     }
 
-    function pollRoom() {
-        const peer = call.spectatePeerId()
-        if (!roomToken || !peer || roomPoll.active || roomChange.active) return
-        roomPoll.send("POST", roomApi + "/rooms/" + roomCode + "/session", roomToken, { peer })
-    }
-
-    SpectateRoomRequest {
-        id: roomPoll
-        onCompleted: (request, timedOut) => {
-            if (timedOut) return
-            if (request.status === 200) {
-                const reply = roomPoll.snapshot(request)
-                if (reply) root.updateRoomMembers(reply)
-            } else if (request.status === 403 || request.status === 404) {
-                call.leave()
-                root.status = root.roomError(request)
-            }
+    SpectateRoomSession {
+        id: roomSession
+        endpoint: root.roomApi + "/rooms/" + root.roomCode
+        token: root.roomToken
+        ownsLease: root.ownsRoomLease
+        peer: () => call.spectatePeerId()
+        onSnapshotReceived: reply => root.updateRoomMembers(reply)
+        onMembershipLost: request => {
+            call.leave()
+            root.status = root.roomError(request)
         }
-    }
-
-    function changeRoom(method, suffix, body) {
-        if (!ownsRoomLease || !roomToken || roomChange.active) return
-        roomPoll.cancel()
-        roomChange.send(method, roomApi + "/rooms/" + roomCode + suffix, roomToken, body)
-    }
-
-    SpectateRoomRequest {
-        id: roomChange
-        onCompleted: (request, timedOut) => {
-            const reply = !timedOut && request.status === 200 ? roomChange.snapshot(request) : null
-            if (reply) {
-                root.updateRoomMembers(reply)
-                root.status = ""
-            } else if (timedOut) {
-                root.status = "房间操作超时，请重试"
-            } else {
-                root.status = request.status === 200 ? "房间服务返回了无效数据" : root.roomError(request)
-            }
-            root.pollRoom()
+        onChangeCompleted: (request, timedOut, valid) => {
+            if (valid) root.status = ""
+            else if (timedOut) root.status = "房间操作超时，请重试"
+            else root.status = request.status === 200 ? "房间服务返回了无效数据" : root.roomError(request)
         }
     }
 
     function setRoomLimit(next) {
         preferences.roomLimit = next
-        if (ownsRoomLease) changeRoom("POST", "", { limit: next })
+        if (ownsRoomLease) roomSession.change("POST", "", { limit: next })
     }
 
     function enterRoom(link, asHost) {
@@ -479,7 +459,7 @@ ApplicationWindow {
         call.muted = true
         call.camera = false
         call.openSpectateRoom(link, asHost, true)
-        pollRoom()
+        roomSession.poll()
         if (call.state === CallController.Idle) {
             closeRoom()
             hosting = false
@@ -534,7 +514,8 @@ ApplicationWindow {
             break
         case "visibleCards":
             if (hosting && call.sharing && roomMarks.ready) {
-                const snapshot = JSON.parse(request.value)
+                const snapshot = CardSnapshot.fromCommand(request)
+                if (!snapshot) break
                 if (captureClient !== Qt.rect(0, 0, 1, 1))
                     for (const card of snapshot.cards) {
                         const [x, y, width, height] = card.rect
@@ -799,8 +780,7 @@ ApplicationWindow {
             }
             request.send()
         }
-        roomPoll.cancel()
-        roomChange.cancel()
+        roomSession.cancel()
         roomToken = ""
         ownsRoomLease = false
         roomCount = 0
@@ -816,7 +796,7 @@ ApplicationWindow {
                 if (call.state !== CallController.Idle) call.leave()
                 else root.closeRoom()
                 root.status = "房间连接已中断，请重新加入"
-            } else root.pollRoom()
+            } else roomSession.poll()
         }
     }
 
@@ -886,7 +866,7 @@ ApplicationWindow {
         settingsPage = "main"
         call.listDevices()
         devicesListed = true
-        settingsName.text = call.name
+        settingsPane.resetNickname()
         settingsOpen = true
         Qt.callLater(function() { if (root.settingsOpen) root.requestActivate() })
     }
@@ -1225,119 +1205,9 @@ ApplicationWindow {
         onActivated: ++root.panelCaptureRevision
     }
 
-    component GamePlate: Item {
-        id: plate
-        property color faceLight: "#46301e"
-        property color faceDark: root.gameInk
-        property bool lit: false
-        property bool enamel: false
-        property bool pressed: false
-        property bool warmHover: false
-        property real corner: 7
-        property bool flushTop: false
-        property bool flushBottom: false
-        property bool flushRight: false
-        property bool flushLeft: false
-        function outline(inset) {
-            const left = flushLeft ? 0 : inset
-            const top = flushTop ? 0 : inset
-            const right = Math.max(left, flushRight ? width : width - inset)
-            const bottom = Math.max(top, flushBottom ? height : height - inset)
-            const cut = Math.max(0, Math.min(corner, width / 2, height / 2) - inset)
-            const tl = flushTop || flushLeft ? 0 : cut
-            const tr = flushTop || flushRight ? 0 : cut
-            const bl = flushLeft || flushBottom ? 0 : cut
-            const br = flushRight || flushBottom ? 0 : cut
-            return `M ${left + tl},${top} L ${right - tr},${top} ${right},${top + tr} `
-                + `${right},${bottom - br} ${right - br},${bottom} ${left + bl},${bottom} `
-                + `${left},${bottom - bl} ${left},${top + tl} Z`
-        }
-        Shape {
-            anchors.fill: parent
-            ShapePath {
-                strokeWidth: -1
-                fillRule: ShapePath.OddEvenFill
-                fillGradient: LinearGradient {
-                    y2: plate.height
-                    GradientStop { position: 0; color: plate.lit ? "#fff1bb" : "#e8bb70" }
-                    GradientStop { position: .20; color: plate.lit ? "#e2ad5f" : "#af793b" }
-                    GradientStop { position: .57; color: "#845125" }
-                    GradientStop { position: .81; color: "#ae7131" }
-                    GradientStop { position: 1; color: plate.lit ? "#f8d695" : "#d6a057" }
-                }
-                PathSvg { path: plate.outline(0) + " " + plate.outline(2) }
-            }
-            ShapePath {
-                strokeWidth: -1
-                fillGradient: LinearGradient {
-                    y1: 2
-                    y2: plate.height - 2
-                    GradientStop { position: 0; color: plate.enamel ? "#0b1725" : plate.faceLight }
-                    GradientStop { position: 1; color: plate.enamel ? "#061826" : plate.faceDark }
-                }
-                PathSvg { path: plate.outline(2) }
-            }
-        }
-        Shape {
-            anchors.fill: parent
-            visible: plate.enamel
-            ShapePath {
-                strokeWidth: -1
-                fillGradient: LinearGradient {
-                    y1: 4
-                    y2: plate.height - 4
-                    GradientStop { position: 0; color: plate.lit ? "#8deaff" : "#60c5ee" }
-                    GradientStop { position: .12; color: plate.pressed ? "#195887" : "#2787c6" }
-                    GradientStop { position: .48; color: plate.lit ? "#195d9b" : "#164e83" }
-                    GradientStop { position: .74; color: plate.pressed ? "#185180" : "#1b76b2" }
-                    GradientStop { position: .94; color: plate.lit ? "#63ecf8" : "#3bb9da" }
-                    GradientStop { position: 1; color: "#74deec" }
-                }
-                PathSvg { path: plate.outline(4) }
-            }
-        }
-        BorderImage {
-            anchors.fill: parent
-            anchors.margins: 3
-            source: "art/hover-metal.png"
-            border { left: 14; right: 14; top: 14; bottom: 14 }
-            horizontalTileMode: BorderImage.Repeat
-            verticalTileMode: BorderImage.Repeat
-            opacity: plate.warmHover ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity {
-                enabled: root.motionEnabled
-                NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
-            }
-        }
-    }
+    component GamePlate: SpectatePlate { motionEnabled: root.motionEnabled }
 
-    component SpectateButton: Button {
-        id: control
-        property bool destructive: false
-        implicitHeight: 33
-        padding: 8
-        leftPadding: 12
-        rightPadding: 12
-        font.bold: true
-        contentItem: Text {
-            text: control.text
-            font: control.font
-            color: control.enabled ? (control.highlighted ? "#ffebbe" : "#f4d4a0") : "#8c7b6b"
-            horizontalAlignment: Text.AlignHCenter
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-        background: GamePlate {
-            corner: 6
-            lit: control.enabled && (control.hovered || control.visualFocus)
-            enamel: control.highlighted && !control.destructive
-            pressed: control.down
-            warmHover: !enamel && control.enabled && control.hovered && !control.down
-            faceLight: control.destructive ? "#753822" : "#46301e"
-            faceDark: control.down ? "#1c120c" : control.destructive ? "#392017" : root.gameInk
-        }
-    }
+    component SpectateButton: SpectateActionButton { motionEnabled: root.motionEnabled }
 
     component RoomIcon: SpectateButton {
         id: shortcut
@@ -1829,7 +1699,7 @@ ApplicationWindow {
                                 y: -height
                                 MenuItem {
                                     text: "移出房间"
-                                    onTriggered: root.changeRoom("DELETE", "/members/" + peerId)
+                                    onTriggered: roomSession.change("DELETE", "/members/" + peerId)
                                 }
                             }
                         }
@@ -1979,110 +1849,6 @@ ApplicationWindow {
         }
     }
 
-    component ChatBody: ColumnLayout {
-        id: chatBody
-        spacing: 8
-        function focusMessage() { message.forceActiveFocus() }
-        function showMessage() {
-            const target = root.chatJump ? call.chat.rowForKey(root.chatJump) : -1
-            if (target >= 0) {
-                history.positionViewAtIndex(target, ListView.Center)
-            } else {
-                history.positionViewAtEnd()
-            }
-        }
-
-        ListView {
-            id: history
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            clip: true
-            model: call.chat
-            spacing: 8
-            property bool follow: true
-            onContentYChanged: if (moving || historyScroll.pressed) follow = atYEnd
-            onMovementEnded: follow = atYEnd
-            onCountChanged: if (follow) Qt.callLater(positionViewAtEnd)
-            onVisibleChanged: if (visible) Qt.callLater(chatBody.showMessage)
-            delegate: Column {
-                id: chatRow
-                required property var model
-                required property string name
-                required property string peer
-                required property bool mine
-                required property string messageKey
-                width: ListView.view.width - 6
-                spacing: 4
-                Label {
-                    width: parent.width
-                    horizontalAlignment: chatRow.mine ? Text.AlignRight : Text.AlignLeft
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    color: "#ddbd95"
-                    text: (chatRow.mine ? "你" : chatRow.name || chatRow.peer) + "  " + chatRow.model.time
-                }
-                Label {
-                    anchors.right: chatRow.mine ? chatRow.right : undefined
-                    width: Math.min(implicitWidth, parent.width)
-                    padding: 8
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                    text: chatRow.model.text
-                    background: Rectangle {
-                        radius: 8
-                        color: chatRow.messageKey === root.chatJump ? "#765130" : chatRow.mine ? "#604125" : "#3b2a21"
-                    }
-                }
-            }
-            ScrollBar.vertical: ScrollBar { id: historyScroll }
-            Label {
-                anchors.centerIn: parent
-                visible: history.count === 0
-                color: "#ceb08b"
-                text: "还没有房间消息"
-            }
-        }
-        ListView {
-            visible: events.count > 0
-            Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(contentHeight, 40)
-            clip: true
-            model: events
-            onCountChanged: Qt.callLater(positionViewAtEnd)
-            delegate: Label {
-                required property string line
-                text: line
-                textFormat: Text.PlainText
-                color: "#c9a881"
-            }
-        }
-        Label {
-            visible: !!root.chatError || root.chatDraft.length >= 450
-            text: root.chatError || root.chatDraft.length + " / 500 字"
-            color: root.chatError || root.chatDraft.length > 500 ? "#ffc098" : "#ddbd95"
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 8
-            TextField {
-                id: message
-                Layout.fillWidth: true
-                text: root.chatDraft
-                placeholderText: "输入房间消息"
-                Accessible.name: "房间消息"
-                onTextEdited: { root.chatDraft = text; root.chatError = "" }
-                onAccepted: root.sendChat()
-            }
-            RoomIcon {
-                glyph: "send"
-                text: "发送消息"
-                compactIcon: true
-                enabled: !!root.chatDraft.trim() && root.chatDraft.length <= 500
-                onClicked: root.sendChat()
-            }
-        }
-    }
-
     Window {
         id: chatWindow
         objectName: "spectateChat"
@@ -2126,8 +1892,25 @@ ApplicationWindow {
                 }
             }
             Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#553c2a" }
-            ChatBody {
+            SpectateChatBody {
                 id: hostChat
+                chat: call.chat
+                eventLog: events
+                draft: root.chatDraft
+                jump: root.chatJump
+                error: root.chatError
+                onEditDraft: message => {
+                    root.chatDraft = message
+                    root.chatError = ""
+                }
+                onSend: root.sendChat()
+                sendButton: RoomIcon {
+                    glyph: "send"
+                    text: "发送消息"
+                    compactIcon: true
+                    enabled: !!root.chatDraft.trim() && root.chatDraft.length <= 500
+                    onClicked: root.sendChat()
+                }
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
@@ -2838,136 +2621,10 @@ ApplicationWindow {
         onAccepted: preferences.recordingFolder = selectedFolder
     }
 
-    component SettingsPicker: ComboBox {
-        id: picker
-        required property var choices
-        required property string selected
-        property string defaultChoice: choices.length ? choices[0].id : ""
-        property bool quiet: false
-        property int minimumMenuWidth: 0
-        readonly property int optionHeight: quiet ? 30 : 36
-        signal chosen(string deviceId)
-        model: choices
-        textRole: "name"
-        valueRole: "id"
-        currentValue: choices.some(choice => choice.id === selected) ? selected : defaultChoice
-        implicitHeight: quiet ? 32 : 40
-        leftPadding: quiet ? 4 : 11
-        rightPadding: quiet ? 23 : 35
-        font.family: "Microsoft YaHei UI"
-        font.pixelSize: 15
-        font.weight: quiet ? Font.Medium : Font.Bold
-        contentItem: Text {
-            text: picker.displayText
-            color: !picker.enabled ? "#9d8b77" : picker.quiet ? root.settingsInk : "#ffdbad"
-            font: picker.font
-            style: picker.quiet ? Text.Normal : Text.Outline
-            styleColor: "#4b2310"
-            verticalAlignment: Text.AlignVCenter
-            elide: Text.ElideRight
-        }
-        background: Item {
-            GamePlate {
-                anchors.fill: parent
-                visible: !picker.quiet
-                corner: 6
-                lit: picker.hovered || picker.visualFocus || picker.popup.visible
-                faceLight: picker.hovered ? "#66543f" : "#b5333031"
-                faceDark: "#ed201b1b"
-            }
-            Rectangle {
-                anchors.fill: parent
-                visible: picker.quiet && (picker.hovered || picker.visualFocus || picker.popup.visible)
-                radius: 4
-                color: "#57402c"
-                border.color: picker.visualFocus ? "#c19058" : "transparent"
-            }
-        }
-        indicator: IconImage {
-            x: picker.width - width - (picker.quiet ? 5 : 10)
-            anchors.verticalCenter: parent.verticalCenter
-            width: picker.quiet ? 12 : 16
-            height: width
-            source: Qt.resolvedUrl("icons/chevron.svg")
-            rotation: picker.popup.visible ? 180 : 0
-            color: picker.quiet ? "#ceb08b" : root.gameGold
-        }
-        delegate: ItemDelegate {
-            id: option
-            required property int index
-            readonly property bool selectedOption: picker.currentIndex === index
-            readonly property bool emphasized: selectedOption || highlighted || hovered
-            width: options.width - (optionsBar.visible ? optionsBar.width + 2 : 0)
-            height: picker.optionHeight
-            hoverEnabled: true
-            leftPadding: 11
-            rightPadding: 11
-            highlighted: picker.highlightedIndex === index
-            text: picker.textAt(index)
-            contentItem: Text {
-                text: option.text
-                color: option.emphasized ? "#ffe2b3" : "#f4bd87"
-                font: picker.font
-                style: Text.Outline
-                styleColor: "#1e110b"
-                verticalAlignment: Text.AlignVCenter
-                elide: Text.ElideRight
-            }
-            background: Rectangle {
-                radius: 2
-                border.color: option.highlighted || option.hovered ? "#dea85b" : option.selectedOption ? "#a86c34" : "#654220"
-                gradient: Gradient {
-                    GradientStop { position: 0; color: option.emphasized ? "#704018" : "#402719" }
-                    GradientStop { position: .12; color: option.emphasized ? "#8b511b" : "#352114" }
-                    GradientStop { position: .90; color: option.emphasized ? "#653515" : "#2d1b10" }
-                    GradientStop { position: 1; color: option.emphasized ? "#a36528" : "#503219" }
-                }
-            }
-        }
-        popup: Popup {
-            id: menu
-            property real anchorTop: 0
-            readonly property real above: Math.max(0, anchorTop - margins)
-            readonly property real below: Math.max(0, picker.Window.height - anchorTop - picker.height - margins)
-            readonly property real desiredHeight: picker.count * picker.optionHeight + topPadding + bottomPadding
-            readonly property bool opensAbove: desiredHeight > below && above > below
-            margins: 4
-            padding: 3
-            width: Math.max(picker.minimumMenuWidth, picker.width)
-            height: Math.min(desiredHeight, opensAbove ? above : below)
-            y: opensAbove ? -height : picker.height
-            contentItem: ListView {
-                id: options
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: menu.visible ? picker.delegateModel : null
-                currentIndex: picker.highlightedIndex
-                ScrollBar.vertical: ScrollBar {
-                    id: optionsBar
-                    policy: size < 1 ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff
-                    implicitWidth: 8
-                    padding: 0
-                    background: Rectangle { color: "#492e1a"; radius: 2 }
-                    contentItem: Rectangle {
-                        color: optionsBar.pressed || optionsBar.hovered ? "#efb173" : "#cd8a51"
-                        radius: 2
-                    }
-                }
-            }
-            background: GamePlate {
-                corner: 4
-                faceLight: "#432917"
-                faceDark: "#29180f"
-            }
-            onAboutToShow: anchorTop = picker.mapToItem(null, 0, 0).y
-            onOpened: if (picker.currentIndex >= 0) options.positionViewAtIndex(picker.currentIndex, ListView.Contain)
-        }
-        onActivated: chosen(currentValue)
-    }
-
-    component DevicePicker: SettingsPicker {
-        required property var devices
-        choices: [{ id: "", name: "系统默认" }].concat(devices)
+    component SettingsPicker: SpectateSettingsPicker {
+        settingsInk: root.settingsInk
+        gameGold: root.gameGold
+        motionEnabled: root.motionEnabled
     }
 
     component RoomLimitPicker: SettingsPicker {
@@ -2979,7 +2636,7 @@ ApplicationWindow {
         minimumMenuWidth: live ? Math.ceil(optionText.advanceWidth) + 42 : 0
         Accessible.name: live ? "成员 " + root.roomCount + " 人，调整房间人数上限，当前 " + root.roomLimit + " 人（含房主）"
                               : "房间人数上限（含房主）"
-        enabled: !root.opening && !root.roomChange
+        enabled: !root.opening && !roomSession.changing
         choices: [{ id: "1", name: "上限 1 人" }, { id: "2", name: "上限 2 人" },
                   { id: "3", name: "上限 3 人" }, { id: "4", name: "上限 4 人" }]
         defaultChoice: "4"
@@ -2987,49 +2644,6 @@ ApplicationWindow {
         TextMetrics { id: limitText; text: limitPicker.live ? limitPicker.displayText : "上限 4 人"; font: limitPicker.font }
         TextMetrics { id: optionText; text: "上限 4 人"; font: limitPicker.font }
         onChosen: id => root.setRoomLimit(Number(id))
-    }
-
-    component SettingsHeading: Label {
-        Layout.fillWidth: true
-        Layout.topMargin: 9
-        font.pixelSize: 17
-        font.bold: true
-        color: "#ffd2a1"
-    }
-
-    component SettingsLabel: Label {
-        font.pixelSize: 15
-        font.weight: Font.DemiBold
-        color: root.settingsAmber
-    }
-
-    component SettingsCheck: RowLayout {
-        id: setting
-        property string text
-        property bool checked
-        signal toggled(bool next)
-        Layout.fillWidth: true
-        SettingsLabel {
-            Layout.fillWidth: true
-            text: setting.text
-            wrapMode: Text.Wrap
-        }
-        SpectateButton {
-            Layout.preferredWidth: 57
-            checkable: true
-            checked: setting.checked
-            text: setting.checked ? "开" : "关"
-            Accessible.name: setting.text
-            onToggled: setting.toggled(checked)
-            background: GamePlate {
-                corner: 6
-                lit: parent.hovered || parent.visualFocus
-                enamel: setting.checked
-                pressed: parent.down
-                faceLight: "#46372d"
-                faceDark: "#211c1a"
-            }
-        }
     }
 
     ColumnLayout {
@@ -3079,320 +2693,14 @@ ApplicationWindow {
         }
     }
 
-    Flickable {
+    SpectateSettingsPane {
+        id: settingsPane
         anchors.fill: parent
         anchors.margins: 15
         visible: root.settingsOpen && root.settingsPage === "main"
-        clip: true
-        contentWidth: width
-        boundsBehavior: Flickable.StopAtBounds
-        contentHeight: settingsContent.implicitHeight
-        ScrollBar.vertical: ScrollBar {
-            id: settingsScrollbar
-            policy: ScrollBar.AlwaysOn
-            implicitWidth: 10
-            padding: 0
-            minimumSize: Math.min(1, 24 / Math.max(1, height))
-            interactive: size < 1
-            Accessible.name: "观战设置滚动条"
-            background: Rectangle {
-                radius: 2
-                color: "#402919"
-            }
-            contentItem: Rectangle {
-                visible: settingsScrollbar.interactive
-                radius: 3
-                color: settingsScrollbar.pressed || settingsScrollbar.hovered ? "#e3a05a" : "#d18b43"
-            }
-        }
-        ColumnLayout {
-            id: settingsContent
-            width: Math.max(0, parent.width - settingsScrollbar.width - 10)
-            spacing: 6
-            SettingsHeading { text: "个人与设备" }
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2
-                columnSpacing: 16
-                rowSpacing: root.settingsRowSpacing
-                SettingsLabel { text: "你的昵称" }
-                TextField {
-                    id: settingsName
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Layout.preferredHeight: 40
-                    maximumLength: 32
-                    leftPadding: 12
-                    rightPadding: 12
-                    color: root.settingsInk
-                    font.weight: Font.DemiBold
-                    selectByMouse: true
-                    Accessible.name: "你的昵称"
-                    onTextEdited: root.queueNickname(text)
-                    onEditingFinished: {
-                        root.saveNickname(text)
-                        text = call.name
-                    }
-                    background: GamePlate {
-                        corner: 6
-                        lit: settingsName.activeFocus || settingsName.hovered
-                        faceLight: "#b5333031"
-                        faceDark: "#ed201b1b"
-                    }
-                }
-                SettingsLabel { text: "麦克风" }
-                DevicePicker {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    devices: call.microphoneDevices
-                    selected: call.microphoneDevice
-                    onChosen: id => call.microphoneDevice = id
-                }
-                SettingsLabel { text: "耳机／扬声器" }
-                DevicePicker {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    devices: call.speakerDevices
-                    selected: call.speakerDevice
-                    onChosen: id => call.speakerDevice = id
-                }
-                SettingsLabel { text: "摄像头" }
-                DevicePicker {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    devices: call.cameraDevices
-                    selected: call.cameraDevice
-                    onChosen: id => call.cameraDevice = id
-                }
-            }
-            Label {
-                visible: root.devicesListed && !call.microphoneDevices.length &&
-                    !call.speakerDevices.length && !call.cameraDevices.length && !call.deviceFailures
-                text: "未发现可另选的设备"
-            }
-            Label {
-                visible: !!call.deviceFailures
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: "部分设备检测失败。可使用系统默认，或重新检测。"
-            }
-            SpectateButton {
-                visible: !!call.deviceFailures
-                text: "重新检测"
-                onClicked: call.listDevices()
-            }
-            SettingsHeading { text: "观看" }
-            RowLayout {
-                visible: root.hostControlsVisible && !!root.practiceViewer
-                Layout.fillWidth: true
-                SettingsLabel { text: "单机联调"; Layout.fillWidth: true }
-                SpectateButton {
-                    text: "新增虚拟观众"
-                    enabled: root.practiceCreated < 3 && root.roomCount < root.roomLimit
-                    onClicked: root.openPracticeViewer(root.practiceCreated + 1)
-                }
-            }
-            RowLayout {
-                visible: root.hostControlsVisible && root.practiceCreated > 0
-                Layout.fillWidth: true
-                SettingsLabel { text: "观众身份" }
-                SettingsPicker {
-                    Layout.fillWidth: true
-                    Accessible.name: "虚拟观众身份"
-                    choices: Array.from({length: root.practiceCreated}, (_, index) =>
-                        ({ id: String(index + 1), name: "虚拟观众 " + (index + 1) }))
-                    selected: String(root.selectedPractice)
-                    onChosen: slot => root.selectedPractice = Number(slot)
-                }
-                SpectateButton {
-                    text: "切换视角"
-                    onClicked: root.openPracticeViewer(root.selectedPractice)
-                }
-            }
-            Repeater {
-                model: ["laser", "enchant"]
-                delegate: RowLayout {
-                    id: shortcutRow
-                    required property string modelData
-                    readonly property bool isLaser: modelData === "laser"
-                    readonly property string label: isLaser ? "激光笔快捷键" : "附魔快捷键"
-                    Layout.fillWidth: true
-                    SettingsLabel { text: shortcutRow.label }
-                    SpectateButton {
-                        Layout.fillWidth: true
-                        Accessible.name: shortcutRow.label + " " + text
-                        text: root.shortcutCapture === shortcutRow.modelData
-                            ? (root.shortcutCaptureError || "按下 1–2 个键，松开保存")
-                            : Array.from(shortcutRow.isLaser ? root.laserKeyCodes : root.enchantKeyCodes)
-                                .map(root.laserKeyName).join(" + ")
-                        onClicked: {
-                            root.shortcutCapture = root.shortcutCapture === shortcutRow.modelData ? "" : shortcutRow.modelData
-                            root.shortcutCaptureError = ""
-                            if (root.laserCaptureArmed) forceActiveFocus()
-                        }
-                    }
-                }
-            }
-            SettingsCheck {
-                text: "显示他人的标记"
-                checked: preferences.showRoomMarks
-                onToggled: next => preferences.showRoomMarks = next
-            }
-            SettingsCheck {
-                text: "悬停查看物品说明"
-                checked: preferences.inspectCards
-                onToggled: next => preferences.inspectCards = next
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                SettingsLabel { text: "游戏播放音量" }
-                Slider {
-                    id: settingsVolume
-                    Layout.fillWidth: true
-                    from: 0
-                    to: root.maxGameVolume
-                    stepSize: 0.05
-                    value: call.shareVolume
-                    onMoved: call.shareVolume = value
-                    Accessible.name: "游戏播放音量"
-                    implicitHeight: 34
-                    background: GamePlate {
-                        x: settingsVolume.leftPadding
-                        y: (settingsVolume.height - height) / 2
-                        width: settingsVolume.availableWidth
-                        height: 10
-                        corner: 4
-                        lit: settingsVolume.visualFocus
-                        faceLight: "#38261b"
-                        faceDark: "#241a14"
-                        Rectangle {
-                            anchors.verticalCenter: parent.verticalCenter
-                            x: 3
-                            width: Math.max(0, (parent.width - 6) * settingsVolume.visualPosition)
-                            height: 4
-                            radius: 1
-                            gradient: Gradient {
-                                GradientStop { position: 0; color: "#ffc06d" }
-                                GradientStop { position: 1; color: "#b96728" }
-                            }
-                        }
-                    }
-                    handle: Rectangle {
-                        x: settingsVolume.leftPadding + settingsVolume.visualPosition * (settingsVolume.availableWidth - width)
-                        y: (settingsVolume.height - height) / 2
-                        width: 21
-                        height: 21
-                        radius: width / 2
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: settingsVolume.hovered ? "#ffe9a6" : "#e4b366" }
-                            GradientStop { position: 1; color: "#935720" }
-                        }
-                        border.color: settingsVolume.visualFocus ? "#fff1b9" : "#67391d"
-                        Rectangle {
-                            anchors.fill: parent
-                            anchors.margins: 3
-                            radius: width / 2
-                            gradient: Gradient {
-                                GradientStop { position: 0; color: settingsVolume.pressed ? "#93daef" : "#559fcb" }
-                                GradientStop { position: 1; color: "#234b66" }
-                            }
-                        }
-                    }
-                }
-                Label { text: Math.round(call.shareVolume * 100) + "%"; color: root.settingsInk }
-            }
-            SettingsCheck {
-                text: "观看时显示播放帧率"
-                checked: preferences.showFps
-                onToggled: next => preferences.showFps = next
-            }
-            SettingsCheck {
-                text: "镜像本地摄像头画面"
-                checked: preferences.mirrorSelf
-                onToggled: next => preferences.mirrorSelf = next
-            }
-            SettingsHeading { text: "录制" }
-            GridLayout {
-                Layout.fillWidth: true
-                columns: 2
-                columnSpacing: 16
-                rowSpacing: root.settingsRowSpacing
-                SettingsLabel { text: "房主录制分辨率" }
-                SettingsPicker {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Accessible.name: "房主录制分辨率"
-                    enabled: !call.recording.length
-                    choices: root.recordResolutions
-                    defaultChoice: "1080"
-                    selected: preferences.recordingResolution
-                    onChosen: id => preferences.recordingResolution = id
-                }
-                SettingsLabel { text: "录像格式" }
-                SettingsPicker {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    Accessible.name: "录像格式"
-                    enabled: !call.recording.length
-                    choices: root.recordFormats
-                    defaultChoice: "mp4"
-                    selected: preferences.recordingFileType
-                    onChosen: id => preferences.recordingFileType = id
-                }
-            }
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: "观众的录像以收到的画面为准。"
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Label {
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    elide: Text.ElideMiddle
-                    text: preferences.recordingFolder.toString() || "Windows 视频"
-                }
-                SpectateButton { text: "更改目录"; onClicked: recordingFolder.open() }
-                SpectateButton { visible: !!call.recorded; text: "打开录像目录"; onClicked: call.showRecorded() }
-            }
-            SettingsCheck {
-                text: "录制房间语音"
-                checked: preferences.recordRoomVoice
-                onToggled: next => preferences.recordRoomVoice = next
-            }
-            SettingsCheck {
-                text: "录制游戏声音"
-                checked: preferences.recordGameSound
-                onToggled: next => preferences.recordGameSound = next
-            }
-            SettingsCheck {
-                text: "观众离开提示音"
-                checked: preferences.leaveSound
-                onToggled: next => preferences.leaveSound = next
-            }
-            SettingsHeading { text: "更新" }
-            RowLayout {
-                Layout.fillWidth: true
-                Label { Layout.fillWidth: true; text: root.testVersion }
-                SpectateButton {
-                    text: "检查测试版更新"
-                    enabled: !root.updateChecking && !root.updateCheckAt
-                    onClicked: root.checkUpdate(true)
-                }
-            }
-            Label {
-                visible: text.length > 0
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: root.updateMessage
-            }
-            Label {
-                visible: root.hosting
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: "Alt+Shift+S 聚焦共享条，Alt+Shift+D 聚焦通话面板。将指针放在本机面板上按 Alt+Shift+P 可复制面板截图。"
-            }
-        }
+        room: root
+        call: root.callController
+        preferences: root.spectatePreferences
+        onChooseRecordingFolder: recordingFolder.open()
     }
 }
