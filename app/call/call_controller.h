@@ -360,11 +360,6 @@ public:
     Q_INVOKABLE bool launchTestUpdater();
     Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
-    Q_INVOKABLE void setEmbeddedFrames(const QString& key);
-    Q_INVOKABLE void setEmbeddedOutputEnabled(bool enabled);
-    Q_INVOKABLE void setEmbeddedCamera(const QString& peer);
-    Q_INVOKABLE void clearEmbeddedFrames();
-    Q_INVOKABLE void clearEmbeddedVideo();
     Q_INVOKABLE QVariantList embeddedMessages() const;
     Q_INVOKABLE QVariantList embeddedMembers() const;
     /// Whether `link` is a room's or a group's.
@@ -448,7 +443,7 @@ public:
     Q_INVOKABLE void recordGame(const QUrl& folder);
     Q_INVOKABLE void recordGameWithSound(const QUrl& folder, bool sound);
     Q_INVOKABLE void recordGameConfigured(const QUrl& folder, bool sound, int lines,
-                                         const QString& format, bool roomVoice = true);
+                                          const QString& format, bool roomVoice = true);
     Q_INVOKABLE void stopRecording();
     /// The folder of the last recording, in the file manager.
     Q_INVOKABLE void showRecorded();
@@ -730,10 +725,6 @@ private:
     quintptr game_record_window_ = 0;
     bool gameSound() const { return game_sound_; }
     bool game_sound_ = false;
-    std::function<void()> clear_embedded_;
-    std::function<void()> clear_embedded_video_;
-    std::function<void(const QString&)> embedded_camera_;
-    std::atomic_bool embedded_output_{false};
     bool camera_ = false;
     int camera_turn_ = 0;  ///< which turning on an answer to ask_camera is for
     bool camera_mirrored_ = true;

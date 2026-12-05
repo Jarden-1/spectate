@@ -316,16 +316,8 @@ namespace BazzarSpectate
             catch (ArgumentException) { }
         }
 
-        private const int MaxCommandBytes = 64 * 1024; // GameChannel reads at most this many bytes.
-
-        private static string EncodeCards(VisibleCards.Snapshot snapshot)
-        {
-            string payload = JsonConvert.SerializeObject(snapshot);
-            // Leave space for the fields added by SpectateMarks before HTTP submission.
-            if (Encoding.UTF8.GetByteCount(payload) > 62 * 1024) return null;
-            string command = EncodeCommand("visibleCards", payload);
-            return Encoding.UTF8.GetByteCount(command) <= MaxCommandBytes ? command : null;
-        }
+        private static string EncodeCards(VisibleCards.Snapshot snapshot) =>
+            CardSnapshotWire.Encode(JsonConvert.SerializeObject(snapshot), EncodeCommand);
 
         private static string EncodeCommand(string action, string value) =>
             JsonUtility.ToJson(new Command { action = action, value = value });

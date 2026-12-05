@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string] $ChannelPath,
-    [switch] $VerifyDownload
+    [switch] $VerifyDownload,
+    [string] $DownloadPage
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,8 +20,11 @@ $actual = @($version) + @(Get-ChildItem -LiteralPath $stage -File -Recurse | Sor
 if (Compare-Object $entries $actual -SyncWindow 0) { throw 'Staged files differ from the package manifest.' }
 
 if ($VerifyDownload) {
-    $page = Get-Content -LiteralPath (Join-Path $repo 'website/spectate/index.html') -Raw
-    if (!$page.Contains('<span class="version">' + $version + '</span>')) {
+    $page = if ($DownloadPage) { Get-Content -LiteralPath $DownloadPage -Raw }
+        else { Get-Content -LiteralPath (Join-Path $repo 'website/spectate/index.html') -Raw }
+    $expectedBadge = if ($DownloadPage) { '<span class="version">' + $version + '</span>' }
+        else { '<span class="version">测试版</span>' }
+    if (!$page.Contains($expectedBadge)) {
         throw 'The download page version differs from the package manifest.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem

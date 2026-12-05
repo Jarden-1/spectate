@@ -1,0 +1,34 @@
+{
+  "state": {
+    "hostReady": true,
+    "roomLimit": 4,
+    "version": "0.3.0-dev.30",
+    "status": "正在启动游戏共享…",
+    "futureField": "ignored"
+  },
+  "snapshot": {
+    "frame": 123456,
+    "cards": [
+      {
+        "id": "monster_1",
+        "name": "焚毁机器人",
+        "details": "奖励4金币",
+        "kind": "monster",
+        "tier": 2,
+        "rect": [0.12, 0.3, 0.18, 0.24],
+        "lineup": [
+          { "name": "塔架", "details": "减速3件物品1秒", "tier": 2, "span": 3, "cooldown": "4.0" },
+          { "name": "传递热量", "details": "获得燃烧", "tier": 1, "span": 1, "skill": true }
+        ],
+        "futureField": "ignored"
+      },
+      {
+        "id": "legacy_1",
+        "name": "羽翼符印",
+        "details": "飞行物品冷却时间缩短",
+        "tier": 1,
+        "rect": [0.45, 0.3, 0.18, 0.24]
+      }
+    ]
+  }
+}

@@ -93,7 +93,8 @@ qt_add_resources(ratcast_app ratcast_icon
 )
 if(WIN32)
     configure_file(resources/ratcast.rc.in ratcast.rc @ONLY)
-    target_sources(ratcast_app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ratcast.rc")
+    target_sources(ratcast_app PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/ratcast.rc"
+        src/spectate_window.cpp src/spectate_window.h)
     if(TARGET ratcast::ffmpeg)
         target_compile_definitions(ratcast_app PRIVATE SPECTATE_LOCAL_CARD_ART)
         target_sources(ratcast_app PRIVATE src/card_art.cpp src/card_art.h)
@@ -171,6 +172,16 @@ qt_add_qml_module(ratcast_app
         qml/SpectateRoomRequest.qml
         qml/SpectateMarks.qml
         qml/SpectateMarkLayer.qml
+        qml/SpectateLaserTrace.qml
+        qml/SpectateMonsterBoard.qml
+        qml/SpectateCardNote.qml
+        qml/SpectateChatBody.qml
+        qml/SpectatePlate.qml
+        qml/SpectateActionButton.qml
+        qml/SpectateSettingsPicker.qml
+        qml/SpectateSettingsPane.qml
+        qml/SpectateRoomSession.qml
+        qml/SpectateCardSnapshot.js
         qml/MessageView.qml
         qml/PeoplePanel.qml
         qml/RatLogo.qml

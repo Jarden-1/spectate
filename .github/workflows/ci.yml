@@ -219,6 +219,7 @@ jobs:
       - name: Spectate UI and room requests
         env:
           QT_QUICK_BACKEND: software
+          QML_XHR_ALLOW_FILE_READ: '1'
         run: xvfb-run -a qmltestrunner -input app/tests
 
   spectate-contracts:
@@ -239,6 +240,7 @@ jobs:
           $csc = Join-Path $vs 'MSBuild/Current/Bin/Roslyn/csc.exe'
           $tooltip = Join-Path $env:RUNNER_TEMP 'SpectateTooltipTests.exe'
           $installer = Join-Path $env:RUNNER_TEMP 'SpectateInstallerTests.exe'
+          $wire = Join-Path $env:RUNNER_TEMP 'SpectateCardSnapshotTests.exe'
           & $csc /nologo "/out:$tooltip" game/mod/TierTooltipText.cs game/tests/TierTooltipTextTests.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $tooltip
@@ -246,7 +248,17 @@ jobs:
           & $csc /nologo "/out:$installer" game/installer/PluginInstall.cs game/installer/GameProcess.cs game/tests/PluginInstallTests.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           & $installer
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $csc /nologo "/out:$wire" /reference:System.Web.Extensions.dll game/mod/CardSnapshotWire.cs game/tests/CardSnapshotWireTests.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          & $wire app/tests/spectate-wire.json
           exit $LASTEXITCODE
+      - name: Packaged install and update transaction
+        shell: pwsh
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
+          $vs = & $vswhere -latest -requires Microsoft.Component.MSBuild -property installationPath
+          & tools/tests/test-spectate-install.ps1 -Csc (Join-Path $vs 'MSBuild/Current/Bin/Roslyn/csc.exe')
 
   format:
     name: clang-format

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
 import test, { after } from 'node:test';
 import { createRoomServer } from './index.mjs';
 
@@ -95,4 +96,51 @@ test('room leases expire and the owner can refresh their own lease', async () =>
     assert.equal((await request(room + '/session', owner.body.token, 'POST', { peer })).body.count, 1);
     now += 36_000;
     assert.equal((await request(room + '/session', owner.body.token, 'POST', { peer })).status, 404);
+});
+
+test('room capacity includes the owner, and only the owner can change it', async () => {
+    const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
+    const room = '/rooms/' + owner.body.code;
+    const guest = await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) });
+    assert.equal((await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) })).body.error, 'already_joined');
+    assert.equal((await request(room, guest.body.token, 'POST', { limit: 3 })).body.error, 'owner_required');
+    assert.equal((await request(room, owner.body.token, 'POST', { limit: 5 })).body.error, 'invalid_limit');
+    assert.equal((await request(room, owner.body.token, 'POST', { limit: 2 })).body.limit, 2);
+    assert.equal((await request(room + '/join', null, 'POST', { clientKey: '3'.repeat(32) })).body.error, 'full');
+    assert.equal((await request(room + '/session', guest.body.token, 'DELETE')).body.count, 1);
+    assert.equal((await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) })).status, 200);
+});
+
+test('kicking blocks reentry and keeps the remaining member active until the owner closes', async () => {
+    const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
+    const room = '/rooms/' + owner.body.code;
+    const guestKey = '2'.repeat(32), guestPeer = 'b'.repeat(64), observerPeer = 'c'.repeat(64);
+    const guest = await request(room + '/join', null, 'POST', { clientKey: guestKey });
+    const observer = await request(room + '/join', null, 'POST', { clientKey: '3'.repeat(32) });
+    assert.equal((await request(room + '/session', guest.body.token, 'POST', { peer: guestPeer })).status, 200);
+    assert.equal((await request(room + '/session', observer.body.token, 'POST', { peer: guestPeer })).body.error, 'peer_conflict');
+    assert.equal((await request(room + '/members/' + guestPeer, observer.body.token, 'DELETE')).body.error, 'owner_required');
+    assert.equal((await request(room + '/members/' + guestPeer, owner.body.token, 'DELETE')).body.count, 2);
+    assert.equal((await request(room + '/join', null, 'POST', { clientKey: guestKey })).body.error, 'removed');
+    assert.equal((await request(room + '/session', observer.body.token, 'POST', { peer: observerPeer })).body.count, 2);
+    assert.equal((await request(room, owner.body.token, 'DELETE')).status, 200);
+    assert.equal((await request(room + '/session', observer.body.token, 'POST', { peer: observerPeer })).status, 404);
+});
+
+test('the shared Qt/Unity fixture survives HTTP transport and the UTF-8 ceiling applies', async () => {
+    const { snapshot } = JSON.parse(await readFile(new URL('../../app/tests/spectate-wire.json', import.meta.url), 'utf8'));
+    const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
+    const room = '/rooms/' + owner.body.code;
+    const guest = await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) });
+    const path = room + '/annotations';
+    const marker = { kind: 'cards', ...snapshot };
+    assert.equal((await request(room + '/session', owner.body.token, 'POST', { peer: 'a'.repeat(64) })).status, 200);
+    assert.equal((await request(room + '/session', guest.body.token, 'POST', { peer: 'b'.repeat(64) })).status, 200);
+    assert.equal((await request(path, owner.body.token, 'POST', { ...marker, futureField: '中'.repeat(22_000) })).status, 400);
+    assert.equal((await request(path, owner.body.token, 'POST', marker)).status, 200);
+    const delivered = (await request(path, guest.body.token)).body.cards.items;
+    assert.equal(delivered[0].lineup[0].cooldown, '4.0');
+    assert.equal(delivered[0].lineup[1].skill, true);
+    assert.equal(delivered[0].futureField, 'ignored');
+    assert.equal(delivered[1].name, '羽翼符印');
 });

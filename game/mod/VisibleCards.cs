@@ -48,21 +48,37 @@ namespace BazzarSpectate
         }
 
         [Serializable]
-        internal sealed class Entry
+        internal abstract class TooltipContent
         {
-            public string id, name, details;
+            public string name, details;
             public int tier;
-            public float[] rect;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public string subtitle;
-            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public string active, passive, cooldownComparison;
-            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public EnchantRow[] enchantments;
+            public string subtitle, active, passive, size, cooldown;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string[] types, heroes, heroKeys;
+
+            public void SetTitle(string title, string original)
+            {
+                name = title.Length == 0 ? original : title;
+                subtitle = original.Length > 0 && original != name ? original : null;
+            }
+
+            public void SetHeroes(string[] keys, bool omitEmpty = true)
+            {
+                heroKeys = keys;
+                heroes = keys?.Select(Localize).Where(label => !omitEmpty || label.Length > 0).ToArray();
+            }
+        }
+
+        [Serializable]
+        internal sealed class Entry : TooltipContent
+        {
+            public string id;
+            public float[] rect;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public string size, cooldown;
+            public string cooldownComparison;
+            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
+            public EnchantRow[] enchantments;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
             public string kind;
             [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
@@ -74,14 +90,10 @@ namespace BazzarSpectate
         }
 
         [Serializable]
-        internal sealed class MonsterCard
+        internal sealed class MonsterCard : TooltipContent
         {
-            public string name, details, artId;
-            public int tier, span;
-            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public string subtitle, active, passive, size, cooldown;
-            [JsonProperty(NullValueHandling = NullValueHandling.Ignore)]
-            public string[] types, heroes, heroKeys;
+            public string artId;
+            public int span;
             [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
             public bool skill;
         }
@@ -158,12 +170,11 @@ namespace BazzarSpectate
                 var entry = new Entry
                 {
                     id = view.CardData.TemplateId.ToString("N") + "_" + view.GetInstanceID(),
-                    name = title,
                     tier = Mathf.Clamp((int)view.CardData.Tier, 0, 5),
                     rect = new[] { bounds.x, bounds.y, bounds.width, bounds.height },
-                    subtitle = subtitle.Length > 0 && title != subtitle ? subtitle : null,
                     kind = kind
                 };
+                entry.SetTitle(title, subtitle);
                 if (kind == "monster" || kind == "event")
                 {
                     ReadEncounter(tooltip, entry);
@@ -190,7 +201,7 @@ namespace BazzarSpectate
                     if (bytes > enchantBudget) enchantments = null;
                     else enchantBudget -= bytes;
                 }
-                entry.details = Plain(string.Join("\n", live.active.Concat(live.passive)), 500);
+                entry.details = PlainEffects(live, 500);
                 entry.active = activeText;
                 entry.passive = passiveText;
                 entry.cooldownComparison = cooldownComparison;
@@ -220,16 +231,18 @@ namespace BazzarSpectate
                 var effects = ReadEffects(tooltip);
                 var heroKeys = ReadHeroKeys(skill.Card);
                 var subtitle = Plain(tooltip.CardTemplate?.Localization?.Title?.Text, 100);
-                result.Insert(0, new Entry
+                var entry = new Entry
                 {
                     id = skill.Card.TemplateId.ToString("N") + "_" + skill.GetInstanceID(),
-                    name = name, subtitle = subtitle != name && subtitle.Length > 0 ? subtitle : null, kind = "skill",
+                    kind = "skill",
                     tier = Mathf.Clamp((int)skill.Tier, 0, 5),
                     rect = new[] { bounds.x, bounds.y, bounds.width, bounds.height },
                     active = string.Join("\n", effects.active), passive = string.Join("\n", effects.passive),
-                    details = Plain(string.Join("\n", effects.active.Concat(effects.passive)), 500),
-                    heroes = heroKeys?.Select(Localize).ToArray(), heroKeys = heroKeys
-                });
+                    details = PlainEffects(effects, 500)
+                };
+                entry.SetTitle(name, subtitle);
+                entry.SetHeroes(heroKeys, omitEmpty: false);
+                result.Insert(0, entry);
             }
             return new Snapshot { frame = stamp, cards = result.OrderBy(card =>
                 card.kind == "skill" || card.kind == "item" ? 0 : 1).ToArray() };
@@ -294,14 +307,8 @@ namespace BazzarSpectate
                         card.Attributes = attributes;
                     }
                     var tooltipData = new CardTooltipData(card, template);
-                    var translated = Plain(tooltipData.GetTitle(), 100);
-                    if (translated.Length > 0 && translated != face.name)
-                    {
-                        if (face.name.Length > 0) face.subtitle = face.name;
-                        face.name = translated;
-                    }
-                    face.heroKeys = template.Heroes?.Select(hero => hero.ToString()).Take(4).ToArray();
-                    face.heroes = face.heroKeys?.Select(Localize).Where(label => label.Length > 0).ToArray();
+                    face.SetTitle(Plain(tooltipData.GetTitle(), 100), face.name);
+                    face.SetHeroes(template.Heroes?.Select(hero => hero.ToString()).Take(4).ToArray());
                     if (!skill)
                     {
                         face.size = Localize(template.Size.ToString());
@@ -311,7 +318,7 @@ namespace BazzarSpectate
                     var effects = ReadEffects(tooltipData);
                     face.active = MonsterEffectBlock(effects.active);
                     face.passive = MonsterEffectBlock(effects.passive);
-                    face.details = Plain(string.Join("\n", effects.active.Concat(effects.passive)), 180);
+                    face.details = PlainEffects(effects, 180);
                 }
                 catch (Exception) { /* The lineup can still display the known card art and tier. */ }
                 if (face.name.Length > 0) lineup.Add(face);
@@ -331,6 +338,9 @@ namespace BazzarSpectate
             var block = string.Join("\n", lines.Take(6));
             return block.Length <= 460 ? block : Plain(block, 460);
         }
+
+        private static string PlainEffects(Effects effects, int length) =>
+            Plain(string.Join("\n", effects.active.Concat(effects.passive)), length);
 
         private static Effects ReadEffects(CardTooltipData tooltip)
         {

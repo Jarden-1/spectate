@@ -10,12 +10,7 @@
 #include <QImage>
 #include <QMetaObject>
 #include <QMimeData>
-#include <QProcess>
-#include <QElapsedTimer>
-#include <QRegularExpression>
-#include <QSaveFile>
 #include <QStandardPaths>
-#include <QUuid>
 #include <QVariantMap>
 #ifdef Q_OS_ANDROID
 #include <QPermissions>
@@ -34,13 +29,6 @@
 
 #include "attachments.h"
 #include "librats/util/logger.h"
-#ifdef Q_OS_WIN
-#include "../../engine/src/windows/graphics_capture.h"
-#include <tlhelp32.h>
-#endif
-#ifdef SPECTATE_FRAME_EXPORT
-#include "../../game/bridge/shared_frames.h"
-#endif
 
 namespace ratcast::app {
 namespace {
@@ -134,7 +122,6 @@ QVariantList to_variant(const std::vector<ReportSection>& sections) {
 struct CallController::Pictures {
     std::mutex mutex;
     VideoView::Sink sink;
-    VideoView::Sink tap;
 
     void set(VideoView::Sink to) {
         std::lock_guard lock(mutex);
@@ -142,12 +129,7 @@ struct CallController::Pictures {
     }
     void operator()(VideoFrame picture) {
         std::lock_guard lock(mutex);
-        if (tap) tap(picture);
         if (sink) sink(std::move(picture));
-    }
-    void set_tap(VideoView::Sink next) {
-        std::lock_guard lock(mutex);
-        tap = std::move(next);
     }
 };
 
@@ -397,54 +379,6 @@ void CallController::join(const QString& link) {
     openSpectateRoom(link, false);
 }
 
-void CallController::openSpectateRoom(const QString& link, bool host, bool managed) {
-    if (state_ != State::Idle) return;
-    const std::optional<RatsLink> url = parse_rats_link(link.trimmed().toStdString());
-    if (!url) {
-        set_notice(tr("That is not a link to a room."));
-        return;
-    }
-    LOG_INFO("app", "opening room");
-    CallConfig config = environment_.call;
-    config.discoverable = false;
-    config.managed_room = managed;
-    config.dial = url->url;
-    // The room's servers first: they are what its invites name on.
-    config.servers = url->via;
-    if (game_companion_) {
-        if (config.servers.size() != 1) {
-            set_notice(QStringLiteral("房间缺少唯一的媒体服务器。"));
-            return;
-        }
-        config.dht = false;
-        config.built_in_servers.clear();
-        config.dht_seed_dir.clear();
-        config.screen_via_server = host;
-    } else if (!meet_at_server(config)) {
-        return;
-    }
-    start(std::move(config), host ? State::InRoom : State::Joining);
-}
-
-QString CallController::spectatePeerId() const {
-    return call_ ? id_of(call_->id()) : QString{};
-}
-
-QString CallController::newSpectateClientKey() const {
-    return QUuid::createUuid().toString(QUuid::Id128);
-}
-
-void CallController::setSpectatePeers(const QStringList& peers) {
-    if (!call_) return;
-    std::vector<PeerId> members;
-    for (const QString& id : peers) {
-        if (const auto member = PeerId::from_hex(id.toStdString())) members.push_back(*member);
-    }
-    call_->set_room_members(std::move(members));
-    if (state_ == State::Joining) set_state(State::InRoom);
-    update_members();
-}
-
 void CallController::enter(const QString& group) {
     if (!people_ || !people_->people()) return;
     if (state_ != State::Idle && group == group_) return;  // there already
@@ -687,7 +621,6 @@ void CallController::end(QString notice) {
     game_record_window_ = 0;
     if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
     cameras_->clear();
-    clearEmbeddedFrames();
     for (const QPointer<VideoView>& view : std::as_const(camera_views_)) {
         if (view) view->clear();
     }
@@ -769,8 +702,10 @@ void CallController::setMuted(bool muted) {
     Q_EMIT mutedChanged();
     apply_voice();
     if (game_companion_ && call_) {
-        if (muted_) call_->unpublish(kVoiceStream);
-        else start_microphone();
+        if (muted_)
+            call_->unpublish(kVoiceStream);
+        else
+            start_microphone();
     }
 }
 
@@ -907,11 +842,10 @@ void CallController::update_members() {
     std::vector<std::pair<QString, QString>> departed;
     if (game_companion_ && call_ && state_ == State::InRoom) {
         for (const Member& previous : members_.members()) {
-            if (std::ranges::none_of(members, [&](const Member& member) {
-                    return member.id == previous.id;
-                })) {
+            if (std::ranges::none_of(
+                    members, [&](const Member& member) { return member.id == previous.id; })) {
                 departed.emplace_back(previous.id,
-                    previous.name.isEmpty() ? previous.peer : previous.name);
+                                      previous.name.isEmpty() ? previous.peer : previous.name);
             }
         }
     }
@@ -924,242 +858,6 @@ void CallController::update_members() {
 }
 
 // ── Sharing and watching ────────────────────────────────────────────────────
-
-void CallController::shareGameWindow(const QString& window) {
-    if (state_ != State::InRoom || sharing_ || choosing_) return;
-#ifdef Q_OS_WIN
-    bool valid = false;
-    const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
-    DWORD process = 0;
-    if (valid && GetWindowThreadProcessId(hwnd, &process)) {
-        ScreenShareConfig config;
-        config.window = true;
-        config.sound = false;
-        config.max_lines = 1080;
-        config.video.frame_rate_num = 60;
-        auto source = wgc::capture_window(hwnd, {.monitors = false, .gpu = true});
-        if (source) {
-            share_opened(generation_, config, false, ScreenShareSources{.pictures = std::move(*source)});
-            if (sharing_) {
-                game_process_ = process;
-                game_record_window_ = quintptr(hwnd);
-                setGameSound(true);
-            }
-            return;
-        }
-    }
-#endif
-    set_notice(QStringLiteral("无法采集游戏窗口。"));
-}
-
-void CallController::setGameSound(bool enabled) {
-    if (!call_ || !sharing_ || !game_companion_ || enabled == game_sound_) return;
-#ifdef Q_OS_WIN
-    if (enabled) {
-        if (game_process_ == 0) return;
-        // Process loopback includes descendants. A fallback launcher running
-        // under the game must never feed the room's playback back into it.
-        const HANDLE processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        bool safe = false;
-        if (processes != INVALID_HANDLE_VALUE) {
-            PROCESSENTRY32W process{sizeof(PROCESSENTRY32W)};
-            std::map<DWORD, DWORD> parents;
-            if (Process32FirstW(processes, &process)) {
-                do { parents.emplace(process.th32ProcessID, process.th32ParentProcessID); }
-                while (Process32NextW(processes, &process));
-                DWORD pid = GetCurrentProcessId();
-                for (size_t hops = 0; hops <= parents.size() && pid != game_process_; ++hops) {
-                    const auto entry = parents.find(pid);
-                    if (entry == parents.end() || entry->second == 0) { safe = true; break; }
-                    pid = entry->second;
-                }
-            }
-            CloseHandle(processes);
-        }
-        if (!safe) {
-            set_notice(QStringLiteral("无法隔离房间语音，已保持游戏声音关闭。"));
-            return;
-        }
-        auto sound = open_audio_capture({.format = {48'000, 2},
-                                         .node = uint32_t(game_process_),
-                                         .source = AudioCaptureSource::Applications});
-        if (!sound || !publish_screen_sound(*call_, std::move(*sound))) {
-            set_notice(QStringLiteral("此设备无法采集游戏声音。"));
-            return;
-        }
-    } else {
-        call_->unpublish(kScreenSoundStream);
-    }
-    game_sound_ = enabled;
-    Q_EMIT gameSoundChanged();
-#endif
-}
-
-void CallController::setEmbeddedFrames(const QString& key) {
-#ifdef SPECTATE_FRAME_EXPORT
-    if (!game_companion_ || !QRegularExpression(QStringLiteral("\\A[a-f0-9]{32}\\z"))
-                                .match(key).hasMatch()) return;
-    const auto create = [&](const char* suffix) {
-        return std::make_shared<spectate::Frames>(key.toStdString() + suffix);
-    };
-    const auto video = create("");
-    const auto own = create("-own");
-    const auto camera = create("-camera");
-    pictures_->set_tap([this, video](const VideoFrame& picture) {
-        if (embedded_output_) video->write(picture);
-    });
-    preview_pictures_->set_tap([this, own](const VideoFrame& picture) {
-        if (embedded_output_) own->write(picture);
-    });
-    clear_embedded_ = [video, own, camera] { video->clear(); own->clear(); camera->clear(); };
-    clear_embedded_video_ = [video] { video->clear(); };
-    embedded_camera_ = [this, camera, current = QString{}](const QString& peer) mutable {
-        if (peer == current) return;
-        if (!current.isEmpty()) cameras_->of(current)->set_tap({});
-        camera->clear();
-        current = peer;
-        if (!peer.isEmpty())
-            cameras_->of(peer)->set_tap([camera](const VideoFrame& picture) { camera->write(picture); });
-    };
-#else
-    Q_UNUSED(key);
-#endif
-}
-
-void CallController::setEmbeddedOutputEnabled(bool enabled) {
-    embedded_output_ = enabled;
-}
-
-void CallController::setEmbeddedCamera(const QString& peer) {
-    if (embedded_camera_) embedded_camera_(peer);
-}
-
-void CallController::clearEmbeddedFrames() {
-    setEmbeddedCamera({});
-    if (clear_embedded_) clear_embedded_();
-}
-
-void CallController::clearEmbeddedVideo() {
-    if (clear_embedded_video_) clear_embedded_video_();
-}
-
-QVariantList CallController::embeddedMembers() const {
-    QVariantList rows;
-    for (const Member& member : members_.members()) {
-        rows.push_back(QVariantMap{
-            {"id", member.id}, {"name", member.name.isEmpty() ? member.peer : member.name},
-            {"muted", member.muted}, {"speaking", member.speaking && !member.reconnecting},
-            {"camera", member.camera && member.camera_shown}, {"reconnecting", member.reconnecting},
-            {"sharing", member.sharing},
-        });
-    }
-    return rows;
-}
-
-QVariantList CallController::embeddedMessages() const {
-    QVariantList rows;
-    for (int row = std::max(0, chat_.rowCount() - 30); row < chat_.rowCount(); ++row) {
-        const QModelIndex index = chat_.index(row);
-        rows.push_back(QVariantMap{
-            {"name", chat_.data(index, ChatModel::NameRole)},
-            {"text", chat_.data(index, ChatModel::TextRole)},
-            {"time", chat_.data(index, ChatModel::TimeRole)},
-            {"key", chat_.data(index, ChatModel::KeyRole)},
-            {"mine", chat_.data(index, ChatModel::MineRole)},
-        });
-    }
-    return rows;
-}
-
-void CallController::roomChime() {
-#ifdef Q_OS_WIN
-    MessageBeep(MB_OK);
-#endif
-}
-
-double CallController::annotationClock() const {
-    return double(std::chrono::duration_cast<std::chrono::milliseconds>(
-        SteadyClock::instance().now().time_since_epoch()).count());
-}
-
-QString CallController::prepareTestUpdater() {
-    const QDir companion(QCoreApplication::applicationDirPath());
-    const QFileInfo updater(companion.filePath("../../../BazzarSpectateUpdater.exe"));
-    QFile bundled(companion.filePath("../media/BazzarSpectateUpdater.exe"));
-    if (bundled.exists()) {
-        const auto refresh = [&] {
-            if (!bundled.open(QIODevice::ReadOnly)) return false;
-            const QByteArray bytes = bundled.readAll();
-            if (bytes.isEmpty() || bundled.error() != QFileDevice::NoError) return false;
-            QFile installed(updater.absoluteFilePath());
-            if (installed.open(QIODevice::ReadOnly) && installed.readAll() == bytes) return true;
-            installed.close();
-            QSaveFile replacement(updater.absoluteFilePath());
-            return replacement.open(QIODevice::WriteOnly) && replacement.write(bytes) == bytes.size() &&
-                   replacement.commit();
-        };
-        if (!refresh()) {
-            set_notice(QStringLiteral("更新器正在使用或无法写入，请稍后重试。"));
-            return {};
-        }
-    }
-    if (!updater.exists()) {
-        set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
-        return {};
-    }
-    return updater.absoluteFilePath();
-}
-
-void CallController::checkTestUpdate() {
-    const QString updater = prepareTestUpdater();
-    if (updater.isEmpty()) {
-        Q_EMIT testUpdateChecked(QStringLiteral("更新器无法启动，请检查安装后重试。"));
-        return;
-    }
-
-    auto* process = new QProcess(this);
-    auto* timeout = new QTimer(process);
-    timeout->setSingleShot(true);
-    connect(timeout, &QTimer::timeout, process, &QProcess::kill);
-    QElapsedTimer clock;
-    clock.start();
-    connect(process, &QProcess::finished, this, [this, process, timeout, clock](int, QProcess::ExitStatus exit) {
-        QString result;
-        if (!timeout->isActive())
-            result = QStringLiteral("检查更新超时，请重试。");
-        else if (exit == QProcess::NormalExit)
-            result = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
-        if (result.isEmpty()) result = QStringLiteral("更新器未返回检查结果，请重试。");
-        timeout->stop();
-        qInfo() << "Spectate update check" << clock.elapsed() << "ms";
-        process->deleteLater();
-        Q_EMIT testUpdateChecked(result);
-    });
-    connect(process, &QProcess::errorOccurred, this, [this, process, timeout](QProcess::ProcessError error) {
-        if (error != QProcess::FailedToStart) return;
-        timeout->stop();
-        process->deleteLater();
-        Q_EMIT testUpdateChecked(QStringLiteral("更新器无法启动，请稍后重试。"));
-    });
-    timeout->start(10000);
-    process->setWorkingDirectory(QFileInfo(updater).absolutePath());
-    process->start(updater, {QStringLiteral("--probe-from-game")});
-}
-
-bool CallController::launchTestUpdater() {
-    const QString updater = prepareTestUpdater();
-    return !updater.isEmpty() &&
-           QProcess::startDetached(updater, {QStringLiteral("--from-game")}, QFileInfo(updater).absolutePath());
-}
-
-QString CallController::testUpdateStatus(qint64 session_start) const {
-    QFile status(QDir(QCoreApplication::applicationDirPath())
-        .filePath("../../../BazzarSpectate.update-status.txt"));
-    if (!status.open(QIODevice::ReadOnly) ||
-        status.fileTime(QFileDevice::FileModificationTime).toMSecsSinceEpoch() <= session_start)
-        return {};
-    return QString::fromUtf8(status.read(4096)).trimmed();
-}
 
 void CallController::share(bool window, bool sound) {
     if (state_ != State::InRoom || choosing_) return;
@@ -1931,117 +1629,6 @@ QString CallController::here(const QString& id) const {
     if (state.status != ChatModel::FileState::Status::Here || !QFileInfo::exists(state.path))
         return {};
     return state.path;
-}
-
-void CallController::startRecording(bool video) {
-    start_recording(video, video ? environment_.videos : environment_.music, false);
-}
-
-void CallController::recordGame(const QUrl& folder) {
-    recordGameWithSound(folder, false);
-}
-
-void CallController::recordGameWithSound(const QUrl& folder, bool sound) {
-    recordGameConfigured(folder, sound, 1080, QStringLiteral("mp4"));
-}
-
-void CallController::recordGameConfigured(const QUrl& folder, bool sound, int lines,
-                                          const QString& format, bool roomVoice) {
-    const QString path = folder.isEmpty()
-        ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
-        : folder.toLocalFile();
-    const uint32_t resolution = lines == 720 || lines == 1440 ? uint32_t(lines) : 1080;
-    const MediaContainer container = format == QStringLiteral("mkv") ? MediaContainer::Matroska : MediaContainer::Mp4;
-    start_recording(true, path, true, sound, resolution, container, roomVoice);
-}
-
-void CallController::start_recording(bool video, const QString& folder, bool gameOnly, bool gameSound,
-                                     uint32_t lines, MediaContainer container, bool roomVoice) {
-    if (!call_ || !recording_.isEmpty()) return;
-    if (folder.isEmpty() || !QDir().mkpath(folder)) {
-        set_notice(tr("There is no folder to keep a recording in."));
-        return;
-    }
-    std::unique_ptr<VideoSource> source;
-#ifdef Q_OS_WIN
-    if (gameOnly && sharing_ && game_record_window_ != 0) {
-        auto captured = wgc::capture_window(reinterpret_cast<HWND>(game_record_window_), {.monitors = false, .gpu = true});
-        if (!captured) {
-            set_notice(QStringLiteral("无法采集游戏窗口进行本地录制。"));
-            return;
-        }
-        source = std::move(*captured);
-    }
-#endif
-    const QString extension = video ? (container == MediaContainer::Mp4 ? QStringLiteral("mp4") : QStringLiteral("mkv"))
-                                    : QStringLiteral("opus");
-    const QString name =
-        (gameOnly ? QStringLiteral("Bazzar Spectate %1.%2") : QStringLiteral("ratcast %1.%2"))
-            .arg(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss")), extension);
-    const QString path = free_path(folder, name);
-    if (Result<void> started =
-            call_->record({.kind = video ? RecordingKind::Video : RecordingKind::Sound,
-                           .path = path.toStdString(), .video_only = gameOnly && !gameSound && !roomVoice,
-                           .game_audio_only = gameOnly && gameSound && !roomVoice,
-                           .voice_only = gameOnly && roomVoice && !gameSound,
-                           .video_container = container, .local_lines = lines}, std::move(source));
-        !started) {
-        set_notice(tr("The recording cannot begin: %1 cannot be written.")
-                       .arg(QDir::toNativeSeparators(path)));
-        return;
-    }
-    LOG_INFO("app", "recording " << (video ? "the room" : "the room's sound") << " into "
-                                 << path.toStdString());
-    recording_ = video ? QStringLiteral("video") : QStringLiteral("sound");
-    recording_path_ = path;
-    recording_time_ = 0;
-    recording_size_.clear();
-    recording_timer_.start();
-    Q_EMIT recordingChanged();
-    Q_EMIT recordingTimeChanged();
-}
-
-void CallController::stopRecording() { finish_recording(); }
-
-void CallController::showRecorded() {
-    if (!recorded_.isEmpty()) {
-        QDesktopServices::openUrl(QUrl::fromLocalFile(QFileInfo(recorded_).path()));
-    }
-}
-
-void CallController::update_recording() {
-    const std::optional<RecorderStats> stats = call_ ? call_->recording() : std::nullopt;
-    if (!stats) return;
-    if (stats->failed) {
-        finish_recording(tr("The recording stopped: %1 cannot be written any more.")
-                             .arg(QDir::toNativeSeparators(QString::fromStdString(stats->path))));
-        return;
-    }
-    recording_time_ =
-        int(std::chrono::duration_cast<std::chrono::seconds>(stats->recorded).count());
-    recording_size_ = size_text(stats->bytes);
-    Q_EMIT recordingTimeChanged();
-}
-
-void CallController::finish_recording(QString notice) {
-    if (recording_.isEmpty()) return;
-    recording_timer_.stop();
-    const Result<void> stopped = call_ ? call_->stop_recording() : Result<void>{};
-    if (!stopped && notice.isEmpty()) {
-        notice = tr("The recording stopped: %1 cannot be written any more.")
-                     .arg(QDir::toNativeSeparators(recording_path_));
-    }
-    recording_.clear();
-    recording_time_ = 0;
-    recording_size_.clear();
-    if (!notice.isEmpty()) set_notice(std::move(notice));
-    // A recording of pictures that never had any made no file.
-    if (QFileInfo::exists(recording_path_)) {
-        recorded_ = recording_path_;
-        Q_EMIT recordedChanged();
-    }
-    Q_EMIT recordingChanged();
-    Q_EMIT recordingTimeChanged();
 }
 
 void CallController::openFile(const QString& id) {

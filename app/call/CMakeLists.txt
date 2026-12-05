@@ -9,6 +9,8 @@ qt_add_library(ratcast_call STATIC
     attachments.h
     call_controller.cpp
     call_controller.h
+    call_recording.cpp
+    spectate_call.cpp
     chat_model.cpp
     chat_model.h
     members_model.cpp
@@ -27,10 +29,6 @@ qt_add_qml_module(ratcast_call
 
 target_include_directories(ratcast_call PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
 target_link_libraries(ratcast_call PUBLIC Qt6::Quick ratcast::client ratcast_video PRIVATE qrcodegen)
-if(WIN32 AND RATCAST_FFMPEG_FOUND)
-    target_link_libraries(ratcast_call PRIVATE ratcast::ffmpeg)
-    target_compile_definitions(ratcast_call PRIVATE SPECTATE_FRAME_EXPORT)
-endif()
 target_compile_definitions(ratcast_call PRIVATE
     RATCAST_DEFAULT_SERVER="${RATCAST_DEFAULT_SERVER}")
 ratcast_target_defaults(ratcast_call)
