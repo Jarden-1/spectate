@@ -403,16 +403,6 @@ Item {
                                 color: "#8dd6f0"
                                 font.bold: true
                             }
-                            ToolButton {
-                                text: "×"
-                                Accessible.name: "关闭怪物预览"
-                                palette.buttonText: "#ffe2bb"
-                                background: Rectangle {
-                                    color: parent.hovered ? "#594125" : "transparent"
-                                    radius: 4
-                                }
-                                onClicked: monsterBoard.close()
-                            }
                         }
                         Label {
                             Layout.fillWidth: true
@@ -601,6 +591,7 @@ Item {
         objectName: skill ? "monsterSkillTile" : "monsterItemTile"
         readonly property bool hasTier: monsterBoard.tierColors[modelData?.tier] !== undefined
         readonly property color rim: monsterBoard.tierColors[modelData?.tier] ?? "#b79261"
+        readonly property bool highlightFrame: skill ? hovered || activeFocus : visualFocus
         text: String(modelData?.name ?? "").slice(0, 100)
         Accessible.name: text
         hoverEnabled: true
@@ -616,8 +607,8 @@ Item {
         background: Rectangle {
             visible: nativeFrame.status !== Image.Ready
             radius: tile.skill ? width / 2 : 5
-            border.color: tile.hovered || tile.activeFocus ? Qt.lighter(tile.rim, 1.2) : tile.rim
-            border.width: tile.hovered || tile.activeFocus ? 2 : 1
+            border.color: tile.highlightFrame ? Qt.lighter(tile.rim, 1.2) : tile.rim
+            border.width: tile.highlightFrame ? 2 : 1
             gradient: Gradient {
                 GradientStop { position: 0; color: Qt.darker(tile.rim, 1.2) }
                 GradientStop { position: .52; color: Qt.darker(tile.rim, 3.2) }
@@ -650,11 +641,11 @@ Item {
             }
             Rectangle {
                 anchors.fill: parent
-                radius: tile.skill ? width / 2 : 4
+                radius: 4
                 color: "transparent"
                 border.color: "#fff1bc"
                 border.width: 1
-                visible: nativeFrame.status === Image.Ready && (tile.hovered || tile.activeFocus)
+                visible: nativeFrame.status === Image.Ready && tile.visualFocus
             }
             Label {
                 anchors.fill: parent
