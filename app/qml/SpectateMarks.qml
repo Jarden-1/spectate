@@ -11,6 +11,9 @@ Item {
     required property var frameNow
     required property var memberName
     readonly property var colors: ["#ff233d", "#71d8fd", "#98e7a2", "#dbacff"]
+    readonly property int trailDurationMs: 2200
+    readonly property int pointDurationMs: 2500
+    readonly property int fadeDurationMs: 500
     property bool ready: false
     property bool guestsEnabled: true
     property int cursor: 0
@@ -142,7 +145,7 @@ Item {
         lastSend = stamp
         post({ kind, frame, points, stroke })
         if (kind === "point") {
-            const item = { local: true, color: localColor, kind, points, label: "", until: stamp + 1850 }
+            const item = { local: true, color: localColor, kind, points, label: "", until: stamp + pointDurationMs }
             visibleMarks = visibleMarks.concat([item]).slice(-64)
         }
         return true
@@ -198,7 +201,7 @@ Item {
                 ++timingDrops
                 continue
             }
-            mark.until = now + (mark.kind === "point" ? 1850 : 950)
+            mark.until = now + (mark.kind === "point" ? pointDurationMs : trailDurationMs)
             next.push(mark)
             ++shown
             delayTotal += now - mark.received + mark.age

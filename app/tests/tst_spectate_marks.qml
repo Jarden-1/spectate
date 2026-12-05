@@ -104,7 +104,10 @@ Rectangle {
             })
             mouseRelease(layer, 210, 180)
             verify(layer.hasLocalTrail)
-            tryCompare(layer, "hasLocalTrail", false, 1800)
+            wait(1300)
+            verify(layer.hasLocalTrail)
+            verify(grabImage(layer).red(150, 160) > 180)
+            tryCompare(layer, "hasLocalTrail", false, 1500)
             verify(grabImage(layer).red(150, 160) < 100)
         }
 

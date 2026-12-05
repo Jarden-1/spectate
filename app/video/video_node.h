@@ -26,6 +26,7 @@ public:
     void set_picture(VideoFrame picture, bool gles);
     /// The size of the picture drawn; empty before the first.
     QSize picture_size() const noexcept { return picture_size_; }
+    void setClarity(bool enabled);
     /// Draw the picture over `rect`.
     void place(const QRectF& rect);
 

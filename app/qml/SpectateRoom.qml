@@ -134,7 +134,8 @@ ApplicationWindow {
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
     readonly property bool roomControlsVisible: hostControlsVisible || viewerVisible
     readonly property bool toolbarEngaged: toolbarPointerInside || (toolbarKeyboard && active)
-    readonly property bool toolbarShouldCollapse: roomControlsVisible && !collapsed && !settingsOpen && !toolbarEngaged
+    readonly property bool toolbarShouldCollapse: roomControlsVisible && !collapsed && !settingsOpen &&
+        !membersVisible && !toolbarEngaged
     property int fps: 0
     property real lastFrames: 0
     property real lastSample: 0
@@ -172,6 +173,7 @@ ApplicationWindow {
         property alias name: call.name
         property url recordingFolder
         property bool showFps: true
+        property bool textClarity: true
         property bool leaveSound: false
         property bool mirrorSelf: true
         property bool recordGameSound: false
@@ -784,7 +786,8 @@ ApplicationWindow {
             panelHeight = settingsPage === "main" ? 630 : Math.ceil(updatePanel.implicitHeight) + 76
         } else if (hosting || watching) {
             panelWidth = collapsed ? Math.min(gameWidth, compactWidth) : expandedWidth
-            panelHeight = collapsed ? 40 : 52 + controlsFlow.implicitHeight + (membersVisible ? 170 : 0)
+            panelHeight = collapsed ? 40 : Math.min(placementArea.height,
+                52 + controlsFlow.implicitHeight + (membersVisible ? membersPanel.implicitHeight + 12 : 0))
         } else {
             panelWidth = 520
             panelHeight = 230
@@ -985,10 +988,7 @@ ApplicationWindow {
     Timer {
         id: toolbarTimer
         interval: 170
-        onTriggered: if (root.toolbarShouldCollapse) {
-            root.membersVisible = false
-            root.collapsed = true
-        }
+        onTriggered: if (root.toolbarShouldCollapse) root.collapsed = true
     }
     Timer {
         id: cameraSwitch
@@ -1175,6 +1175,52 @@ ApplicationWindow {
     component GamePlate: SpectatePlate { motionEnabled: root.motionEnabled }
 
     component SpectateButton: SpectateActionButton { motionEnabled: root.motionEnabled }
+
+    component RosterIdentity: RowLayout {
+        id: identity
+        required property string nickname
+        required property string detail
+        property bool speaking: false
+        spacing: 9
+
+        Rectangle {
+            Layout.preferredWidth: 30
+            Layout.preferredHeight: 30
+            radius: 7
+            color: identity.speaking ? "#5c4229" : "#422f23"
+            border.color: identity.speaking ? root.gameGold : "#806148"
+            Label {
+                anchors.centerIn: parent
+                text: identity.nickname.trim().slice(0, 1).toUpperCase()
+                color: root.settingsInk
+                font.bold: true
+                Accessible.ignored: true
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.minimumWidth: 0
+            spacing: 1
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: identity.nickname
+                color: root.settingsInk
+                font.bold: true
+                ToolTip.visible: truncated && nameHover.hovered
+                ToolTip.text: text
+                ToolTip.delay: 500
+                HoverHandler { id: nameHover }
+            }
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: identity.detail
+                color: identity.speaking ? root.gameGold : "#d4b696"
+                font.pixelSize: 12
+            }
+        }
+    }
 
     component RoomIcon: SpectateButton {
         id: shortcut
@@ -1541,90 +1587,112 @@ ApplicationWindow {
                 }
             }
         }
-        RowLayout {
+        ColumnLayout {
+            id: membersPanel
             visible: root.joined && !root.collapsed && root.membersVisible
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 12
+            Layout.leftMargin: 10
+            Layout.rightMargin: 10
+            spacing: 6
+            onImplicitHeightChanged: if (visible) root.positionRoom()
 
-            ColumnLayout {
-                visible: root.membersVisible
-                Layout.fillHeight: true
+            RowLayout {
                 Layout.fillWidth: true
-                Layout.preferredWidth: 255
-                clip: true
-
-                RowLayout {
-                    visible: root.membersVisible
-                    Layout.fillWidth: true
-                    Label {
-                        visible: !root.hosting
-                        text: "成员 " + root.roomCount + " / " + root.roomLimit
-                        color: root.settingsInk
-                    }
-                    RoomLimitPicker { visible: root.hosting; live: true }
-                    Item { Layout.fillWidth: true }
-                    SpectateButton {
-                        visible: root.hosting && roomMarks.ready
-                        text: "观众标记 " + (roomMarks.guestsEnabled ? "开" : "关")
-                        implicitHeight: 30
-                        onClicked: roomMarks.changePolicy(!roomMarks.guestsEnabled)
-                    }
+                Label {
+                    visible: !root.hosting
+                    text: "房间成员  " + Math.max(root.roomCount, roster.count + 1) + " / " + root.roomLimit
+                    font.bold: true
+                    color: root.gameGold
                 }
+                RoomLimitPicker { visible: root.hosting; live: true }
+                Item { Layout.fillWidth: true }
+                SpectateButton {
+                    visible: root.hosting && roomMarks.ready
+                    text: "观众标记 " + (roomMarks.guestsEnabled ? "开" : "关")
+                    implicitHeight: 30
+                    onClicked: roomMarks.changePolicy(!roomMarks.guestsEnabled)
+                }
+                RoomIcon {
+                    compactIcon: true
+                    glyph: "x"
+                    text: "关闭成员列表"
+                    onClicked: root.membersVisible = false
+                }
+            }
 
-                ListView {
-                    visible: root.membersVisible
-                    model: call.members
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(contentHeight, 115)
-                    clip: true
-                    delegate: RowLayout {
-                        required property string name
-                        required property string peer
-                        required property string peerId
-                        required property bool speaking
-                        required property bool reconnecting
-                        required property bool camera
-                        required property bool cameraShown
-                        width: ListView.view.width
-                        Label {
-                            Layout.fillWidth: true
-                            elide: Text.ElideRight
-                            text: (name || peer) + (reconnecting ? " · 重连中" : speaking ? " · 说话中" : "")
-                        }
-                        SpectateButton {
-                            visible: root.speakerProtected && camera && cameraShown
-                            text: "看摄像头"
-                            onClicked: speakerDock.selectCamera(peerId, name || peer)
-                        }
-                        RoomIcon {
-                            visible: root.hosting
-                            compactIcon: true
-                            glyph: "ellipsis"
-                            text: "管理 " + (name || peer)
-                            onClicked: memberActions.open()
-                            Menu {
-                                id: memberActions
-                                x: parent.width - width
-                                y: -height
-                                MenuItem {
-                                    text: "移出房间"
-                                    onTriggered: roomSession.change("DELETE", "/members/" + peerId)
-                                }
+            ListView {
+                id: memberList
+                readonly property int rowHeight: 44
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(4, roster.count + 1) * rowHeight
+                clip: true
+                boundsBehavior: Flickable.StopAtBounds
+                model: call.members
+                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
+
+                header: RosterIdentity {
+                    width: Math.max(0, memberList.width - 12)
+                    height: memberList.rowHeight
+                    nickname: call.name || "我"
+                    speaking: call.speaking && !call.muted
+                    detail: (root.hosting ? "你 · 房主" : "你 · 观众") +
+                        (call.muted ? " · 已静音" : speaking ? " · 正在发言" : "")
+                }
+                delegate: RowLayout {
+                    id: memberRow
+                    required property string name
+                    required property string peer
+                    required property string peerId
+                    required property bool speaking
+                    required property bool reconnecting
+                    required property bool muted
+                    required property bool camera
+                    required property bool cameraShown
+                    width: Math.max(0, memberList.width - 12)
+                    height: memberList.rowHeight
+                    spacing: 6
+
+                    RosterIdentity {
+                        Layout.fillWidth: true
+                        nickname: memberRow.name || memberRow.peer
+                        speaking: memberRow.speaking && !memberRow.reconnecting
+                        detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
+                            (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
+                                : memberRow.muted ? " · 已静音" : "")
+                    }
+                    RoomIcon {
+                        visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
+                        compactIcon: true
+                        glyph: "video"
+                        text: "查看 " + (memberRow.name || memberRow.peer) + " 的摄像头"
+                        onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.name || memberRow.peer)
+                    }
+                    RoomIcon {
+                        visible: root.hosting
+                        compactIcon: true
+                        glyph: "ellipsis"
+                        text: "管理 " + (memberRow.name || memberRow.peer)
+                        onClicked: memberActions.open()
+                        Menu {
+                            id: memberActions
+                            x: parent.width - width
+                            y: -height
+                            MenuItem {
+                                text: "移出房间"
+                                onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
                             }
                         }
                     }
                 }
-                Label {
-                    visible: root.membersVisible && roster.count === 0
-                    color: "#ceb08b"
-                    text: root.hosting ? "暂无观众" : "等待成员信息"
-                }
-
-                Item { Layout.fillHeight: true }
+            }
+            Label {
+                visible: roster.count === 0
+                color: "#d4b696"
+                text: root.hosting ? "等待观众加入" : "正在连接房主"
             }
         }
-
     }
 
     Window {
@@ -1642,7 +1710,11 @@ ApplicationWindow {
             else call.leave()
         }
 
-        VideoView { id: picture; anchors.fill: parent }
+        VideoView {
+            id: picture
+            anchors.fill: parent
+            upscaleClarity: preferences.textClarity
+        }
         HoverHandler {
             id: pictureHover
             enabled: root.viewerVisible && !root.laserActive

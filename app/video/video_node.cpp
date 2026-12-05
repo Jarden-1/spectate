@@ -109,6 +109,7 @@ public:
     }
     bool nv12() const { return nv12_; }
     const YuvToRgb& yuv_to_rgb() const { return yuv_to_rgb_; }
+    bool clarity = false;
 
     QSGMaterialType* type() const override {
         static QSGMaterialType type;
@@ -127,7 +128,7 @@ private:
 };
 
 /// shaders/video.vert and video.frag: the uniform block is
-/// { mat4 qt_Matrix; mat4 yuv_to_rgb; float qt_Opacity; int nv12; }.
+/// { mat4 qt_Matrix; mat4 yuv_to_rgb; float qt_Opacity; int nv12; float clarity; vec2 lumaStep; }.
 class VideoShader final : public QSGMaterialShader {
 public:
     VideoShader() {
@@ -154,6 +155,12 @@ public:
         }
         const qint32 nv12 = material->nv12() ? 1 : 0;
         std::memcpy(data + 132, &nv12, 4);
+        const float clarity = material->clarity ? 0.27f : 0.0f;
+        std::memcpy(data + 136, &clarity, 4);
+        const QSize size = material->plane_at(1).textureSize();
+        const std::array<float, 2> luma_step{1.0f / std::max(1, size.width()),
+                                             1.0f / std::max(1, size.height())};
+        std::memcpy(data + 144, luma_step.data(), 8);
         return true;
     }
 
@@ -364,6 +371,12 @@ void VideoNode::set_picture(VideoFrame picture, bool gles) {
         source_ = source;
         placed_ = {};  // the geometry made anew by place()
     }
+    markDirty(DirtyMaterial);
+}
+
+void VideoNode::setClarity(bool enabled) {
+    if (!material_ || material_->clarity == enabled) return;
+    material_->clarity = enabled;
     markDirty(DirtyMaterial);
 }
 
