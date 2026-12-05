@@ -96,13 +96,22 @@ function createRoom(body, response, now, rooms, mediaEndpoint) {
 
 function joinRoom(room, body, response, now) {
     const key = body.clientKey;
+    const attempt = body.joinAttempt;
     if (!validClient(key)) return reply(response, 400, { error: 'invalid_client' });
+    if (attempt !== undefined && !validClient(attempt))
+        return reply(response, 400, { error: 'invalid_attempt' });
     if (room.removed.has(key)) return reply(response, 403, { error: 'removed' });
     if (room.owner.key === key) return reply(response, 409, { error: 'already_joined' });
-    if (room.members.has(key)) return reply(response, 409, { error: 'already_joined' });
+    const existing = room.members.get(key);
+    if (existing) {
+        if (!existing.peer && attempt && attempt === existing.joinAttempt)
+            return reply(response, 200, { link: room.link, token: existing.token, ...snapshot(room) });
+        return reply(response, 409, { error: 'already_joined' });
+    }
     if (room.members.size + 1 >= room.limit) return reply(response, 409, { error: 'full' });
     const usedColors = new Set([...room.members.values()].map(entry => entry.color));
     const member = newMember(key, now, [1, 2, 3].find(color => !usedColors.has(color)));
+    member.joinAttempt = attempt;
     room.members.set(key, member);
     return reply(response, 200, { link: room.link, token: member.token, ...snapshot(room) });
 }
@@ -137,6 +146,7 @@ async function handle(request, response, rooms, mediaEndpoint, clock) {
             [room.owner, ...room.members.values()].some(other => other !== member && other.peer === body.peer))
             return reply(response, 409, { error: 'peer_conflict' });
         member.peer = body.peer;
+        delete member.joinAttempt;
         member.expiresAt = now + memberLeaseMs;
         return reply(response, 200, snapshot(room));
     }

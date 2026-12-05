@@ -4,13 +4,14 @@ import "../qml" as Spectate
 
 Item {
     id: fixture
+    property int attemptCount: 0
 
     function fakeRequest() {
         return {
             readyState: 0, status: 0, responseText: "", aborted: false, headers: {},
             open(method, url) { this.method = method; this.url = url },
             setRequestHeader(name, value) { this.headers[name] = value },
-            send() {},
+            send(body) { this.body = body ? JSON.parse(body) : undefined },
             abort() {
                 this.aborted = true
                 this.finish(0)
@@ -38,6 +39,7 @@ Item {
         timeoutMs: 35
         openTimeoutMs: 35
         createRequest: fixture.fakeRequest
+        createJoinAttempt: () => String(++fixture.attemptCount)
     }
     SignalSpy { id: finished; target: operation; signalName: "completed" }
     SignalSpy { id: opened; target: session; signalName: "openCompleted" }
@@ -114,6 +116,23 @@ Item {
             compare(left.count, 1)
             retry.finish(200)
             compare(left.count, 2)
+        }
+
+        function test_joinTimeoutReusesAttemptOnlyForTheSameRoom() {
+            const rooms = "http://localhost/rooms"
+            const body = { clientKey: "guest" }
+            verify(session.open(rooms, false, "ABCDEFGH", body))
+            const original = session.openRequest.active.body.joinAttempt
+            tryCompare(opened, "count", 1)
+            verify(session.open(rooms, false, "ABCDEFGH", body))
+            compare(session.openRequest.active.body.joinAttempt, original)
+            session.openRequest.active.finish(200, { token: "guest", link: "rats://room", limit: 4, count: 2, peers: [] })
+            verify(session.open(rooms, false, "ABCDEFGH", body))
+            verify(session.openRequest.active.body.joinAttempt !== original)
+            const next = session.openRequest.active.body.joinAttempt
+            session.openRequest.active.finish(0)
+            verify(session.open(rooms, false, "BCDEFGHJ", body))
+            verify(session.openRequest.active.body.joinAttempt !== next)
         }
     }
 }

@@ -33,6 +33,10 @@ Rectangle {
         when: windowShown
 
         function cleanup() {
+            marks.receiving = false
+            marks.roomUrl = ""
+            marks.token = ""
+            marks.pollTimeoutMs = 20000
             layer.drawing = false
             layer.canInspect = false
             layer.canInspectMonster = false
@@ -41,6 +45,51 @@ Rectangle {
             layer.cardArt = ({})
             marks.cardSnapshots = []
             marks.visibleMarks = []
+        }
+
+        function test_pollTimeoutRecoversAndIgnoresPreviousRoom() {
+            marks.pollTimeoutMs = 80
+            marks.pollRetryMs = 5
+            marks.createPollRequest = () => ({
+                readyState: 0, status: 0, responseText: "", aborted: false,
+                open(method, url) { this.url = url },
+                setRequestHeader(name, value) { this.authorization = value },
+                send() {},
+                abort() { this.aborted = true },
+                finish(cursor) {
+                    this.readyState = XMLHttpRequest.DONE
+                    this.status = 200
+                    this.responseText = JSON.stringify({ cursor, enabled: true, selfColor: 0, peers: [], events: [] })
+                    this.onreadystatechange()
+                }
+            })
+            marks.roomUrl = "http://localhost/rooms/one/annotations"
+            marks.token = "one"
+            marks.receiving = true
+            marks.pollEvents()
+            const hung = marks.pollRequest.active
+            verify(!!hung)
+            tryVerify(() => hung.aborted && marks.pollRequest.active !== null)
+            const recovery = marks.pollRequest.active
+            verify(recovery !== hung)
+            compare(recovery.url, marks.roomUrl + "?since=0")
+            hung.finish(17)
+            compare(marks.cursor, 0)
+            recovery.finish(3)
+            compare(marks.cursor, 3)
+            verify(marks.ready)
+            marks.pollEvents()
+            const previous = marks.pollRequest.active
+            marks.roomUrl = "http://localhost/rooms/two/annotations"
+            marks.token = "two"
+            verify(previous.aborted)
+            marks.pollEvents()
+            const current = marks.pollRequest.active
+            compare(current.authorization, "Bearer two")
+            previous.finish(19)
+            compare(marks.cursor, 0)
+            current.finish(4)
+            compare(marks.cursor, 4)
         }
 
         function test_dragPaintsBeforeNetworkAndFades() {
@@ -102,7 +151,7 @@ Rectangle {
             const itemArt = "22222222222222222222222222222222"
             const skillArt = "33333333333333333333333333333333"
             const encounter = { id: "monster", artId: portrait, name: "焚毁机器人", kind: "monster", details: "战斗", tier: 2,
-                rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3, health: 2325,
+                rect: [.2, .25, .3, .4], level: 10, gold: 4, experience: 3, health: 2325, loot: 1,
                 lineup: [{ name: "测试技能", artId: skillArt, active: "获得护盾", tier: 3, skill: true },
                     { name: "测试物品", artId: itemArt, span: 3, tier: 2, cooldown: "4.0", size: "大型",
                         types: ["地产"], active: "减速3件物品1秒", passive: "触发减速时加速", skill: false }] }
@@ -123,6 +172,7 @@ Rectangle {
             mouseClick(layer, 150, 160, Qt.RightButton)
             tryCompare(board, "visible", true)
             compare(board.encounter.name, "焚毁机器人")
+            compare(board.rewards.map(reward => reward.value), [4, 3, 1])
             compare(board.items[0].name, "测试物品")
             compare(board.skills[0].name, "测试技能")
             const health = findChild(board.contentItem, "monsterHealthBar")

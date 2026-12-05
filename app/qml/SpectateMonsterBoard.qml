@@ -17,7 +17,8 @@ Popup {
     readonly property var tierColors: ["#db9467", "#c6d2e7", "#ffe079", "#95e8fa", "#ff9e62"]
     readonly property var rewards: [
         { label: "金币", value: Number(encounter?.gold || 0), icon: monsterBoard.cardArt["stat-coins"] ? "stat-coins" : "coins" },
-        { label: "经验", value: Number(encounter?.experience || 0), icon: "xp" }
+        { label: "经验", value: Number(encounter?.experience || 0), icon: "xp" },
+        { label: "战利品", value: Number(encounter?.loot || 0), icon: "loot" }
     ].filter(reward => reward.value > 0)
     property var selected: null
     property Item hoveredTile: null

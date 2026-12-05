@@ -2,6 +2,7 @@ param(
     [Parameter(Mandatory)] [string] $GamePath,
     [Parameter(Mandatory)] [string] $Csc,
     [string] $CMake = 'cmake',
+    [string] $ArtifactRoot,
     [ValidatePattern('^\d+\.\d+\.\d+-dev\.\d+$')] [string] $TestVersion = '0.2.0-dev.1',
     [switch] $SkipArchive,
     [switch] $Install
@@ -16,7 +17,12 @@ if (!(Test-Path -LiteralPath $bepInEx)) { throw 'BepInEx 5 was not found in this
 
 $build = Join-Path $repo 'build/windows-test'
 $sourceExe = Join-Path $build 'bin/RelWithDebInfo/spectate-game-bridge.exe'
-$out = (New-Item -ItemType Directory -Force (Join-Path $repo 'out')).FullName
+$defaultOut = Join-Path $repo 'out'
+$out = (New-Item -ItemType Directory -Force $(if ($ArtifactRoot) { $ArtifactRoot } else { $defaultOut })).FullName
+$sourceCommit = (& git -C $repo rev-parse --verify HEAD).Trim()
+if ($LASTEXITCODE -or $sourceCommit -cnotmatch '^[a-f0-9]{40}$') { throw 'Cannot identify the source commit.' }
+$sourceChanges = @(& git -C $repo status --porcelain --untracked-files=all --ignore-submodules=none)
+if ($LASTEXITCODE) { throw 'Cannot check the build source status.' }
 $work = Join-Path $out ('.spectate-build-' + [Guid]::NewGuid().ToString('N'))
 $publishedPackage = Join-Path $out 'game-mod'
 $archive = Join-Path $out 'Bazaar-spectate-Windows-x64.zip'
@@ -70,7 +76,9 @@ try {
     $notices = Join-Path $stage 'licenses'
     New-Item -ItemType Directory -Force $notices | Out-Null
     Copy-Item -LiteralPath "$repo/THIRD-PARTY-NOTICES.md" -Destination $notices
-    $dependencyShare = Join-Path $build 'dependencies/vcpkg_installed/x64-windows-release/share'
+    $installed = Select-String -LiteralPath (Join-Path $build 'CMakeCache.txt') -Pattern '^VCPKG_INSTALLED_DIR:[^=]+=(.+)$'
+    $dependencyRoot = if ($installed) { $installed.Matches[0].Groups[1].Value } else { Join-Path $build 'dependencies/vcpkg_installed' }
+    $dependencyShare = Join-Path $dependencyRoot 'x64-windows-release/share'
     foreach ($name in 'ffmpeg','svt-av1','aom','dav1d','fastfeat','libvpl','openh264','opus','abseil','amd-amf','ffnvcodec','webrtc-audio-processing') {
         $notice = Join-Path $dependencyShare "$name/copyright"
         if (Test-Path -LiteralPath $notice) {
@@ -103,7 +111,7 @@ try {
 
     $loaderName = 'BepInEx_win_x64_5.4.23.5.zip'
     $loaderPath = Join-Path $package $loaderName
-    $cachedLoader = Join-Path $publishedPackage $loaderName
+    $cachedLoader = Join-Path $defaultOut "game-mod/$loaderName"
     if (Test-Path -LiteralPath $cachedLoader) { Copy-Item -LiteralPath $cachedLoader -Destination $loaderPath }
     if (!$SkipArchive) {
         $loaderHash = '82F9878551030F54657792C0740D9D51A09500EEAE1FBA21106B0C441E6732C4'
@@ -121,7 +129,14 @@ try {
         }
 
         $nextArchive = Join-Path $work 'Bazaar-spectate-Windows-x64.zip'
-        Compress-Archive -LiteralPath @($stage, $installer, $loaderPath, $updater, $manifest) `
+        $currentCommit = (& git -C $repo rev-parse --verify HEAD).Trim()
+        if ($LASTEXITCODE -or $currentCommit -cne $sourceCommit) { throw 'The source commit changed during the build.' }
+        $finalChanges = @(& git -C $repo status --porcelain --untracked-files=all --ignore-submodules=none)
+        if ($LASTEXITCODE) { throw 'Cannot recheck the build source status.' }
+        $provenance = Join-Path $package 'source-commit.txt'
+        $sourceLabel = if ($sourceChanges -or $finalChanges) { "$sourceCommit-dirty" } else { $sourceCommit }
+        [IO.File]::WriteAllText($provenance, "$sourceLabel`n", [Text.UTF8Encoding]::new($false))
+        Compress-Archive -LiteralPath @($stage, $installer, $loaderPath, $updater, $manifest, $provenance) `
             -DestinationPath $nextArchive
     }
 

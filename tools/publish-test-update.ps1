@@ -1,12 +1,16 @@
 param(
     [Parameter(Mandatory)] [string] $ChannelPath,
     [switch] $VerifyDownload,
-    [string] $DownloadPage
+    [string] $DownloadPage,
+    [string] $PackageRoot,
+    [string] $ArchivePath
 )
 
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
-$stage = (Resolve-Path -LiteralPath (Join-Path $repo 'out/game-mod/BazzarSpectate')).Path
+if (!$PackageRoot) { $PackageRoot = Join-Path $repo 'out/game-mod' }
+if (!$ArchivePath) { $ArchivePath = Join-Path $repo 'out/Bazaar-spectate-Windows-x64.zip' }
+$stage = (Resolve-Path -LiteralPath (Join-Path $PackageRoot 'BazzarSpectate')).Path
 $version = (Get-Content -LiteralPath (Join-Path $stage 'test-version.txt') -Raw).Trim()
 if ($version -notmatch '^\d+\.\d+\.\d+-dev\.\d+$') { throw 'The staged test version is invalid.' }
 $release = [version] ($version.Replace('-dev.', '.'))
@@ -28,7 +32,7 @@ if ($VerifyDownload) {
         throw 'The download page version differs from the package manifest.'
     }
     Add-Type -AssemblyName System.IO.Compression.FileSystem
-    $zip = [IO.Compression.ZipFile]::OpenRead((Join-Path $repo 'out/Bazaar-spectate-Windows-x64.zip'))
+    $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $ArchivePath).Path)
     try {
         $zipFiles = @{}
         foreach ($entry in $zip.Entries) {

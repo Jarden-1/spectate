@@ -418,6 +418,7 @@ ApplicationWindow {
         token: root.roomToken
         ownsLease: root.ownsRoomLease
         peer: () => call.spectatePeerId()
+        createJoinAttempt: () => call.newSpectateClientKey()
         onOpenCompleted: (asHost, code, request, timedOut, reply) =>
             root.finishOpeningRoom(asHost, code, request, timedOut, reply)
         onLeaveCompleted: if (root.quitting) root.finishClose()

@@ -18,7 +18,14 @@ Item {
     property var visibleMarks: []
     property var cardSnapshots: []
     property var recentStrokes: []
-    property var poll: null
+    property int pollTimeoutMs: 20000 // The server holds a poll for up to 16 seconds.
+    property int pollRetryMs: 1000
+    property var createPollRequest: () => new XMLHttpRequest()
+    readonly property SpectateRoomRequest pollRequest: SpectateRoomRequest {
+        timeoutMs: marks.pollTimeoutMs
+        createRequest: marks.createPollRequest
+        onCompleted: (reply, timedOut) => marks.finishPoll(reply, timedOut)
+    }
     property double lastSend: 0
     property double lastCardsAt: 0
     property string lastCardsKey: ""
@@ -41,9 +48,8 @@ Item {
     }
 
     function reset() {
-        const previous = poll
-        poll = null
-        if (previous) previous.abort()
+        pollRequest.cancel()
+        pollDelay.stop()
         ready = false
         guestsEnabled = true
         cursor = 0
@@ -56,79 +62,77 @@ Item {
         lastSend = 0
         layout = ""
         layoutSince = 0
+        schedulePoll(0)
+    }
+
+    function schedulePoll(delay) {
+        if (!receiving || !token || !roomUrl) return
+        pollDelay.interval = delay
         pollDelay.restart()
     }
 
-    function request(method, suffix, body, finished) {
+    function post(body) {
         const request = new XMLHttpRequest()
-        request.open(method, roomUrl + suffix)
+        request.open("POST", roomUrl)
         request.setRequestHeader("Authorization", "Bearer " + token)
-        if (body) request.setRequestHeader("Content-Type", "application/json")
-        if (finished) request.onreadystatechange = function() {
-            if (request.readyState === XMLHttpRequest.DONE) finished(request)
-        }
-        request.send(body ? JSON.stringify(body) : "")
-        return request
+        request.setRequestHeader("Content-Type", "application/json")
+        request.send(JSON.stringify(body))
     }
 
     function pollEvents() {
-        if (!receiving || !token || !roomUrl || poll) return
-        const roomToken = token
-        poll = request("GET", "?since=" + cursor, null, function(reply) {
-            if (poll !== reply || token !== roomToken) return
-            poll = null
-            if (reply.status !== 200) {
-                if (reply.status === 400) cursor = 0
-                ready = false
-                pollDelay.interval = 1000
-                pollDelay.restart()
-                return
-            }
-            try {
-                const packet = JSON.parse(reply.responseText)
-                ready = true
-                guestsEnabled = packet.enabled
-                localColor = packet.selfColor
-                cursor = packet.cursor
-                const allowed = item => item.local || (showOthers && packet.peers.includes(item.peer)
-                    && (guestsEnabled || item.color === 0))
-                pending = pending.filter(allowed)
-                visibleMarks = visibleMarks.filter(allowed)
-                if (packet.cards) {
-                    const snapshot = packet.cards
-                    const nextLayout = snapshot.items.map(card => {
-                        const [x, y, w, h] = card.rect
-                        return card.id + ":" + Math.round((x + w / 2) * 16)
-                            + ":" + Math.round((y + h / 2) * 16)
-                    }).sort().join("/")
-                    if (nextLayout !== layout) {
-                        layout = nextLayout
-                        layoutSince = snapshot.frame
-                    }
-                    cardSnapshots = cardSnapshots.concat([snapshot]).slice(-20)
+        if (receiving && token && roomUrl && !pollRequest.active)
+            pollRequest.send("GET", roomUrl + "?since=" + cursor, token)
+    }
+
+    function finishPoll(reply, timedOut) {
+        if (timedOut || reply.status !== 200) {
+            if (!timedOut && reply.status === 400) cursor = 0
+            ready = false
+            schedulePoll(pollRetryMs)
+            return
+        }
+        try {
+            const packet = JSON.parse(reply.responseText)
+            ready = true
+            guestsEnabled = packet.enabled
+            localColor = packet.selfColor
+            cursor = packet.cursor
+            const allowed = item => item.local || (showOthers && packet.peers.includes(item.peer)
+                && (guestsEnabled || item.color === 0))
+            pending = pending.filter(allowed)
+            visibleMarks = visibleMarks.filter(allowed)
+            if (packet.cards) {
+                const snapshot = packet.cards
+                const nextLayout = snapshot.items.map(card => {
+                    const [x, y, w, h] = card.rect
+                    return card.id + ":" + Math.round((x + w / 2) * 16)
+                        + ":" + Math.round((y + h / 2) * 16)
+                }).sort().join("/")
+                if (nextLayout !== layout) {
+                    layout = nextLayout
+                    layoutSince = snapshot.frame
                 }
-                for (const event of packet.events) {
-                    if (event.color === localColor || !allowed(event)) continue
-                    const member = memberName(event.peer)
-                    const key = event.peer + "/" + event.stroke
-                    event.label = recentStrokes.includes(key) ? "" : (member || (event.color === 0 ? "房主" : "观众"))
-                    recentStrokes = recentStrokes.concat([key]).slice(-80)
-                    event.received = Date.now()
-                    event.expires = event.received + 2200 - event.age
-                    pending.push(event)
-                }
-                pending = pending.slice(-96)
-                pollDelay.interval = 0
-            } catch (_) {
-                ready = false
-                pollDelay.interval = 1000
+                cardSnapshots = cardSnapshots.concat([snapshot]).slice(-20)
             }
-            pollDelay.restart()
-        })
+            for (const event of packet.events) {
+                if (event.color === localColor || !allowed(event)) continue
+                const member = memberName(event.peer)
+                const key = event.peer + "/" + event.stroke
+                event.label = recentStrokes.includes(key) ? "" : (member || (event.color === 0 ? "房主" : "观众"))
+                recentStrokes = recentStrokes.concat([key]).slice(-80)
+                event.received = Date.now()
+                event.expires = event.received + 2200 - event.age
+                pending.push(event)
+            }
+            pending = pending.slice(-96)
+        } catch (_) {
+            ready = false
+        }
+        schedulePoll(ready ? 0 : pollRetryMs)
     }
 
     function changePolicy(enabled) {
-        if (hosting && ready) request("POST", "", { kind: "policy", enabled })
+        if (hosting && ready) post({ kind: "policy", enabled })
     }
 
     function sendMark(kind, frame, points, stroke) {
@@ -136,7 +140,7 @@ Item {
         if (!ready || (!hosting && !guestsEnabled) || frame <= 0 || !points.length ||
                 stamp - lastSend < 55) return false
         lastSend = stamp
-        request("POST", "", { kind, frame, points, stroke })
+        post({ kind, frame, points, stroke })
         if (kind === "point") {
             const item = { local: true, color: localColor, kind, points, label: "", until: stamp + 1850 }
             visibleMarks = visibleMarks.concat([item]).slice(-64)
@@ -151,7 +155,7 @@ Item {
         if (lastCardsKey === key && stamp - lastCardsAt < 1050) return
         lastCardsKey = key
         lastCardsAt = stamp
-        request("POST", "", { kind: "cards", frame: snapshot.frame, cards: snapshot.cards })
+        post({ kind: "cards", frame: snapshot.frame, cards: snapshot.cards })
     }
 
     function cardAt(point, frame) {

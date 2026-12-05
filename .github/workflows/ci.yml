@@ -264,6 +264,9 @@ jobs:
           $vswhere = "${env:ProgramFiles(x86)}/Microsoft Visual Studio/Installer/vswhere.exe"
           $vs = & $vswhere -latest -requires Microsoft.Component.MSBuild -property installationPath
           & tools/tests/test-spectate-install.ps1 -Csc (Join-Path $vs 'MSBuild/Current/Bin/Roslyn/csc.exe')
+      - name: Parallel release isolation and provenance
+        shell: pwsh
+        run: '& tools/tests/test-spectate-release.ps1'
 
   format:
     name: clang-format

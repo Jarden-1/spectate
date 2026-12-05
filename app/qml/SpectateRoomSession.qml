@@ -7,6 +7,7 @@ QtObject {
     required property bool ownsLease
     required property var peer
     property var createRequest: () => new XMLHttpRequest()
+    property var createJoinAttempt: () => ""
     property int timeoutMs: 5000
     property int openTimeoutMs: 10000
     readonly property bool opening: !!openRequest.active
@@ -14,6 +15,8 @@ QtObject {
     readonly property bool changing: !!changeRequest.active
     property bool openingAsHost: false
     property string openingCode: ""
+    property string retryRoom: ""
+    property string retryAttempt: ""
 
     signal snapshotReceived(var reply)
     signal membershipLost(var request)
@@ -25,7 +28,19 @@ QtObject {
         if (opening || closing) return false
         openingAsHost = asHost
         openingCode = code
-        openRequest.send("POST", asHost ? roomsEndpoint : roomsEndpoint + "/" + code + "/join", "", body)
+        const target = asHost ? roomsEndpoint : roomsEndpoint + "/" + code + "/join"
+        if (asHost) {
+            retryRoom = ""
+            retryAttempt = ""
+        } else {
+            if (retryRoom !== target || !retryAttempt) {
+                retryRoom = target
+                retryAttempt = createJoinAttempt()
+            }
+            if (retryAttempt)
+                body = Object.assign({}, body, { joinAttempt: retryAttempt })
+        }
+        openRequest.send("POST", target, "", body)
         return true
     }
 
@@ -66,6 +81,11 @@ QtObject {
             const valid = reply && typeof reply.link === "string" && reply.link.length > 0 &&
                 typeof reply.token === "string" && reply.token.length > 0 &&
                 (!asHost || (typeof reply.code === "string" && /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(reply.code)))
+            if (valid || (!timedOut && request.status >= 400 && request.status < 500 &&
+                    request.status !== 408 && request.status !== 429)) {
+                session.retryRoom = ""
+                session.retryAttempt = ""
+            }
             session.openCompleted(asHost, valid && asHost ? reply.code : session.openingCode,
                 request, timedOut, valid ? reply : null)
         }

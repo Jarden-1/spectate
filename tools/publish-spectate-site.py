@@ -25,13 +25,15 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def publish(site, stage, expected_zip_hash):
+def publish(site, stage, expected_zip_hash, source_commit):
     site, stage = site.resolve(strict=True), stage.resolve(strict=True)
     if stage.parent != site or not re.fullmatch(r"\.publish\.[A-Za-z0-9]{10}", stage.name):
         raise ValueError("Unexpected publication staging path")
     package = stage / ARCHIVE
     if digest(package) != expected_zip_hash:
         raise ValueError("Unexpected ZIP hash")
+    if not re.fullmatch(r"[0-9a-f]{40}", source_commit):
+        raise ValueError("Invalid source commit")
     manifest = stage / "manifest.txt"
     page = stage / "index.html"
     version, *lines = manifest.read_text(encoding="utf-8").splitlines()
@@ -54,6 +56,8 @@ def publish(site, stage, expected_zip_hash):
             entries = {entry.filename.replace("\\", "/"): entry for entry in archive.infolist()}
             if "Install Bazaar Spectate.exe" not in entries or len(entries) != len(archive.infolist()):
                 raise ValueError("Missing installer or duplicate ZIP entries")
+            if archive.read(entries["source-commit.txt"]).decode("ascii").strip() != source_commit:
+                raise ValueError("The package source commit disagrees with the release candidate")
             if archive.read(entries["package-manifest.txt"]) != manifest.read_bytes():
                 raise ValueError("The package and channel manifests disagree")
             if archive.read(entries["BazzarSpectate/test-version.txt"]).decode().strip() != version:
@@ -83,4 +87,4 @@ def publish(site, stage, expected_zip_hash):
 
 
 if __name__ == "__main__":
-    publish(SITE, Path(sys.argv[1]), sys.argv[2])
+    publish(SITE, Path(sys.argv[1]), sys.argv[2], sys.argv[3])

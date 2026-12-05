@@ -14,20 +14,26 @@
 class GameChannel final : public QObject {
     Q_OBJECT
 public:
-    GameChannel(const QString& directory, QObject* parent) : QObject(parent), directory_(directory) {}
+    GameChannel(const QString& directory, QObject* parent)
+        : QObject(parent), directory_(directory) {}
 
     Q_INVOKABLE QVariantList commands() {
         QVariantList commands;
         const auto files = directory_.entryList({QStringLiteral("command-*.json")},
                                                 QDir::Files | QDir::NoSymLinks, QDir::Name);
+        constexpr qsizetype maxCommandBytes = 64 * 1024;
+        constexpr qsizetype maxBatch = 32;
         for (const QString& name : files) {
-            if (commands.size() >= 32) break;
+            if (commands.size() >= maxBatch) break;
             QFile input(directory_.filePath(name));
             if (!input.open(QIODevice::ReadOnly)) continue;
-            const auto request = input.size() <= 65536 ? QJsonDocument::fromJson(input.readAll())
-                                                      : QJsonDocument{};
+            const auto bytes = input.read(maxCommandBytes + 1);
+            const bool complete = input.error() == QFileDevice::NoError;
             input.close();
+            if (!complete) break;
             if (!input.remove()) continue;
+            const auto request =
+                bytes.size() <= maxCommandBytes ? QJsonDocument::fromJson(bytes) : QJsonDocument{};
             if (request.isObject()) commands.push_back(request.toVariant());
         }
         return commands;
