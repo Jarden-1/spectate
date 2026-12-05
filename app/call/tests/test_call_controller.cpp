@@ -818,6 +818,38 @@ TEST_F(CallControllerTest, WhatIsWatchedIsChosen) {
     EXPECT_EQ(g_screens_kept, 0) << "nothing watched once out of the room";
 }
 
+TEST_F(CallControllerTest, ViewerCameraDoesNotReplaceScreenVideo) {
+    VideoView bob_preview;
+    VideoView bob_at_ann;
+    both_in();
+    ann_.share(false, false);
+    const QString ann = id_of(bob_, "Ann");
+    ann_.setCameraView(id_of(ann_, "Bob"), &bob_at_ann);
+    bob_.setPreview(&bob_preview);
+    ASSERT_TRUE(wait_for(
+        [&] { return bob_.watching() == ann && bob_view_.pictureSize() == QSize(320, 240); }));
+    bool screen_cleared = false;
+    const auto track_screen =
+        QObject::connect(&bob_view_, &VideoView::pictureSizeChanged, &bob_view_,
+                         [&] { screen_cleared |= bob_view_.pictureSize().isEmpty(); });
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        bob_.setCamera(true);
+        EXPECT_TRUE(wait_for([&] {
+            return bob_preview.pictureSize() == QSize(160, 120) &&
+                   bob_at_ann.pictureSize() == QSize(160, 120);
+        }));
+        bob_.setCamera(false);
+        EXPECT_TRUE(wait_for([&] {
+            return bob_preview.pictureSize().isEmpty() && bob_at_ann.pictureSize().isEmpty();
+        }));
+    }
+    QObject::disconnect(track_screen);
+    EXPECT_FALSE(screen_cleared);
+    EXPECT_EQ(bob_.watching(), ann);
+    EXPECT_EQ(bob_view_.pictureSize(), QSize(320, 240));
+}
+
 TEST_F(CallControllerTest, EachSeesEveryCameraInAViewOfItsOwnAndItsOwn) {
     VideoView ann_preview;
     VideoView bob_preview;

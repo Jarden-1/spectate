@@ -272,13 +272,14 @@ private:
         try {
             session_.IsBorderRequired(false);  // Windows 11
         } catch (const winrt::hresult_error&) {}
-        if (options_.max_frame_rate > 0) {
-            try {  // Windows 11 24H2: no more pictures drawn than are taken
-                session_.MinUpdateInterval(
-                    std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(
-                        std::chrono::microseconds(1'000'000 / options_.max_frame_rate)));
-            } catch (const winrt::hresult_error&) {}
-        }
+        // Leaving this unset can use a 60 Hz system default on Windows 11.
+        const auto interval = options_.max_frame_rate > 0
+                                  ? std::chrono::microseconds(1'000'000 / options_.max_frame_rate)
+                                  : std::chrono::microseconds::zero();
+        try {
+            session_.MinUpdateInterval(
+                std::chrono::duration_cast<winrt::Windows::Foundation::TimeSpan>(interval));
+        } catch (const winrt::hresult_error&) {}
     }
 
     void on_frame() {

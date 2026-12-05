@@ -61,6 +61,9 @@ struct ScreenShareConfig {
     /// (SizeAdapter); set_screen_share_size() changes them as it goes.
     uint32_t max_lines = 0;
     bool adapt_size = true;
+    /// Scale the bitrate budget from 1080p60. Fixed-size profiles may provide
+    /// their own budget and still use congestion-based rate control.
+    bool bitrate_by_size = true;
     uint32_t audio_bitrate = 128'000;
     /// How long a frame is worth delivering.
     Duration latency = std::chrono::milliseconds(200);
