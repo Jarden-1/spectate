@@ -21,10 +21,9 @@ namespace BazzarSpectate
         private string snapshot = "", invite = "", nickname = "", message = "", notice = "", viewedPeer = "";
         private string pendingMessage = "", messageError = "", inviteValidation = "";
         private string headerHint = "";
-        private string deviceMenu = "", layoutDeviceMenu = "", updateStatusPath, updateNotice = "";
+        private string deviceMenu = "", layoutDeviceMenu = "";
         private bool choosingRoomLimit;
         private Rect roomLimitAnchor;
-        private readonly DateTime pluginStartedAt = DateTime.UtcNow;
         private Rect deviceAnchor, deviceViewport;
         private Rect lastStage;
         private Device[] menuDevices;
@@ -73,7 +72,8 @@ namespace BazzarSpectate
             public int unread, chatReply, deviceFailures;
             public int roomCount, roomLimit = 4;
             public bool chatSent, copied, recordVoice = true;
-            public bool settingsOpen, settingsProtected;
+            public bool settingsOpen, settingsProtected, updateAvailable;
+            public string updateMessage = "";
             public Member[] members = new Member[0];
             public Message[] messages = new Message[0];
             public Device[] mics = new Device[0], speakers = new Device[0], cameras = new Device[0];
@@ -102,8 +102,6 @@ namespace BazzarSpectate
 
         private void Awake()
         {
-            updateStatusPath = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(Info.Location),
-                "..", "..", "BazzarSpectate.update-status.txt"));
             menu = new GameMenu(Open);
             try
             {
@@ -183,7 +181,6 @@ namespace BazzarSpectate
             {
                 pollAt = now + .1f;
                 ReadState();
-                if (settings) ReadUpdateStatus();
             }
             if ((hostPending || joinPending) && now - operationAt >= 18)
             {
@@ -234,21 +231,6 @@ namespace BazzarSpectate
             gameFrameSampleAt = now;
         }
 
-        private void ReadUpdateStatus()
-        {
-            if (!File.Exists(updateStatusPath)) return;
-            try
-            {
-                using (var file = new FileStream(updateStatusPath, FileMode.Open, FileAccess.Read,
-                                                 FileShare.ReadWrite | FileShare.Delete))
-                using (var reader = new StreamReader(file))
-                {
-                    string result = reader.ReadToEnd().Trim();
-                    updateNotice = File.GetLastWriteTimeUtc(updateStatusPath) <= pluginStartedAt ? "" : result;
-                }
-            }
-            catch (IOException) { }
-        }
 
         private void ReadState()
         {
@@ -507,13 +489,20 @@ namespace BazzarSpectate
             GUILayout.Label("自动共享当前游戏窗口", rowLabel, GUILayout.Height(44));
             GUILayout.FlexibleSpace();
             GUI.enabled = enabled && !busy && ready;
+            const float actionHeight = 44;
+            const float createWidth = 112;
+            const float gap = 8;
             var limitLabel = new GUIContent("上限 " + Mathf.Clamp(state.roomLimit, 1, 4) + " 人 ▾");
-            float limitWidth = Mathf.Ceil(deviceButton.CalcSize(limitLabel).x) + 6;
-            var limitRect = GUILayoutUtility.GetRect(limitWidth, 44, GUILayout.Width(limitWidth), GUILayout.Height(44));
+            float limitWidth = Mathf.Ceil(button.CalcSize(limitLabel).x) + 8;
+            float controlsWidth = limitWidth + gap + createWidth;
+            var controls = GUILayoutUtility.GetRect(controlsWidth, actionHeight,
+                GUILayout.Width(controlsWidth), GUILayout.Height(actionHeight));
+            var limitRect = new Rect(controls.x, controls.y, limitWidth, actionHeight);
+            var createRect = new Rect(limitRect.xMax + gap, controls.y, createWidth, actionHeight);
             if (Event.current.type == EventType.Repaint) roomLimitAnchor = limitRect;
-            if (GUI.Button(limitRect, limitLabel, deviceButton))
+            if (GUI.Button(limitRect, limitLabel, button))
                 choosingRoomLimit = !choosingRoomLimit;
-            if (GUILayout.Button(hostPending ? "开房中…" : "创建房间", button, GUILayout.Width(112), GUILayout.Height(44)))
+            if (GUI.Button(createRect, hostPending ? "开房中…" : "创建房间", button))
             {
                 choosingRoomLimit = false;
                 hostPending = true;
@@ -603,8 +592,6 @@ namespace BazzarSpectate
             bool enabled = GUI.enabled;
             GUI.enabled = enabled && (video.Texture != null || state.recording);
             if (RoomButton(6, state.recording ? "停止录制" : "录制", state.recording)) Send("record");
-            if (!state.recording && state.settingsProtected &&
-                GUILayout.Button("▾", textButton, GUILayout.Width(32), GUILayout.Height(46))) Send("recordOptions");
             GUI.enabled = enabled;
             GUILayout.EndHorizontal();
 
@@ -920,12 +907,14 @@ namespace BazzarSpectate
             GUILayout.BeginHorizontal();
             GUILayout.Label(state.version, rowLabel, GUILayout.Height(38));
             GUILayout.FlexibleSpace();
+            if (state.updateAvailable && GUILayout.Button("下载更新", primaryButton, GUILayout.Width(108), GUILayout.Height(38)))
+                Send("applyUpdate");
             if (GUILayout.Button("检查更新", textButton, GUILayout.Width(94), GUILayout.Height(38)))
             {
                 Send("update");
             }
             GUILayout.EndHorizontal();
-            if (updateNotice.Length != 0) GUILayout.Label(updateNotice, body);
+            if (state.updateMessage.Length != 0) GUILayout.Label(state.updateMessage, body);
         }
 
         private void CloseSettings()

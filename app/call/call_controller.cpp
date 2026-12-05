@@ -11,6 +11,7 @@
 #include <QMetaObject>
 #include <QMimeData>
 #include <QProcess>
+#include <QElapsedTimer>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -1076,7 +1077,7 @@ void CallController::roomChime() {
 #endif
 }
 
-bool CallController::launchTestUpdater(bool checkOnly) {
+QString CallController::prepareTestUpdater() {
     const QDir companion(QCoreApplication::applicationDirPath());
     const QFileInfo updater(companion.filePath("../../../BazzarSpectateUpdater.exe"));
     QFile bundled(companion.filePath("../media/BazzarSpectateUpdater.exe"));
@@ -1094,17 +1095,54 @@ bool CallController::launchTestUpdater(bool checkOnly) {
         };
         if (!refresh()) {
             set_notice(QStringLiteral("更新器正在使用或无法写入，请稍后重试。"));
-            return false;
+            return {};
         }
     }
-    if (!QFileInfo::exists(updater.absoluteFilePath()) ||
-        !QProcess::startDetached(updater.absoluteFilePath(),
-                                 {checkOnly ? QStringLiteral("--check-from-game") : QStringLiteral("--from-game")},
-                                                      updater.absolutePath())) {
+    if (!updater.exists()) {
         set_notice(QStringLiteral("没有找到测试版更新器，请运行一次新版完整安装包。"));
-        return false;
+        return {};
     }
-    return true;
+    return updater.absoluteFilePath();
+}
+
+void CallController::checkTestUpdate() {
+    const QString updater = prepareTestUpdater();
+    if (updater.isEmpty()) {
+        Q_EMIT testUpdateChecked(QStringLiteral("更新器无法启动，请检查安装后重试。"));
+        return;
+    }
+
+    auto* process = new QProcess(this);
+    auto* timeout = new QTimer(process);
+    timeout->setSingleShot(true);
+    connect(timeout, &QTimer::timeout, process, &QProcess::kill);
+    QElapsedTimer clock;
+    clock.start();
+    connect(process, &QProcess::finished, this, [this, process, timeout, clock](int, QProcess::ExitStatus exit) {
+        QString result;
+        if (!timeout->isActive())
+            result = QStringLiteral("检查更新超时，请重试。");
+        else if (exit == QProcess::NormalExit)
+            result = QString::fromUtf8(process->readAllStandardOutput()).trimmed();
+        if (result.isEmpty()) result = QStringLiteral("更新器未返回检查结果，请重试。");
+        timeout->stop();
+        qInfo() << "Spectate update check" << clock.elapsed() << "ms";
+        process->deleteLater();
+        Q_EMIT testUpdateChecked(result);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process, timeout](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        timeout->stop();
+        process->deleteLater();
+        Q_EMIT testUpdateChecked(QStringLiteral("更新器无法启动，请稍后重试。"));
+    });
+    timeout->start(10000);
+    process->start(updater, {QStringLiteral("--probe-from-game")});
+}
+
+bool CallController::launchTestUpdater() {
+    const QString updater = prepareTestUpdater();
+    return !updater.isEmpty() && QProcess::startDetached(updater, {QStringLiteral("--from-game")});
 }
 
 QString CallController::testUpdateStatus(qint64 session_start) const {

@@ -54,10 +54,9 @@ ApplicationWindow {
     property string offeredVersion: ""
     property string updateMessage: ""
     property real updateCheckAt: 0
-    property bool updateProbe: false
+    property bool updateChecking: false
+    property string stagedVersion: ""
     property bool autoChecked: false
-    property bool recordVoicesOnce: true
-    property bool recordGameSoundOnce: false
     property string pendingHostLink: ""
     property string status: ""
     property string chatDraft: ""
@@ -111,7 +110,8 @@ ApplicationWindow {
         enabled: root.motionEnabled && root.hostControlsVisible && !root.settingsOpen
         NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
     }
-    minimumWidth: hosting ? Math.min(compactWidth, gameWidth) : 420
+    minimumWidth: settingsOpen && settingsPage !== "main" ? Math.min(360, gameWidth)
+        : hosting ? Math.min(compactWidth, gameWidth) : 420
     minimumHeight: hosting ? 40 : 44
     flags: Qt.Window | Qt.FramelessWindowHint
     visible: !embedded || (gameFocused && overlayProtected && (hostControlsVisible || settingsOpen))
@@ -373,12 +373,16 @@ ApplicationWindow {
         case "gameVolume": call.shareVolume = Number(request.value); break
         case "folder": recordingFolder.open(); break
         case "update": checkUpdate(true); break
+        case "applyUpdate":
+            if (embedded && !overlayProtected && offeredVersion && offeredVersion !== stagedVersion &&
+                    !updateChecking && !updateCheckAt)
+                startOfferedUpdate()
+            break
         case "recordFolder": call.showRecorded(); break
         case "record":
             if (call.recording.length) call.stopRecording()
             else if (root.watching) recordGame()
             break
-        case "recordOptions": openRecordingOptions(); break
         case "copyRoom": copyRoomCode(); break
         case "roomLimit": setRoomLimit(Number(request.value)); break
         case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
@@ -393,16 +397,10 @@ ApplicationWindow {
         }
     }
 
-    function recordGame(voice = preferences.recordRoomVoice, gameSound = preferences.recordGameSound) {
-        call.recordGameConfigured(preferences.recordingFolder, gameSound,
-                                  Number(preferences.recordingResolution), preferences.recordingFileType, voice)
-    }
-
-    function openRecordingOptions() {
-        if (root.embedded && !overlayProtected) return
-        recordVoicesOnce = preferences.recordRoomVoice
-        recordGameSoundOnce = preferences.recordGameSound
-        openAuxiliarySettings("recording")
+    function recordGame() {
+        call.recordGameConfigured(preferences.recordingFolder, preferences.recordGameSound,
+                                  Number(preferences.recordingResolution), preferences.recordingFileType,
+                                  preferences.recordRoomVoice)
     }
 
     function openAuxiliarySettings(page) {
@@ -426,29 +424,30 @@ ApplicationWindow {
     }
 
     function checkUpdate(manual) {
-        if (updateCheckAt) return
-        if (embedded && !overlayProtected) {
-            if (manual) call.launchTestUpdater()
+        if (manual) manualUpdateCheck = true
+        if (updateChecking) {
+            if (manual) updateMessage = "正在检查测试版…"
             return
         }
-        updateCheckAt = Date.now() - 1
-        updateProbe = true
-        manualUpdateCheck = manual
-        if (!call.launchTestUpdater(true)) {
-            updateCheckAt = 0
-            if (manual) updateMessage = "更新器无法启动，请稍后重试。"
-        } else if (manual) updateMessage = "正在检查测试版…"
+        if (updateCheckAt) {
+            manualUpdateCheck = false
+            return
+        }
+        updateChecking = true
+        if (manual) updateMessage = "正在检查测试版…"
+        call.checkTestUpdate()
     }
 
     function startOfferedUpdate() {
         if (stopUpdateReminder.checked) preferences.skippedTestVersion = offeredVersion
         stopUpdateReminder.checked = false
-        closeSettingsPage()
+        if (settingsPage === "update") {
+            settingsPage = "update-progress"
+            positionRoom()
+        }
         updateCheckAt = Date.now() - 1
-        updateProbe = false
         if (call.launchTestUpdater()) {
             updateMessage = "正在下载 " + offeredVersion + "…"
-            openAuxiliarySettings("update-progress")
         } else {
             updateCheckAt = 0
             updateMessage = "更新器无法启动，请稍后重试。"
@@ -461,7 +460,34 @@ ApplicationWindow {
         running: root.gameFocused && !root.autoChecked
         onTriggered: {
             root.autoChecked = true
-            root.checkUpdate(false)
+            if (!root.embedded || root.overlayProtected) root.checkUpdate(false)
+        }
+    }
+
+    Connections {
+        target: call
+        function onTestUpdateChecked(result) {
+            const manual = root.manualUpdateCheck
+            root.manualUpdateCheck = false
+            root.updateChecking = false
+            const available = /^available\|(\d+\.\d+\.\d+-dev\.\d+)$/.exec(result)
+            root.offeredVersion = available ? available[1] : ""
+            if (!available) {
+                if (manual) root.updateMessage = result
+                return
+            }
+            if (root.offeredVersion === root.stagedVersion) {
+                if (manual) root.updateMessage = root.stagedVersion + " 已下载，退出游戏后自动应用。"
+                return
+            }
+            if (manual || (root.offeredVersion !== preferences.skippedTestVersion &&
+                           !root.roomToken && root.settingsPage === "main")) {
+                root.updateMessage = "发现新版本 " + root.offeredVersion
+                if (!root.embedded || root.overlayProtected) {
+                    stopUpdateReminder.checked = false
+                    root.openAuxiliarySettings("update")
+                }
+            }
         }
     }
 
@@ -471,24 +497,12 @@ ApplicationWindow {
         running: root.updateCheckAt > 0
         onTriggered: {
             const status = call.testUpdateStatus(root.updateCheckAt)
-            if (root.updateProbe && /^available\|\d+\.\d+\.\d+-dev\.\d+$/.test(status)) {
-                root.updateCheckAt = 0
-                root.offeredVersion = status.split("|")[1]
-                root.updateMessage = "发现新版本 " + root.offeredVersion
-                if (root.manualUpdateCheck || (root.offeredVersion !== preferences.skippedTestVersion &&
-                        !root.roomToken && root.settingsPage === "main")) {
-                    stopUpdateReminder.checked = false
-                    root.openAuxiliarySettings("update")
-                }
-            } else if (status.length && !status.startsWith("正在")) {
-                root.updateCheckAt = 0
-                if (root.manualUpdateCheck || !root.updateProbe) root.updateMessage = status
-            } else if (status.length && !root.updateProbe) {
-                root.updateMessage = status
-            } else if (root.updateProbe && Date.now() - root.updateCheckAt > 30000) {
-                root.updateCheckAt = 0
-                if (root.manualUpdateCheck) root.updateMessage = "检查更新超时，请稍后重试。"
-            }
+            if (!status.length) return
+            root.updateMessage = status
+            if (status.startsWith("正在")) return
+            const staged = /^(\d+\.\d+\.\d+-dev\.\d+) 已下载/.exec(status)
+            if (staged) root.stagedVersion = staged[1]
+            root.updateCheckAt = 0
         }
     }
 
@@ -516,6 +530,9 @@ ApplicationWindow {
                 mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
                 recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
                 recordSound: preferences.recordGameSound, recordVoice: preferences.recordRoomVoice,
+                updateMessage: root.updateMessage,
+                updateAvailable: !root.overlayProtected && !!root.offeredVersion && !root.updateChecking &&
+                                 !root.updateCheckAt && root.offeredVersion !== root.stagedVersion,
                 copied: root.copied,
                 recordFileType: preferences.recordingFileType, version: root.testVersion
             }))
@@ -564,8 +581,8 @@ ApplicationWindow {
 
     function positionRoom() {
         if (settingsOpen) {
-            panelWidth = Math.min(590, gameWidth)
-            panelHeight = settingsPage === "main" ? 630 : 270
+            panelWidth = Math.min(settingsPage === "main" ? 590 : 408, gameWidth)
+            panelHeight = settingsPage === "main" ? 630 : Math.ceil(updatePanel.implicitHeight) + 76
         } else if (hosting) {
             panelWidth = collapsed ? Math.min(gameWidth, compactWidth) : expandedWidth
             panelHeight = collapsed ? 40 : 52 + controlsFlow.implicitHeight + (membersVisible ? 170 : 0)
@@ -1247,8 +1264,7 @@ ApplicationWindow {
                 color: root.settingsOpen ? "#ffe2bb" : "#ffda96"
                 font.pixelSize: root.settingsOpen ? 27 : root.hosting ? 13 : 17
                 font.bold: true
-                text: root.settingsOpen ? (root.settingsPage === "recording" ? "录制选项"
-                    : root.settingsPage === "update" || root.settingsPage === "update-progress" ? "观战更新" : "观战设置")
+                text: root.settingsOpen ? (root.settingsPage === "main" ? "观战设置" : "观战更新")
                     : root.hosting && root.joined
                     ? roster.count + " 人观看" +
                         (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
@@ -1289,7 +1305,7 @@ ApplicationWindow {
                 onClicked: root.close()
             }
             SpectateButton {
-                visible: root.settingsOpen
+                visible: root.settingsOpen && root.settingsPage !== "update"
                 text: "返回"
                 onClicked: root.closeSettingsPage()
             }
@@ -1346,14 +1362,18 @@ ApplicationWindow {
                     onAccepted: root.requestRoom(false)
                 }
                 SpectateButton { text: "加入房间"; enabled: !root.opening; onClicked: root.requestRoom(false) }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                RoomLimitPicker { live: false }
                 SpectateButton {
+                    Layout.preferredHeight: 40
                     text: "创建房间"
                     highlighted: true
                     enabled: !root.opening
                     onClicked: root.requestRoom(true)
                 }
             }
-            RoomLimitPicker { Layout.alignment: Qt.AlignRight; live: false }
             Item { Layout.fillHeight: true }
         }
 
@@ -1690,15 +1710,6 @@ ApplicationWindow {
             enabled: !!call.recording.length || call.sharing || !!picture.pictureSize.width
             onClicked: call.recording.length ? call.stopRecording()
                 : root.recordGame()
-        }
-        RoomIcon {
-            visible: !call.recording.length
-            glyph: "chevron"
-            text: "录制选项"
-            compactIcon: true
-            toolbarAction: root.hosting
-            enabled: call.sharing || root.hasPicture
-            onClicked: root.openRecordingOptions()
         }
         RoomIcon {
             visible: root.hosting
@@ -2755,48 +2766,48 @@ ApplicationWindow {
     }
 
     ColumnLayout {
+        id: updatePanel
         anchors.fill: parent
-        anchors.margins: 15
-        spacing: 8
+        anchors.leftMargin: 20
+        anchors.rightMargin: 20
+        anchors.topMargin: 10
+        anchors.bottomMargin: 18
+        spacing: 10
         visible: root.settingsOpen && root.settingsPage !== "main"
+        onImplicitHeightChanged: if (visible) root.positionRoom()
         Label {
-            visible: root.settingsPage === "update" || root.settingsPage === "update-progress"
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             color: root.settingsInk
+            font.pixelSize: 15
             text: root.settingsPage === "update"
-                ? "当前版本 " + root.testVersion + "，可更新到 " + root.offeredVersion + "。"
+                ? root.testVersion + " → " + root.offeredVersion + "\n下载后将在退出游戏时安装。"
                 : root.updateMessage
         }
         CheckBox {
             id: stopUpdateReminder
             visible: root.settingsPage === "update"
+            implicitHeight: 36
             text: "不再提示此版本"
         }
-        SettingsCheck {
-            visible: root.settingsPage === "recording"
-            text: "录制房间语音"
-            checked: root.recordVoicesOnce
-            onToggled: next => root.recordVoicesOnce = next
-        }
-        SettingsCheck {
-            visible: root.settingsPage === "recording"
-            text: "录制游戏声音"
-            checked: root.recordGameSoundOnce
-            onToggled: next => root.recordGameSoundOnce = next
-        }
-        Item { Layout.fillHeight: true }
-        SpectateButton {
+        RowLayout {
             Layout.alignment: Qt.AlignRight
-            visible: root.settingsPage === "update" || root.settingsPage === "recording"
-            highlighted: true
-            text: root.settingsPage === "update" ? "更新" : "开始录制"
-            onClicked: {
-                if (root.settingsPage === "update") root.startOfferedUpdate()
-                else {
-                    root.recordGame(root.recordVoicesOnce, root.recordGameSoundOnce)
-                    root.closeSettingsPage()
-                }
+            visible: root.settingsPage === "update"
+            spacing: 10
+            SpectateButton {
+                Layout.preferredWidth: 120
+                Layout.preferredHeight: 42
+                font.pixelSize: 15
+                highlighted: true
+                text: "下载更新"
+                onClicked: root.startOfferedUpdate()
+            }
+            SpectateButton {
+                Layout.preferredWidth: 104
+                Layout.preferredHeight: 42
+                font.pixelSize: 15
+                text: "稍后"
+                onClicked: root.closeSettingsPage()
             }
         }
     }
@@ -3038,7 +3049,7 @@ ApplicationWindow {
                 Label { Layout.fillWidth: true; text: root.testVersion }
                 SpectateButton {
                     text: "检查测试版更新"
-                    enabled: !root.updateCheckAt
+                    enabled: !root.updateChecking && !root.updateCheckAt
                     onClicked: root.checkUpdate(true)
                 }
             }

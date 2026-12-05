@@ -5,6 +5,7 @@ using System.IO;
 using System.Net;
 using System.Net.Cache;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
@@ -24,6 +25,11 @@ namespace BazzarSpectate.Installer
         [STAThread]
         private static void Main(string[] args)
         {
+            if (args.Length == 1 && args[0] == "--probe-from-game")
+            {
+                Probe();
+                return;
+            }
             Application.EnableVisualStyles();
             bool checkOnly = args.Length == 1 && args[0] == "--check-from-game";
             bool fromGame = checkOnly || (args.Length == 1 && args[0] == "--from-game");
@@ -40,7 +46,12 @@ namespace BazzarSpectate.Installer
                 {
                     try
                     {
-                        if (!operation.WaitOne(0)) return;
+                        if (!operation.WaitOne(0))
+                        {
+                            if (fromGame && !checkOnly)
+                                Report("已有更新任务在运行。下载完成后，退出游戏即可应用。");
+                            return;
+                        }
                     }
                     catch (System.Threading.AbandonedMutexException) { }
                     try
@@ -76,6 +87,30 @@ namespace BazzarSpectate.Installer
                     MessageBox.Show(error.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Environment.ExitCode = 1;
             }
+        }
+
+        private static void Probe()
+        {
+            string status;
+            try
+            {
+                string loader = AppDomain.CurrentDomain.BaseDirectory;
+                string sourceFile = Path.Combine(loader, "BazzarSpectate.update-source.txt");
+                string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
+                string current = InstalledVersion(Path.Combine(loader, "plugins", "BazzarSpectate"));
+                status = Check(OpenSource(saved.Length == 0 ? DefaultSource : saved, 8000), current);
+            }
+            catch (WebException error) when (error.Status == WebExceptionStatus.Timeout)
+            {
+                status = "检查更新超时，请重试。";
+            }
+            catch (Exception error)
+            {
+                status = "检查更新失败：" + error.Message;
+                Environment.ExitCode = 1;
+            }
+            using (var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)))
+                output.WriteLine(status);
         }
 
         private static string SelectSource(string saved, string current)
@@ -133,7 +168,7 @@ namespace BazzarSpectate.Installer
             return false;
         }
 
-        private static Func<string, Stream> OpenSource(string text)
+        private static Func<string, Stream> OpenSource(string text, int timeout = 20000)
         {
             text = text.Trim();
             if (Directory.Exists(text))
@@ -154,8 +189,8 @@ namespace BazzarSpectate.Installer
                 request.AllowAutoRedirect = false;
                 if (relative == Manifest)
                     request.CachePolicy = new HttpRequestCachePolicy(HttpRequestCacheLevel.Revalidate);
-                request.Timeout = 20000;
-                request.ReadWriteTimeout = 20000;
+                request.Timeout = timeout;
+                request.ReadWriteTimeout = timeout;
                 var response = (HttpWebResponse)request.GetResponse();
                 if (response.StatusCode == HttpStatusCode.OK) return response.GetResponseStream();
                 response.Dispose();
