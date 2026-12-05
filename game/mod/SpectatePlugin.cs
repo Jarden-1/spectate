@@ -959,9 +959,9 @@ namespace BazzarSpectate
             heading = new GUIStyle(GUI.skin.label) { font = panelFont, fontSize = 29, fontStyle = FontStyle.Bold };
             heading.normal.textColor = gold;
             control = PanelArt.Plate(new Color(.33f, .22f, .13f), new Color(.12f, .075f, .05f), false, 6);
-            hover = PanelArt.Plate(new Color(.46f, .30f, .15f), new Color(.20f, .12f, .06f), true, 6);
-            primary = PanelArt.Plate(new Color(.17f, .32f, .45f), new Color(.08f, .15f, .28f), false, 7);
-            primaryHover = PanelArt.Plate(new Color(.22f, .42f, .55f), new Color(.10f, .21f, .35f), true, 7);
+            hover = PanelArt.Plate(new Color(.35f, .23f, .14f), new Color(.12f, .075f, .05f), true, 6);
+            primary = PanelArt.Plate(new Color(.15f, .50f, .74f), new Color(.085f, .30f, .51f), false, 7, enamel: true);
+            primaryHover = PanelArt.Plate(new Color(.20f, .58f, .79f), new Color(.098f, .36f, .60f), true, 7, enamel: true);
             button = new GUIStyle(GUI.skin.button)
                 { font = panelFont, fontSize = 16, fontStyle = FontStyle.Bold, border = new RectOffset(11, 11, 11, 11) };
             button.normal.textColor = gold;

@@ -172,6 +172,7 @@ qt_add_qml_module(ratcast_app
     # The buttons' icons: Lucide's (ISC, qml/icons/LICENSE), drawn by Qt SVG's
     # image plugin.
     RESOURCES
+        qml/art/hover-metal.png
         qml/icons/activity.svg
         qml/icons/app-window.svg
         qml/icons/audio-lines.svg

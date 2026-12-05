@@ -20,6 +20,7 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QIcon>
+#include <QImage>
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
@@ -64,47 +65,125 @@ Q_IMPORT_QML_PLUGIN(Ratcast_LanguagePlugin)
 namespace {
 
 #ifdef Q_OS_WIN
-class SpectateMouseActivation final : public QAbstractNativeEventFilter {
-public:
-    SpectateMouseActivation(QQuickWindow* room, HWND toolbar, HWND dock)
-        : room_(room), toolbar_(toolbar), dock_(dock) {}
+struct SpectateOverlay {
+    QQuickWindow* window;
+    HWND handle;
+};
 
-    bool nativeEventFilter(const QByteArray&, void* message, qintptr* result) override {
+class SpectatePointer final : public QAbstractNativeEventFilter {
+public:
+    explicit SpectatePointer(const std::array<SpectateOverlay, 6>& overlays)
+        : overlays_(overlays) {}
+
+    ~SpectatePointer() override {
+        if (game_cursor_) DestroyCursor(game_cursor_);
+        if (fallback_) DestroyCursor(fallback_);
+    }
+
+    void observeGameCursor();
+
+    bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
+        if (type != "windows_generic_MSG") return false;
         const auto& event = *static_cast<MSG*>(message);
-        if (event.message != WM_MOUSEACTIVATE) return false;
-        if (event.hwnd != dock_ && (event.hwnd != toolbar_ ||
-            !room_->property("hosting").toBool() || room_->property("settingsOpen").toBool())) return false;
-        *result = MA_NOACTIVATE;
-        return true;
+        if (event.message == WM_MOUSEACTIVATE) {
+            auto* room = overlays_[0].window;
+            const bool sharing = event.hwnd == overlays_[0].handle &&
+                room->property("hosting").toBool() && !room->property("settingsOpen").toBool();
+            if (sharing || event.hwnd == overlays_[1].handle) {
+                *result = MA_NOACTIVATE;
+                return true;
+            }
+        }
+        if (event.message != WM_SETCURSOR || LOWORD(event.lParam) != HTCLIENT) return false;
+        for (const auto& surface : overlays_) {
+            if (surface.handle != event.hwnd || !surface.window ||
+                surface.window->cursor().shape() != Qt::ArrowCursor) continue;
+            // Set the client arrow here so the platform cannot substitute the Windows arrow.
+            // Qt Quick still handles its text and drag cursors.
+            if (!game_cursor_) prepareFallback(surface.window->devicePixelRatio());
+            if (const auto arrow = game_cursor_ ? game_cursor_ : fallback_) {
+                SetCursor(arrow);
+                *result = TRUE;
+                return true;
+            }
+        }
+        return false;
     }
 
 private:
-    QQuickWindow* room_;
-    HWND toolbar_;
-    HWND dock_;
+    void prepareFallback(qreal scale);
+
+    const std::array<SpectateOverlay, 6>& overlays_;
+    HCURSOR game_cursor_ = nullptr;
+    HCURSOR invisible_game_cursor_ = nullptr;
+    HCURSOR fallback_ = nullptr;
+    qreal fallback_scale_ = 0;
 };
 
-QCursor spectate_arrow(qreal scale) {
-    QPixmap pixels(qRound(28 * scale), qRound(28 * scale));
-    pixels.setDevicePixelRatio(scale);
+void SpectatePointer::prepareFallback(qreal scale) {
+    if (fallback_ && fallback_scale_ == scale) return;
+    QImage pixels(qRound(28 * scale), qRound(28 * scale), QImage::Format_ARGB32_Premultiplied);
     pixels.fill(Qt::transparent);
     QPainter painter(&pixels);
+    painter.scale(scale, scale);
     painter.setRenderHint(QPainter::Antialiasing);
     QPainterPath arrow;
-    arrow.moveTo(3, 2);
+    arrow.moveTo(3, 3);
     arrow.lineTo(23, 12);
-    arrow.lineTo(14, 14);
-    arrow.lineTo(10, 22);
+    arrow.lineTo(15, 13.5);
+    arrow.lineTo(11, 11.5);
+    arrow.lineTo(11, 20);
+    arrow.lineTo(7, 23);
     arrow.closeSubpath();
-    QLinearGradient amber(3, 2, 14, 22);
-    amber.setColorAt(0, QColor("#fff8cf"));
-    amber.setColorAt(.45, QColor("#e7b753"));
-    amber.setColorAt(1, QColor("#ad641e"));
-    painter.setBrush(amber);
-    painter.setPen(QPen(QColor("#34200f"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    QLinearGradient ivory(3, 3, 14, 22);
+    ivory.setColorAt(0, QColor("#fffbed"));
+    ivory.setColorAt(1, QColor("#e4c17f"));
+    painter.setBrush(ivory);
+    painter.setPen(QPen(QColor("#a76b27"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     painter.drawPath(arrow);
     painter.end();
-    return QCursor(pixels, 3, 2);
+    const auto source = pixels.toHICON();
+    if (!source) return;
+    ICONINFO icon{};
+    const bool copied = GetIconInfo(source, &icon);
+    DestroyIcon(source);
+    if (!copied) return;
+    icon.fIcon = FALSE;
+    icon.xHotspot = icon.yHotspot = qRound(3 * scale);
+    const auto replacement = CreateIconIndirect(&icon);
+    if (icon.hbmColor) DeleteObject(icon.hbmColor);
+    if (icon.hbmMask) DeleteObject(icon.hbmMask);
+    if (!replacement) return;
+    if (fallback_) DestroyCursor(fallback_);
+    fallback_ = replacement;
+    fallback_scale_ = scale;
+}
+
+void SpectatePointer::observeGameCursor() {
+    // The game may draw its own cursor in the frame or expose a native cursor.
+    if (game_cursor_) return;
+    CURSORINFO info{sizeof(CURSORINFO)};
+    if (!GetCursorInfo(&info) || !(info.flags & CURSOR_SHOWING) ||
+        !info.hCursor || info.hCursor == fallback_ || info.hCursor == invisible_game_cursor_) return;
+    static const auto system_cursors = [] {
+        const std::array ids{IDC_ARROW, IDC_IBEAM, IDC_WAIT, IDC_CROSS, IDC_UPARROW,
+            IDC_SIZENWSE, IDC_SIZENESW, IDC_SIZEWE, IDC_SIZENS, IDC_SIZEALL, IDC_NO, IDC_HAND,
+            IDC_APPSTARTING, IDC_HELP};
+        std::array<HCURSOR, ids.size()> cursors{};
+        std::ranges::transform(ids, cursors.begin(), [](auto id) { return LoadCursorW(nullptr, id); });
+        return cursors;
+    }();
+    if (std::ranges::find(system_cursors, info.hCursor) != system_cursors.end()) return;
+    const auto pixels = QImage::fromHICON(info.hCursor).convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < pixels.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(pixels.constScanLine(y));
+        if (std::any_of(row, row + pixels.width(), [](QRgb pixel) { return qAlpha(pixel) != 0; })) {
+            game_cursor_ = CopyCursor(info.hCursor);
+            if (game_cursor_) LOG_INFO("app", "Spectate using the native game pointer");
+            return;
+        }
+    }
+    invisible_game_cursor_ = info.hCursor;
 }
 #endif
 
@@ -334,11 +413,7 @@ int main(int argc, char* argv[]) {
         if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
         auto* room = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
         if (!room) return EXIT_FAILURE;
-        struct Overlay {
-            QQuickWindow* window;
-            HWND handle;
-        };
-        const auto protect = [game, room](QQuickWindow* window, const char* property) -> Overlay {
+        const auto protect = [game, room](QQuickWindow* window, const char* property) -> SpectateOverlay {
             const auto handle = window ? reinterpret_cast<HWND>(window->winId()) : nullptr;
             bool filtered = false;
             if (IsWindow(handle)) {
@@ -360,18 +435,8 @@ int main(int argc, char* argv[]) {
             protect(find("spectateCopyToast"), "toastProtected"),
             protect(find("spectateToolbarHint"), "toolbarHintProtected"),
         };
-        SpectateMouseActivation mouse_activation(room, overlays[0].handle, overlays[1].handle);
-        qApp->installNativeEventFilter(&mouse_activation);
-        const auto arrow = spectate_arrow(room->devicePixelRatio());
-        const auto set_surface_cursor = [overlays](const QCursor& cursor) {
-            for (const auto& surface : overlays) {
-                if (!surface.window) continue;
-                // Qt Quick follows the hovered item's cursor, including child overrides for text and grips.
-                surface.window->contentItem()->setCursor(cursor);
-                surface.window->setCursor(cursor);
-            }
-        };
-        set_surface_cursor(arrow);
+        SpectatePointer pointer(overlays);
+        qApp->installNativeEventFilter(&pointer);
         BOOL animations = TRUE;
         if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))
             room->setProperty("motionEnabled", animations != FALSE);
@@ -381,12 +446,12 @@ int main(int argc, char* argv[]) {
         QTimer place_after_resize;
         place_after_resize.setSingleShot(true);
         bool placement_dirty = true;
-        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, set_surface_cursor, closing = false,
+        auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer, closing = false,
                             revision = -1, previous_game = RECT{}, topmost = false,
-                            capture_revision = 0, game_cursor = HCURSOR{}, previous_cursor = POINT{},
+                            capture_revision = 0, previous_cursor = POINT{},
                             pointer_states = std::array<bool, 3>{}]() mutable {
-            DWORD owner = 0;
-            if (!GetWindowThreadProcessId(game, &owner) || owner != game_pid) {
+            DWORD owner_pid = 0;
+            if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
                 if (!std::exchange(closing, true)) {
                     room->close();
                     QTimer::singleShot(5600, qApp, &QCoreApplication::quit);
@@ -397,7 +462,7 @@ int main(int argc, char* argv[]) {
             const bool minimized = IsIconic(game);
             bool on_top = false;
             for (HWND owner = focused; owner && !minimized; owner = GetWindow(owner, GW_OWNER)) {
-                if (owner == game || std::ranges::any_of(overlays, [owner](const Overlay& surface) {
+                if (owner == game || std::ranges::any_of(overlays, [owner](const SpectateOverlay& surface) {
                     return owner == surface.handle;
                 })) {
                     on_top = true;
@@ -415,22 +480,7 @@ int main(int argc, char* argv[]) {
             POINT cursor{};
             const bool have_cursor = GetCursorPos(&cursor);
             const auto under_cursor = have_cursor ? GetAncestor(WindowFromPoint(cursor), GA_ROOT) : nullptr;
-            if (!game_cursor && on_top && under_cursor == game) {
-                CURSORINFO info{sizeof(CURSORINFO)};
-                if (GetCursorInfo(&info) && (info.flags & CURSOR_SHOWING) && info.hCursor &&
-                    info.hCursor != LoadCursorW(nullptr, IDC_ARROW)) {
-                    ICONINFO icon{};
-                    if (GetIconInfo(info.hCursor, &icon)) {
-                        game_cursor = info.hCursor;
-                        const auto image = QImage::fromHICON(info.hCursor);
-                        if (icon.hbmMask) DeleteObject(icon.hbmMask);
-                        if (icon.hbmColor) DeleteObject(icon.hbmColor);
-                        if (!image.isNull()) {
-                            set_surface_cursor(QCursor(QPixmap::fromImage(image), int(icon.xHotspot), int(icon.yHotspot)));
-                        }
-                    }
-                }
-            }
+            if (on_top && under_cursor == game) pointer.observeGameCursor();
             constexpr std::array watched_surfaces{0, 1, 3};
             constexpr std::array pointer_properties{"toolbarPointerInside", "speakerPointerInside", "quickPointerInside"};
             for (size_t i = 0; i < watched_surfaces.size(); ++i) {
@@ -444,13 +494,16 @@ int main(int argc, char* argv[]) {
             }
             if (have_cursor && (cursor.x != previous_cursor.x || cursor.y != previous_cursor.y)) {
                 previous_cursor = cursor;
-                if (!pointer_states[0]) room->setProperty("toolbarKeyboard", false);
+                // Any pointer motion hands the toolbar back from the keyboard shortcut
+                // to hover, including motion that first enters the expanded toolbar.
+                if (room->property("toolbarKeyboard").toBool())
+                    room->setProperty("toolbarKeyboard", false);
                 if (!pointer_states[1] && overlays[1].window)
                     overlays[1].window->setProperty("keyboardInUse", false);
             }
             const int capture = room->property("panelCaptureRevision").toInt();
             if (std::exchange(capture_revision, capture) != capture && on_top) {
-                const auto surface = std::ranges::find_if(overlays, [under_cursor](const Overlay& entry) {
+                const auto surface = std::ranges::find_if(overlays, [under_cursor](const SpectateOverlay& entry) {
                     return entry.handle && entry.handle == under_cursor;
                 });
                 if (surface != overlays.end() && surface->window->isVisible()) {
@@ -490,7 +543,7 @@ int main(int argc, char* argv[]) {
             const QSizeF area(pixels / room->devicePixelRatio(), height / room->devicePixelRatio());
             if (room->property("placementArea").toSizeF() != area)
                 room->setProperty("placementArea", area);
-            const auto place = [&](const Overlay& surface, const auto& anchor) {
+            const auto place = [&](const SpectateOverlay& surface, const auto& anchor) {
                 RECT bounds{};
                 if (!IsWindowVisible(surface.handle) || !GetWindowRect(surface.handle, &bounds)) return;
                 const LONG width = bounds.right - bounds.left;
@@ -510,7 +563,7 @@ int main(int argc, char* argv[]) {
                 if (hosting && !room->property("settingsOpen").toBool()) point.y = available.top;
                 return point;
             });
-            const auto place_dock = [&](const Overlay& surface) {
+            const auto place_dock = [&](const SpectateOverlay& surface) {
                 if (!surface.window) return;
                 const auto point = surface.window->property("dockPoint").toPointF();
                 place(surface, [&](LONG width, LONG window_height) {
@@ -550,7 +603,7 @@ int main(int argc, char* argv[]) {
         }
         follow.start(32);
         const int result = QGuiApplication::exec();
-        qApp->removeNativeEventFilter(&mouse_activation);
+        qApp->removeNativeEventFilter(&pointer);
         if (embedded) QDir(channel_path).removeRecursively();
         return result;
 #else

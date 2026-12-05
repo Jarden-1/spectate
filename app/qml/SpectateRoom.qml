@@ -81,6 +81,7 @@ ApplicationWindow {
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
     readonly property bool toolbarEngaged: toolbarPointerInside || (toolbarKeyboard && active)
+    readonly property bool toolbarShouldCollapse: hostControlsVisible && !collapsed && !settingsOpen && !toolbarEngaged
     property int fps: 0
     property real lastFrames: 0
     property real lastSample: 0
@@ -91,6 +92,10 @@ ApplicationWindow {
 
     width: panelWidth
     height: panelHeight
+    Behavior on height {
+        enabled: root.motionEnabled && root.hostControlsVisible && !root.settingsOpen
+        NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
+    }
     minimumWidth: hosting ? Math.min(compactWidth, gameWidth) : 420
     minimumHeight: hosting ? 40 : 44
     flags: Qt.Window | Qt.FramelessWindowHint
@@ -195,7 +200,7 @@ ApplicationWindow {
                 collapsed = false
                 positionRoom()
                 copyRoomCode()
-                toolbarTimer.restart()
+                updateToolbar(1000)
             }
         } else {
             status = "正在等待房主连接…"
@@ -355,14 +360,10 @@ ApplicationWindow {
             Qt.callLater(function() { if (root.chatVisible) chatWindow.requestActivate() })
     }
     onMembersVisibleChanged: positionRoom()
-    onSettingsOpenChanged: {
-        positionRoom()
-        updateToolbar()
-    }
-    onToolbarKeyboardChanged: updateToolbar()
+    onSettingsOpenChanged: positionRoom()
+    onToolbarShouldCollapseChanged: updateToolbar()
     onSpeakerPointerInsideChanged: speakerDock.scheduleDock()
     onQuickPointerInsideChanged: quickChat.scheduleCollapse()
-    onHostControlsVisibleChanged: if (hostControlsVisible) updateToolbar()
     onGameWidthChanged: if (hosting) positionRoom()
     onCollapsedChanged: if (hosting) {
         if (collapsed) hoveredCommand = null
@@ -372,24 +373,24 @@ ApplicationWindow {
     onToolbarPointerInsideChanged: {
         if (toolbarPointerInside && collapsed && hostControlsVisible && !settingsOpen)
             collapsed = false
-        updateToolbar()
     }
     onActiveChanged: if (hosting) {
         if (!active) toolbarKeyboard = false
-        updateToolbar()
     }
 
-    function updateToolbar() {
-        if (hosting && joined && !collapsed && !settingsOpen && !toolbarEngaged) {
-            if (!toolbarTimer.running) toolbarTimer.start()
-        }
-        else
+    function updateToolbar(initialDelay = 0) {
+        if (toolbarShouldCollapse) {
+            if (initialDelay > 0 || !toolbarTimer.running) {
+                toolbarTimer.interval = initialDelay || 170
+                toolbarTimer.restart()
+            }
+        } else {
             toolbarTimer.stop()
+        }
     }
 
     function togglePanel() {
         collapsed = !collapsed
-        updateToolbar()
     }
 
     function openSharedSettings() {
@@ -405,7 +406,6 @@ ApplicationWindow {
         if (!hostControlsVisible) return
         toolbarKeyboard = true
         collapsed = false
-        updateToolbar()
         requestActivate()
         Qt.callLater(function() { shareEnd.forceActiveFocus(Qt.ShortcutFocusReason) })
     }
@@ -525,8 +525,8 @@ ApplicationWindow {
     Timer { id: copyTimer; interval: 1600; onTriggered: root.copied = false }
     Timer {
         id: toolbarTimer
-        interval: 680
-        onTriggered: if (root.hosting && root.joined && !root.settingsOpen && !root.toolbarEngaged) {
+        interval: 170
+        onTriggered: if (root.toolbarShouldCollapse) {
             root.membersVisible = false
             root.collapsed = true
         }
@@ -714,6 +714,9 @@ ApplicationWindow {
         property color faceLight: "#46301e"
         property color faceDark: root.gameInk
         property bool lit: false
+        property bool enamel: false
+        property bool pressed: false
+        property bool warmHover: false
         property real corner: 7
         property bool flushTop: false
         property bool flushBottom: false
@@ -740,10 +743,11 @@ ApplicationWindow {
                 fillRule: ShapePath.OddEvenFill
                 fillGradient: LinearGradient {
                     y2: plate.height
-                    GradientStop { position: 0; color: plate.lit ? "#fff0b2" : "#e8bb70" }
-                    GradientStop { position: .32; color: plate.lit ? "#d09b4e" : "#a57235" }
-                    GradientStop { position: .74; color: "#69401d" }
-                    GradientStop { position: 1; color: "#c98b42" }
+                    GradientStop { position: 0; color: plate.lit ? "#fff1bb" : "#e8bb70" }
+                    GradientStop { position: .20; color: plate.lit ? "#e2ad5f" : "#af793b" }
+                    GradientStop { position: .57; color: "#845125" }
+                    GradientStop { position: .81; color: "#ae7131" }
+                    GradientStop { position: 1; color: plate.lit ? "#f8d695" : "#d6a057" }
                 }
                 PathSvg { path: plate.outline(0) + " " + plate.outline(2) }
             }
@@ -752,60 +756,42 @@ ApplicationWindow {
                 fillGradient: LinearGradient {
                     y1: 2
                     y2: plate.height - 2
-                    GradientStop { position: 0; color: plate.faceLight }
-                    GradientStop { position: 1; color: plate.faceDark }
+                    GradientStop { position: 0; color: plate.enamel ? "#0b1725" : plate.faceLight }
+                    GradientStop { position: 1; color: plate.enamel ? "#061826" : plate.faceDark }
                 }
                 PathSvg { path: plate.outline(2) }
             }
         }
-    }
-
-    component HoverGold: Item {
-        id: effect
-        required property bool active
-        property real drift: 1
-        opacity: active ? 1 : 0
-        visible: opacity > 0
-        clip: true
-        onActiveChanged: {
-            scatter.stop()
-            drift = 1
-            if (active && root.motionEnabled) scatter.start()
-        }
-        Behavior on opacity {
-            enabled: root.motionEnabled
-            NumberAnimation { duration: 110; easing.type: Easing.OutQuad }
-        }
-        NumberAnimation {
-            id: scatter
-            target: effect
-            property: "drift"
-            from: 0
-            to: 1
-            duration: 240
-            easing.type: Easing.OutCubic
-        }
-        Rectangle {
+        Shape {
             anchors.fill: parent
-            anchors.margins: 3
-            radius: 6
-            gradient: Gradient {
-                GradientStop { position: 0; color: "#55ffd18a" }
-                GradientStop { position: .48; color: "#17ffd18a" }
-                GradientStop { position: 1; color: "#00ffd18a" }
+            visible: plate.enamel
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: LinearGradient {
+                    y1: 4
+                    y2: plate.height - 4
+                    GradientStop { position: 0; color: plate.lit ? "#8deaff" : "#60c5ee" }
+                    GradientStop { position: .12; color: plate.pressed ? "#195887" : "#2787c6" }
+                    GradientStop { position: .48; color: plate.lit ? "#195d9b" : "#164e83" }
+                    GradientStop { position: .74; color: plate.pressed ? "#185180" : "#1b76b2" }
+                    GradientStop { position: .94; color: plate.lit ? "#63ecf8" : "#3bb9da" }
+                    GradientStop { position: 1; color: "#74deec" }
+                }
+                PathSvg { path: plate.outline(4) }
             }
         }
-        Repeater {
-            model: [[.15, .67, 2], [.28, .25, 2], [.44, .15, 1.5], [.63, .24, 3], [.80, .40, 2], [.88, .18, 1.5]]
-            Rectangle {
-                required property var modelData
-                width: modelData[2]
-                height: width
-                radius: width / 2
-                x: effect.width * modelData[0]
-                y: effect.height * modelData[1] + 4 - effect.drift * 5
-                color: width > 2 ? "#fff0b3" : "#f8bd64"
-                opacity: .76 - .29 * effect.drift
+        BorderImage {
+            anchors.fill: parent
+            anchors.margins: 3
+            source: "art/hover-metal.png"
+            border { left: 14; right: 14; top: 14; bottom: 14 }
+            horizontalTileMode: BorderImage.Repeat
+            verticalTileMode: BorderImage.Repeat
+            opacity: plate.warmHover ? 1 : 0
+            visible: opacity > 0
+            Behavior on opacity {
+                enabled: root.motionEnabled
+                NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
             }
         }
     }
@@ -829,11 +815,11 @@ ApplicationWindow {
         background: GamePlate {
             corner: 6
             lit: control.enabled && (control.hovered || control.visualFocus)
-            faceLight: control.destructive ? "#753822" : control.highlighted ? "#326181"
-                : lit ? root.gameHover : "#46301e"
-            faceDark: control.down ? "#1c120c" : control.destructive ? "#392017"
-                : control.highlighted ? "#172d42" : root.gameInk
-            HoverGold { anchors.fill: parent; active: control.enabled && control.hovered && !control.down }
+            enamel: control.highlighted && !control.destructive
+            pressed: control.down
+            warmHover: !enamel && control.enabled && control.hovered && !control.down
+            faceLight: control.destructive ? "#753822" : "#46301e"
+            faceDark: control.down ? "#1c120c" : control.destructive ? "#392017" : root.gameInk
         }
     }
 
@@ -876,17 +862,19 @@ ApplicationWindow {
             GamePlate {
                 anchors.fill: parent
                 corner: 6
-                lit: shortcut.visualFocus
-                faceLight: shortcut.selected ? "#326181" : root.gameHover
-                faceDark: shortcut.down ? "#1b120d" : shortcut.selected ? "#172d42" : "#392415"
-                opacity: shortcut.enabled && (shortcut.selected || shortcut.visualFocus) ? 1 : 0
+                lit: shortcut.visualFocus || shortcut.hovered
+                enamel: shortcut.selected
+                pressed: shortcut.down
+                warmHover: !enamel && shortcut.enabled && shortcut.hovered && !shortcut.down
+                faceLight: "#402b1c"
+                faceDark: shortcut.down ? "#1b120d" : "#2b1b11"
+                opacity: shortcut.enabled && (shortcut.selected || shortcut.visualFocus || shortcut.hovered) ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity {
                     enabled: root.motionEnabled
                     NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
                 }
             }
-            HoverGold { anchors.fill: parent; active: shortcut.enabled && shortcut.hovered && !shortcut.down }
         }
         contentItem: Item {
           ColumnLayout {
@@ -2411,8 +2399,10 @@ ApplicationWindow {
             background: GamePlate {
                 corner: 6
                 lit: parent.hovered || parent.visualFocus
-                faceLight: setting.checked ? "#347498" : "#46372d"
-                faceDark: setting.checked ? "#193c54" : "#211c1a"
+                enamel: setting.checked
+                pressed: parent.down
+                faceLight: "#46372d"
+                faceDark: "#211c1a"
             }
         }
     }
