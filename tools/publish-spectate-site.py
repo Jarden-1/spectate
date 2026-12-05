@@ -6,11 +6,13 @@ import os
 from pathlib import Path, PurePosixPath
 import re
 import shutil
+import struct
 import sys
 import zipfile
 
 SITE = Path("/var/www/bazzar-spectate")
 ARCHIVE = "Bazaar-spectate-Windows-x64.zip"
+INSTALLER = "Bazaar-Spectate-Setup-x64.exe"
 
 
 def version_tuple(text):
@@ -25,7 +27,16 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def publish(site, stage, expected_zip_hash, source_commit):
+def prepare_installer(path, stub, package, expected_hash):
+    with path.open("wb") as executable, package.open("rb") as payload:
+        executable.write(stub)
+        shutil.copyfileobj(payload, executable)
+        executable.write(struct.pack("<4sq", b"SPZ1", package.stat().st_size))
+    if digest(path) != expected_hash:
+        raise ValueError("Unexpected installer hash")
+
+
+def publish(site, stage, expected_zip_hash, source_commit, installer_hash):
     site, stage = site.resolve(strict=True), stage.resolve(strict=True)
     if stage.parent != site or not re.fullmatch(r"\.publish\.[A-Za-z0-9]{10}", stage.name):
         raise ValueError("Unexpected publication staging path")
@@ -38,7 +49,8 @@ def publish(site, stage, expected_zip_hash, source_commit):
     page = stage / "index.html"
     version, *lines = manifest.read_text(encoding="utf-8").splitlines()
     offered = version_tuple(version)
-    if f'<span class="version">{version}</span>' not in page.read_text(encoding="utf-8"):
+    html = page.read_text(encoding="utf-8")
+    if f'<span class="version">{version}</span>' not in html or f'href="/files/{INSTALLER}"' not in html:
         raise ValueError("Download page version disagrees with the manifest")
 
     channel = site / "test-update"
@@ -56,6 +68,8 @@ def publish(site, stage, expected_zip_hash, source_commit):
             entries = {entry.filename.replace("\\", "/"): entry for entry in archive.infolist()}
             if "Install Bazaar Spectate.exe" not in entries or len(entries) != len(archive.infolist()):
                 raise ValueError("Missing installer or duplicate ZIP entries")
+            prepare_installer(stage / INSTALLER, archive.read(entries["Install Bazaar Spectate.exe"]),
+                              package, installer_hash)
             if archive.read(entries["source-commit.txt"]).decode("ascii").strip() != source_commit:
                 raise ValueError("The package source commit disagrees with the release candidate")
             if archive.read(entries["package-manifest.txt"]) != manifest.read_bytes():
@@ -80,11 +94,13 @@ def publish(site, stage, expected_zip_hash, source_commit):
 
         for directory in (objects, live_archive.parent):
             directory.mkdir(parents=True, exist_ok=True)
-        for source, target in verified + [(package, live_archive), (page, site / page.name), (manifest, live_manifest)]:
+        published = [(package, live_archive), (stage / INSTALLER, live_archive.parent / INSTALLER),
+                     (page, site / page.name), (manifest, live_manifest)]
+        for source, target in verified + published:
             source.chmod(0o644)
             os.replace(source, target)
     print(f"Published {version} with {len(lines)} verified plugin files")
 
 
 if __name__ == "__main__":
-    publish(SITE, Path(sys.argv[1]), sys.argv[2], sys.argv[3])
+    publish(SITE, Path(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4])

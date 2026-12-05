@@ -105,7 +105,7 @@ try {
     if (!$SkipArchive -or $Install) {
         & $Csc /nologo /target:winexe /platform:x64 "/out:$installer" `
             /reference:System.Windows.Forms.dll /reference:System.IO.Compression.FileSystem.dll `
-            "$repo/game/installer/Installer.cs" @installSources
+            "$repo/game/installer/Installer.cs" "$repo/game/installer/StandalonePackage.cs" @installSources
         if ($LASTEXITCODE) { throw 'Game installer compilation failed.' }
     }
 

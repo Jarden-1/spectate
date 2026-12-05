@@ -24,7 +24,7 @@
 
 先完成 Windows 媒体客户端的构建和打包，再运行 [build-game-mod.ps1](tools/build-game-mod.ps1)，传入本机游戏目录、MSVC 所带的 Roslyn C# 编译器和 Windows 构建使用的 CMake。
 
-首次安装从 [官方下载页](https://bazaar.zhanghaoyang.cn/download) 下载 Windows ZIP。本地构建的包位于 `out/Bazaar-spectate-Windows-x64.zip`。关闭游戏，完整解压后运行 `Install Bazaar Spectate.exe`。安装器会检查 Steam 游戏库，也可以手动选择包含 `TheBazaar.exe` 的目录。已有 BepInEx 5 的安装会复用现有加载器，干净的 Windows x64 Mono 游戏目录会安装包内的 BepInEx 5。
+首次安装从 [官方下载页](https://bazaar.zhanghaoyang.cn/download) 下载 `Bazaar-Spectate-Setup-x64.exe`，关闭游戏后双击安装。使用备用 ZIP 时，完整解压后运行 `Install Bazaar Spectate.exe`。安装器会检查 Steam 游戏库，也可以手动选择包含 `TheBazaar.exe` 的目录。已有 BepInEx 5 的安装会复用现有加载器，干净的 Windows x64 Mono 游戏目录会安装包内的 BepInEx 5。安装成功后可删除下载文件和解压目录。
 
 如果旧版内置的官网域名已无法解析，用新官网的安装包覆盖原来的游戏目录即可迁移。安装器会保留现有设置。
 

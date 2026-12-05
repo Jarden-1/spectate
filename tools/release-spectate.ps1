@@ -17,6 +17,8 @@ if ($StagedArchive -and !$UseStagedBuild) { throw 'Use -StagedArchive together w
 $release = (New-Item -ItemType Directory -Path "$repo/out/releases/$Version/$([Guid]::NewGuid().ToString('N'))" -Force).FullName
 $archive = 'Bazaar-spectate-Windows-x64.zip'
 $archivePath = Join-Path $release $archive
+$exe = 'Bazaar-Spectate-Setup-x64.exe'
+$exePath = Join-Path $release $exe
 if (!$UseStagedBuild) {
     if (!$GamePath -or !$Csc) { throw 'Supply the game path and C# compiler to build the release.' }
     & "$PSScriptRoot/build-game-mod.ps1" -GamePath $GamePath -Csc $Csc -CMake $CMake -TestVersion $Version -ArtifactRoot $release
@@ -46,13 +48,34 @@ try {
 } finally { [Console]::OutputEncoding = $previousEncoding }
 $marker = '<span class="version">测试版</span>'
 if ([regex]::Matches($template, [regex]::Escape($marker)).Count -ne 1) { throw 'Expected one download version marker.' }
-$template.Replace($marker, ('<span class="version">' + $Version + '</span>')) |
+$asset = 'website/spectate/card-table.webp'
+$art = Join-Path $release 'card-table.webp'
+$assetInfo = [Diagnostics.ProcessStartInfo]::new('git')
+$assetInfo.UseShellExecute = $false
+$assetInfo.RedirectStandardOutput = $true
+foreach ($argument in @('-C', $repo, 'cat-file', 'blob', "${commit}:$asset")) {
+    $assetInfo.ArgumentList.Add($argument)
+}
+$assetProcess = [Diagnostics.Process]::Start($assetInfo)
+try {
+    $stream = [IO.File]::Create($art)
+    try { $assetProcess.StandardOutput.BaseStream.CopyTo($stream) }
+    finally { $stream.Dispose() }
+    $assetProcess.WaitForExit()
+    if ($assetProcess.ExitCode) { throw 'Cannot read the site image from the candidate source.' }
+} finally { $assetProcess.Dispose() }
+$inline = [Convert]::ToBase64String([IO.File]::ReadAllBytes($art))
+$template.Replace($marker, ('<span class="version">' + $Version + '</span>')).Replace(
+    'src="card-table.webp"', ('src="data:image/webp;base64,' + $inline + '"')) |
     Set-Content -LiteralPath $page -Encoding utf8 -NoNewline
+$stub = Join-Path $packageRoot 'Install Bazaar Spectate.exe'
+& "$PSScriptRoot/build-standalone-installer.ps1" -Stub $stub -Archive $archivePath -OutputPath $exePath
 $channel = Join-Path $release 'test-update'
 & "$PSScriptRoot/publish-test-update.ps1" -ChannelPath $channel -VerifyDownload -DownloadPage $page `
     -PackageRoot $packageRoot -ArchivePath $archivePath
 $hash = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
-[ordered]@{ version = $Version; sourceCommit = $commit; archiveSha256 = $hash } |
+$exeHash = (Get-FileHash -LiteralPath $exePath -Algorithm SHA256).Hash.ToLowerInvariant()
+[ordered]@{ version = $Version; sourceCommit = $commit; archiveSha256 = $hash; installerSha256 = $exeHash } |
     ConvertTo-Json | Set-Content -LiteralPath "$release/release.json" -Encoding utf8
 
 if ($PublishHost) {
@@ -65,20 +88,21 @@ if ($PublishHost) {
     $target = "${PublishHost}:${remote}/"
     & scp -o BatchMode=yes $archivePath $page "$channel/manifest.txt" "$PSScriptRoot/publish-spectate-site.py" $target
     if ($LASTEXITCODE) { throw "Upload failed. Remote staging directory: $remote" }
-    & ssh -o BatchMode=yes $PublishHost "python3 $remote/publish-spectate-site.py $remote $hash $commit"
+    & ssh -o BatchMode=yes $PublishHost "python3 $remote/publish-spectate-site.py $remote $hash $commit $exeHash"
     if ($LASTEXITCODE) { throw "Publication failed. Remote staging directory: $remote" }
 
     $base = $PublicBaseUrl.AbsoluteUri.TrimEnd('/')
     $public = (New-Item -ItemType Directory -Path (Join-Path $release 'public-verification') -Force).FullName
-    foreach ($path in @('download', 'test-update/manifest.txt', "files/$archive")) {
+    foreach ($path in @('download', 'test-update/manifest.txt', "files/$archive", "files/$exe")) {
         $name = ($path -split '/')[-1]
-        $timeout = if ($name -eq $archive) { 300 } else { 20 }
+        $timeout = if ($name -in $archive, $exe) { 300 } else { 20 }
         Invoke-WebRequest -Uri "$base/${path}?release=$Version" -OutFile (Join-Path $public $name) -TimeoutSec $timeout -NoProxy
     }
     if (!(Get-Content -LiteralPath "$public/download" -Raw).Contains('<span class="version">' + $Version + '</span>') -or
         (Get-FileHash -LiteralPath "$public/manifest.txt").Hash -ne (Get-FileHash -LiteralPath "$channel/manifest.txt").Hash -or
-        (Get-FileHash -LiteralPath "$public/$archive").Hash -ne $hash) {
-        throw 'Public download page, manifest, or ZIP disagrees with the verified release.'
+        (Get-FileHash -LiteralPath "$public/$archive").Hash -ne $hash -or
+        (Get-FileHash -LiteralPath "$public/$exe").Hash -ne $exeHash) {
+        throw 'Public page, update manifest, ZIP or EXE disagrees with the verified release.'
     }
 }
 Write-Output "Verified $Version · $hash · $release"

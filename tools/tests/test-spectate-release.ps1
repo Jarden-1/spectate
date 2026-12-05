@@ -46,9 +46,11 @@ for ($index = 0; $index -lt $released.Count; $index++) {
     $folder = $released[$index]
     $record = Get-Content -LiteralPath "$folder/release.json" -Raw | ConvertFrom-Json
     $hash = (Get-FileHash -LiteralPath $archives[$index]).Hash.ToLowerInvariant()
+    $standaloneHash = (Get-FileHash -LiteralPath "$folder/Bazaar-Spectate-Setup-x64.exe").Hash.ToLowerInvariant()
     $payload = (Get-Content -LiteralPath "$folder/verified-package/BazzarSpectate/payload.txt" -Raw).Trim()
     $wire = "$((Get-FileHash -LiteralPath "$folder/verified-package/BazzarSpectate/payload.txt").Hash.ToLowerInvariant())`tpayload.txt"
     if ($record.sourceCommit -cne $commit -or $record.version -cne $version -or $record.archiveSha256 -cne $hash -or
+        $record.installerSha256 -cne $standaloneHash -or
         $payload -cne [IO.Path]::GetFileNameWithoutExtension($archives[$index]) -or
         !(Get-Content -LiteralPath "$folder/test-update/manifest.txt").Contains($wire)) {
         throw 'The release provenance, archive, and channel disagree.'

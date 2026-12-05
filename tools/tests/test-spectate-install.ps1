@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)] [string] $Csc,
-    [string] $Archive
+    [string] $Archive,
+    [string] $StandaloneInstaller
 )
 
 $ErrorActionPreference = 'Stop'
@@ -60,7 +61,7 @@ internal static class FakeGame
     } else {
         New-Item -ItemType Directory -Path "$payload/media", "$payload/companion/plugins/platforms" -Force | Out-Null
         $sources = @("$repo/game/installer/GameProcess.cs", "$repo/game/installer/PluginInstall.cs")
-        Compile $installer ($sources + "$repo/game/installer/Installer.cs") @(
+        Compile $installer ($sources + "$repo/game/installer/Installer.cs" + "$repo/game/installer/StandalonePackage.cs") @(
             '/reference:System.Windows.Forms.dll', '/reference:System.IO.Compression.FileSystem.dll')
         Compile (Join-Path "$payload/media" $updaterName) ($sources + "$repo/game/installer/TestUpdater.cs") @(
             '/reference:System.Windows.Forms.dll', '/reference:System.Drawing.dll')
@@ -88,6 +89,42 @@ internal static class FakeGame
             throw "Installed file differs: $relative"
         }
     }
+
+    $standaloneDir = (New-Item -ItemType Directory -Path "$fixture/standalone only").FullName
+    $standalone = Join-Path $standaloneDir 'Bazaar-Spectate-Setup-x64.exe'
+    if ($StandaloneInstaller) {
+        Copy-Item -LiteralPath $StandaloneInstaller -Destination $standalone
+    } else {
+        $sourceArchive = $Archive
+        if (!$sourceArchive) {
+            $sourceArchive = Join-Path $fixture 'fixture.zip'
+            Compress-Archive -Path "$package/*" -DestinationPath $sourceArchive
+        }
+        & "$repo/tools/build-standalone-installer.ps1" -Stub $installer -Archive $sourceArchive -OutputPath $standalone
+    }
+    Invoke-Checked $standalone @('--install-game', ('"' + $game + '"'))
+    Assert-Installed $initial
+    if ($Archive) {
+        $clean = Join-Path $fixture 'Clean game'
+        New-Item -ItemType Directory -Path "$clean/TheBazaar_Data/Managed", "$clean/MonoBleedingEdge" -Force | Out-Null
+        Copy-Item -LiteralPath $gameExe -Destination "$clean/TheBazaar.exe"
+        New-Item -ItemType File -Path "$clean/TheBazaar_Data/Managed/TheBazaarRuntime.dll" | Out-Null
+        Invoke-Checked $standalone @('--install-game', ('"' + $clean + '"'))
+        if (!(Test-Path -LiteralPath "$clean/BepInEx/core/BepInEx.dll") -or
+            (Get-Content -LiteralPath "$clean/BepInEx/plugins/BazzarSpectate/test-version.txt" -Raw).Trim() -ne $initial) {
+            throw 'Standalone installer failed to install the bundled loader and plugin into a clean game.'
+        }
+    }
+    $damaged = Join-Path $standaloneDir 'damaged.exe'
+    Copy-Item -LiteralPath $standalone -Destination $damaged
+    $stream = [IO.File]::OpenWrite($damaged)
+    try {
+        $null = $stream.Seek(-8, [IO.SeekOrigin]::End)
+        $bytes = [BitConverter]::GetBytes([long]-1)
+        $stream.Write($bytes, 0, $bytes.Length)
+    } finally { $stream.Dispose() }
+    Invoke-Checked $damaged @('--install-game', ('"' + $game + '"')) 1
+    Assert-Installed $initial
 
     # Reconstruct the first rename of an interrupted install, then retry with an invalid package.
     # Recovery must happen before the next candidate is validated.
@@ -161,7 +198,7 @@ internal static class FakeGame
 
     Invoke-Checked $installer @('--install-game', ('"' + $game + '"')) 1
     Assert-Installed $next
-    Write-Output "Install, interrupted install/update recovery, update discovery, corrupt update rejection, apply on close, and downgrade rejection passed ($initial → $next)."
+    Write-Output "ZIP and standalone EXE install, damaged EXE rejection, interrupted recovery, update discovery, apply on close, and downgrade rejection passed ($initial → $next)."
 } finally {
     foreach ($process in @($actor, $worker)) {
         if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }
