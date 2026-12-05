@@ -51,6 +51,8 @@ namespace BazzarSpectate
         private Font panelFont;
         private Texture2D panelBackground, backdrop, control, hover, primary, primaryHover, field;
         private Texture2D rail, knob, stageBadge, micFill;
+        private GUISkin settingsSkin;
+        private Texture2D settingsScrollTrack, settingsScrollThumb;
         private Texture2D[] toolbarIcons;
 
         [Serializable]
@@ -64,7 +66,7 @@ namespace BazzarSpectate
         {
             public bool hosting, hostReady, joining, joined, muted = true, camera, mirror = true, showFps = true, recording, recordSound, devicesListed;
             public string status = "", name = "", version = "", roomCode = "", micId = "", speakerId = "", cameraId = "";
-            public string recordingFolder = "", recorded = "", recordFileType = "mkv";
+            public string recordingFolder = "", recorded = "", recordFileType = "mp4";
             public float volume = 1, microphoneLevel;
             public int unread, chatReply, deviceFailures;
             public bool chatSent;
@@ -259,7 +261,7 @@ namespace BazzarSpectate
                 if (latest == snapshot) return;
                 var next = JsonUtility.FromJson<State>(latest);
                 if (next == null) return;
-                if (snapshot.Length == 0) nickname = next.name ?? "";
+                if (!settings) nickname = next.name ?? "";
                 if (!state.joined && next.joined) fpsAt = Time.unscaledTime;
                 if (!state.camera && next.camera)
                 {
@@ -421,9 +423,15 @@ namespace BazzarSpectate
             {
                 bool enabled = GUI.enabled;
                 GUI.enabled = enabled && deviceMenu.Length == 0;
-                settingsScroll = GUILayout.BeginScrollView(settingsScroll);
-                DrawSettings();
-                GUILayout.EndScrollView();
+                var skin = GUI.skin;
+                GUI.skin = settingsSkin;
+                try
+                {
+                    settingsScroll = GUILayout.BeginScrollView(settingsScroll, false, true);
+                    DrawSettings();
+                    GUILayout.EndScrollView();
+                }
+                finally { GUI.skin = skin; }
                 if (Event.current.type == EventType.Repaint) deviceViewport = GUILayoutUtility.GetLastRect();
                 GUI.enabled = enabled;
             }
@@ -489,7 +497,6 @@ namespace BazzarSpectate
             GUI.enabled = enabled && !busy && ready;
             if (GUILayout.Button(hostPending ? "开房中…" : "创建房间", button, GUILayout.Width(112), GUILayout.Height(44)))
             {
-                Send("name", nickname);
                 hostPending = true;
                 inviteError = false;
                 inviteValidation = "";
@@ -519,7 +526,6 @@ namespace BazzarSpectate
             notice = "";
             joinPending = true;
             operationAt = Time.unscaledTime;
-            Send("name", nickname);
             Send("join", code);
         }
 
@@ -795,14 +801,18 @@ namespace BazzarSpectate
             GUILayout.Label("个人与设备", sectionLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("你的昵称", rowLabel, GUILayout.Width(125), GUILayout.Height(36));
-            nickname = GUILayout.TextField(nickname, 32, inputStyle, GUILayout.Height(36));
-            bool enabled = GUI.enabled;
-            GUI.enabled = enabled && nickname.Trim() != (state.name ?? "");
-            if (GUILayout.Button("保存", button, GUILayout.Width(68), GUILayout.Height(36))) Send("name", nickname.Trim());
-            GUI.enabled = enabled;
+            string draft = GUILayout.TextField(nickname, 32, inputStyle, GUILayout.Height(36));
+            if (draft != nickname)
+            {
+                nickname = draft;
+                Send("nameDraft", draft);
+            }
             GUILayout.EndHorizontal();
+            GUILayout.Space(8);
             DeviceRow("麦克风", state.mics, state.micId, "micDevice");
+            GUILayout.Space(8);
             DeviceRow("耳机／扬声器", state.speakers, state.speakerId, "speakerDevice");
+            GUILayout.Space(8);
             DeviceRow("摄像头", state.cameras, state.cameraId, "cameraDevice");
             GUILayout.Space(8);
             GUILayout.Label("观看", sectionLabel);
@@ -868,7 +878,7 @@ namespace BazzarSpectate
 
         private void CloseSettings()
         {
-            nickname = state.name ?? "";
+            Send("name", nickname);
             settings = false;
             deviceMenu = "";
             if (!state.joined) focusInvite = true;
@@ -1018,6 +1028,17 @@ namespace BazzarSpectate
             knob = PanelArt.Disc(new Color(.82f, .57f, .27f));
             slider = new GUIStyle { fixedHeight = 16 };
             thumb = new GUIStyle { fixedWidth = 16, fixedHeight = 16 };
+            settingsScrollTrack = Solid(new Color32(64, 41, 25, 255));
+            settingsScrollThumb = Solid(new Color32(209, 139, 67, 255));
+            settingsSkin = Instantiate(GUI.skin);
+            settingsSkin.verticalScrollbar = new GUIStyle { fixedWidth = 10, margin = new RectOffset(10, 0, 0, 0) };
+            settingsSkin.verticalScrollbarThumb = new GUIStyle { fixedWidth = 10 };
+            settingsSkin.verticalScrollbar.normal.background = settingsScrollTrack;
+            settingsSkin.verticalScrollbarThumb.normal.background = settingsScrollThumb;
+            settingsSkin.verticalScrollbarThumb.hover.background = settingsScrollThumb;
+            settingsSkin.verticalScrollbarThumb.active.background = settingsScrollThumb;
+            settingsSkin.verticalScrollbarUpButton = GUIStyle.none;
+            settingsSkin.verticalScrollbarDownButton = GUIStyle.none;
             panelBackground = PanelArt.Plate(new Color(.22f, .14f, .09f), new Color(.12f, .075f, .05f), false, 9);
             backdrop = Solid(new Color(.036f, .025f, .017f, .55f));
             micFill = PanelArt.Disc(new Color(.46f, .91f, .69f));
@@ -1072,6 +1093,9 @@ namespace BazzarSpectate
             if (stageBadge != null) Destroy(stageBadge);
             if (micFill != null) Destroy(micFill);
             if (toolbarIcons != null) foreach (var icon in toolbarIcons) Destroy(icon);
+            if (settingsSkin != null) Destroy(settingsSkin);
+            if (settingsScrollTrack != null) Destroy(settingsScrollTrack);
+            if (settingsScrollThumb != null) Destroy(settingsScrollThumb);
             if (panelFont != null) Destroy(panelFont);
         }
     }

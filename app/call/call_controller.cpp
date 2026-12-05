@@ -1875,7 +1875,7 @@ void CallController::recordGame(const QUrl& folder) {
 }
 
 void CallController::recordGameWithSound(const QUrl& folder, bool sound) {
-    recordGameConfigured(folder, sound, 1080, QStringLiteral("mkv"));
+    recordGameConfigured(folder, sound, 1080, QStringLiteral("mp4"));
 }
 
 void CallController::recordGameConfigured(const QUrl& folder, bool sound, int lines, const QString& format) {
@@ -1883,7 +1883,7 @@ void CallController::recordGameConfigured(const QUrl& folder, bool sound, int li
         ? QDir(environment_.videos).filePath(QStringLiteral("Bazzar Spectate"))
         : folder.toLocalFile();
     const uint32_t resolution = lines == 720 || lines == 1440 ? uint32_t(lines) : 1080;
-    const MediaContainer container = format == QStringLiteral("mp4") ? MediaContainer::Mp4 : MediaContainer::Matroska;
+    const MediaContainer container = format == QStringLiteral("mkv") ? MediaContainer::Matroska : MediaContainer::Mp4;
     start_recording(true, path, true, sound, resolution, container);
 }
 

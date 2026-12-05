@@ -111,13 +111,14 @@ ApplicationWindow {
     Settings {
         id: preferences
         category: "spectate"
+        property alias name: call.name
         property url recordingFolder
         property bool showFps: true
         property bool leaveSound: false
         property bool mirrorSelf: true
         property bool recordGameSound: false
         property string recordingResolution: "1080"
-        property string recordingFileType: "mkv"
+        property string recordingFileType: "mp4"
         property point speakerPosition: Qt.point(1, .2)
         property point quickChatPosition: Qt.point(0, 1)
     }
@@ -222,7 +223,10 @@ ApplicationWindow {
 
     function command(request) {
         switch (request.action) {
-        case "host": requestRoom(true); break
+        case "host":
+            if (nicknameSave.running) saveNickname()
+            requestRoom(true)
+            break
         case "focusToolbar": focusToolbar(); break
         case "focusSpeaker": focusSpeaker(); break
         case "copyPanel":
@@ -236,7 +240,10 @@ ApplicationWindow {
                 enterRoom(link, true)
             }
             break
-        case "join": requestRoom(false, request.value); break
+        case "join":
+            if (nicknameSave.running) saveNickname()
+            requestRoom(false, request.value)
+            break
         case "leave":
             if (opening) discardOpening = true
             if (hostReady) {
@@ -248,7 +255,8 @@ ApplicationWindow {
             if (call.state !== CallController.Idle) call.leave()
             status = ""
             break
-        case "name": call.name = request.value; break
+        case "name": saveNickname(request.value); break
+        case "nameDraft": queueNickname(request.value); break
         case "openSettings": openSharedSettings(); break
         case "mic": call.muted = !call.muted; break
         case "camera": call.camera = !call.camera; break
@@ -278,6 +286,7 @@ ApplicationWindow {
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
         case "recordingFileType": preferences.recordingFileType = request.value; break
         case "close":
+            if (nicknameSave.running) saveNickname()
             gameShutdown = true
             if (!opening && !hostReady && !pendingRoomClose && call.state === CallController.Idle) Qt.quit()
             else root.close()
@@ -360,9 +369,11 @@ ApplicationWindow {
             Qt.callLater(function() { if (root.chatVisible) chatWindow.requestActivate() })
     }
     onMembersVisibleChanged: positionRoom()
-    onSettingsOpenChanged: positionRoom()
+    onSettingsOpenChanged: {
+        if (!settingsOpen && nicknameSave.running) saveNickname()
+        positionRoom()
+    }
     onToolbarShouldCollapseChanged: updateToolbar()
-    onSpeakerPointerInsideChanged: speakerDock.scheduleDock()
     onQuickPointerInsideChanged: quickChat.scheduleCollapse()
     onGameWidthChanged: if (hosting) positionRoom()
     onCollapsedChanged: if (hosting) {
@@ -400,6 +411,18 @@ ApplicationWindow {
         settingsName.text = call.name
         settingsOpen = true
         Qt.callLater(function() { if (root.settingsOpen) root.requestActivate() })
+    }
+
+    function queueNickname(value) {
+        nicknameSave.draft = value
+        nicknameSave.restart()
+    }
+
+    function saveNickname(value = nicknameSave.draft) {
+        nicknameSave.stop()
+        const name = value.trim()
+        if (name.length && name !== call.name)
+            call.name = name
     }
 
     function focusToolbar() {
@@ -492,6 +515,7 @@ ApplicationWindow {
     }
 
     onClosing: event => {
+        if (nicknameSave.running) saveNickname()
         if (mayClose || (!quitting && !opening && !hostReady && !pendingRoomClose &&
                         call.state === CallController.Idle))
             return
@@ -523,6 +547,12 @@ ApplicationWindow {
     Timer { id: exitTimer; interval: 5000; onTriggered: root.finishClose() }
     Timer { id: noticeTimer; interval: 4500; onTriggered: root.arrivalNotice = "" }
     Timer { id: copyTimer; interval: 1600; onTriggered: root.copied = false }
+    Timer {
+        id: nicknameSave
+        interval: 350
+        property string draft
+        onTriggered: root.saveNickname()
+    }
     Timer {
         id: toolbarTimer
         interval: 170
@@ -616,7 +646,7 @@ ApplicationWindow {
             root.chatError = ""
             root.chatJump = ""
             root.settingsOpen = false
-            speakerDock.mode = "summary"
+            speakerDock.fold()
             speakerDock.cameraPeer = ""
             speakerDock.cameraName = ""
             speakerDock.selfPinned = false
@@ -1084,7 +1114,7 @@ ApplicationWindow {
                 text: call.name
                 maximumLength: 32
                 placeholderText: "输入昵称"
-                onEditingFinished: call.name = text.trim()
+                onEditingFinished: root.saveNickname(text)
             }
             RowLayout {
                 Layout.fillWidth: true
@@ -1957,13 +1987,12 @@ ApplicationWindow {
     Window {
         id: speakerDock
         objectName: "spectateSpeakerDock"
-        property string mode: "summary"
+        property string mode: "tab"
         property string cameraPeer: ""
         property string cameraName: ""
         property bool selfPinned: false
         property bool namesExpanded: false
         property bool keyboardInUse: false
-        property string previousSpeakers: ""
         property point dockPoint: preferences.speakerPosition
         readonly property bool onRight: preferences.speakerPosition.x >= .5
         Behavior on dockPoint {
@@ -1972,7 +2001,6 @@ ApplicationWindow {
         }
         readonly property bool dragging: compactDockGrip.pressed || expandedDockGrip.pressed || cameraGrip.pressed
         onDockPointChanged: ++root.placementRevision
-        onDraggingChanged: scheduleDock()
         property real cameraWidth: 264
         property int remoteFrames: 0
         property real remoteLastFrame: 0
@@ -1988,42 +2016,18 @@ ApplicationWindow {
         height: mode === "tab" ? 40 : (showingCamera ? 42 + Math.round(cameraDisplayWidth * 9 / 16)
             : 42) + (namesExpanded && !showingCamera ? 96 : 0)
         onWidthChanged: ++root.placementRevision
-        onModeChanged: scheduleDock()
-        onNamesExpandedChanged: scheduleDock()
-        onVisibleChanged: scheduleDock()
-        onActiveChanged: {
-            if (!active) keyboardInUse = false
-            scheduleDock()
-        }
-        onActiveNamesChanged: {
-            const key = activeNames.join("\u0001")
-            if (key && key !== previousSpeakers && mode === "tab") mode = "summary"
-            previousSpeakers = key
-            scheduleDock()
-        }
+        onActiveChanged: if (!active) keyboardInUse = false
         color: "transparent"
         Material.theme: Material.Dark
         Material.accent: "#d5a355"
         Material.foreground: "#f4dec1"
         title: "观战通话"
-        function scheduleDock() {
-            if (visible && mode === "summary" && !toolsVisible && !activeNames.length && !dragging) {
-                if (!dockIdle.running) dockIdle.start()
-            } else dockIdle.stop()
-        }
-        onToolsVisibleChanged: scheduleDock()
         function resizeCamera(next) {
             cameraWidth = Math.max(Math.min(184, root.gameWidth), Math.min(460, root.gameWidth, next))
         }
         function fold() {
             namesExpanded = false
             mode = "tab"
-        }
-        Timer {
-            id: dockIdle
-            interval: 950
-            onTriggered: if (speakerDock.mode === "summary" && !speakerDock.toolsVisible &&
-                             !speakerDock.activeNames.length && !speakerDock.dragging) speakerDock.fold()
         }
 
         GamePlate {
@@ -2415,43 +2419,57 @@ ApplicationWindow {
         contentWidth: width
         boundsBehavior: Flickable.StopAtBounds
         contentHeight: settingsContent.implicitHeight
-        ScrollBar.vertical: ScrollBar {}
+        ScrollBar.vertical: ScrollBar {
+            id: settingsScrollbar
+            policy: ScrollBar.AlwaysOn
+            implicitWidth: 10
+            padding: 0
+            minimumSize: Math.min(1, 24 / Math.max(1, height))
+            interactive: size < 1
+            Accessible.name: "观战设置滚动条"
+            background: Rectangle {
+                radius: 2
+                color: "#402919"
+            }
+            contentItem: Rectangle {
+                visible: settingsScrollbar.interactive
+                radius: 3
+                color: settingsScrollbar.pressed || settingsScrollbar.hovered ? "#e3a05a" : "#d18b43"
+            }
+        }
         ColumnLayout {
             id: settingsContent
-            width: Math.max(0, parent.width - 12)
+            width: Math.max(0, parent.width - settingsScrollbar.width - 10)
             spacing: 6
             SettingsHeading { text: "个人与设备" }
             GridLayout {
                 Layout.fillWidth: true
                 columns: 2
                 columnSpacing: 16
-                rowSpacing: 2
+                rowSpacing: 10
                 SettingsLabel { text: "你的昵称" }
-                RowLayout {
+                TextField {
+                    id: settingsName
                     Layout.fillWidth: true
-                    TextField {
-                        id: settingsName
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 38
-                        maximumLength: 32
-                        leftPadding: 12
-                        rightPadding: 12
-                        color: root.settingsInk
-                        font.weight: Font.DemiBold
-                        selectByMouse: true
-                        Accessible.name: "你的昵称"
-                        onAccepted: if (text.trim()) call.name = text.trim()
-                        background: GamePlate {
-                            corner: 6
-                            lit: settingsName.activeFocus || settingsName.hovered
-                            faceLight: "#b5333031"
-                            faceDark: "#ed201b1b"
-                        }
+                    Layout.minimumWidth: 0
+                    Layout.preferredHeight: 40
+                    maximumLength: 32
+                    leftPadding: 12
+                    rightPadding: 12
+                    color: root.settingsInk
+                    font.weight: Font.DemiBold
+                    selectByMouse: true
+                    Accessible.name: "你的昵称"
+                    onTextEdited: root.queueNickname(text)
+                    onEditingFinished: {
+                        root.saveNickname(text)
+                        text = call.name
                     }
-                    SpectateButton {
-                        text: "保存"
-                        enabled: !!settingsName.text.trim() && settingsName.text.trim() !== call.name
-                        onClicked: call.name = settingsName.text.trim()
+                    background: GamePlate {
+                        corner: 6
+                        lit: settingsName.activeFocus || settingsName.hovered
+                        faceLight: "#b5333031"
+                        faceDark: "#ed201b1b"
                     }
                 }
                 SettingsLabel { text: "麦克风" }
