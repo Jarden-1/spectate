@@ -1137,12 +1137,14 @@ void CallController::checkTestUpdate() {
         Q_EMIT testUpdateChecked(QStringLiteral("更新器无法启动，请稍后重试。"));
     });
     timeout->start(10000);
+    process->setWorkingDirectory(QFileInfo(updater).absolutePath());
     process->start(updater, {QStringLiteral("--probe-from-game")});
 }
 
 bool CallController::launchTestUpdater() {
     const QString updater = prepareTestUpdater();
-    return !updater.isEmpty() && QProcess::startDetached(updater, {QStringLiteral("--from-game")});
+    return !updater.isEmpty() &&
+           QProcess::startDetached(updater, {QStringLiteral("--from-game")}, QFileInfo(updater).absolutePath());
 }
 
 QString CallController::testUpdateStatus(qint64 session_start) const {

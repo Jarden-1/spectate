@@ -317,28 +317,7 @@ namespace BazzarSpectate.Installer
                 }
                 if (File.ReadAllText(Path.Combine(staged, VersionFile)).Trim() != version)
                     throw new IOException("版本文件与清单不一致。");
-                if (InstallationInUse(target))
-                {
-                    if (automated) throw new IOException("游戏正在运行，未替换文件。");
-                    Report(version + " 已下载，退出游戏后自动应用。");
-                    while (InstallationInUse(target)) System.Threading.Thread.Sleep(250);
-                }
-                string installedVersion = InstalledVersion(target);
-                if (installedVersion != null)
-                {
-                    int order = offered.CompareTo(ParseVersion(installedVersion, "已安装的版本号无效。"));
-                    if (order < 0) return OlderChannel(installedVersion, version);
-                    if (order == 0 && (!automated || installedVersion != current))
-                        return UpToDate(installedVersion);
-                }
-                Directory.Move(target, previous);
-                try { Directory.Move(staged, target); }
-                catch
-                {
-                    Directory.Move(previous, target);
-                    throw;
-                }
-                return "已更新到 " + version + "，下次启动时生效。";
+                return ApplyStagedUpdate(target, staged, previous, version, offered, current, automated);
             }
             finally
             {
@@ -349,6 +328,52 @@ namespace BazzarSpectate.Installer
                     catch (UnauthorizedAccessException) { }
                 }
             }
+        }
+
+        private static string ApplyStagedUpdate(string target, string staged, string previous,
+            string version, Version offered, string current, bool automated)
+        {
+            // Source paths have already been resolved. Release any inherited working-directory lock before moving the plugin.
+            Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+            for (int attempt = 0; ; ++attempt)
+            {
+                if (InstallationInUse(target))
+                {
+                    if (automated) throw new IOException("游戏正在运行，未替换文件。");
+                    Report(version + " 已下载，退出游戏后自动应用。");
+                    while (InstallationInUse(target)) System.Threading.Thread.Sleep(250);
+                }
+
+                string installedVersion = InstalledVersion(target);
+                if (installedVersion != null)
+                {
+                    int order = offered.CompareTo(ParseVersion(installedVersion, "已安装的版本号无效。"));
+                    if (order < 0) return OlderChannel(installedVersion, version);
+                    if (order == 0 && (!automated || installedVersion != current))
+                        return UpToDate(installedVersion);
+                }
+
+                Report("正在安装 " + version + "…");
+                try { Directory.Move(target, previous); }
+                catch (Exception error) when (attempt < 8 && IsTemporarilyLocked(error))
+                {
+                    System.Threading.Thread.Sleep(250);
+                    continue;
+                }
+                try { Directory.Move(staged, target); }
+                catch
+                {
+                    Directory.Move(previous, target);
+                    throw;
+                }
+                return "已更新到 " + version + "，下次启动时生效。";
+            }
+        }
+
+        private static bool IsTemporarilyLocked(Exception error)
+        {
+            int code = error.HResult & 0xffff;
+            return code == 5 || code == 32 || code == 33;
         }
 
         private static void ValidatePath(string relative)
