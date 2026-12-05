@@ -355,7 +355,8 @@ public:
     Q_INVOKABLE void setSpectatePeers(const QStringList& peers);
     Q_INVOKABLE void shareGameWindow(const QString& window);
     Q_INVOKABLE void roomChime();
-    Q_INVOKABLE bool launchTestUpdater(bool checkOnly = false);
+    Q_INVOKABLE void checkTestUpdate();
+    Q_INVOKABLE bool launchTestUpdater();
     Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
     Q_INVOKABLE void setEmbeddedFrames(const QString& key);
@@ -554,10 +555,12 @@ Q_SIGNALS:
     void recordedChanged();
     void memberDeparted(const QString& peerId, const QString& name);
     void gameSoundChanged();
+    void testUpdateChecked(const QString& result);
 
 private:
     struct Pictures;
     struct Cameras;
+    QString prepareTestUpdater();
 
     void set_state(State state);
     /// The people's home node told whether this side is in a room.
