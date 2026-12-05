@@ -52,6 +52,7 @@ namespace BazaarSpectate.Installer
                     catch (System.Threading.AbandonedMutexException) { }
                     try
                     {
+                        if (!checkOnly) RecoverInterruptedReplace(target);
                         string current = ReadVersion(target);
                         string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
                         string source = automated ? args[1] : fromGame
@@ -247,9 +248,7 @@ namespace BazaarSpectate.Installer
             string work = Path.Combine(AppDomain.CurrentDomain.BaseDirectory,
                 ".su-" + Path.GetRandomFileName());
             string staged = Path.Combine(work, "next");
-            string previous = Path.Combine(work, "previous");
             Directory.CreateDirectory(staged);
-            bool committed = false;
             try
             {
                 Report("正在下载并校验 " + version + "…");
@@ -269,13 +268,11 @@ namespace BazaarSpectate.Installer
                 }
                 if (File.ReadAllText(Path.Combine(staged, VersionFile)).Trim() != version)
                     throw new IOException("版本文件与清单不一致。");
-                string result = ApplyStagedUpdate(target, staged, previous, version, offered, current, automated);
-                committed = true;
-                return result;
+                return ApplyStagedUpdate(target, staged, version, offered, current, automated);
             }
             finally
             {
-                if ((committed || !Directory.Exists(previous)) && Directory.Exists(work))
+                if (Directory.Exists(work))
                 {
                     try { Directory.Delete(work, true); }
                     catch (IOException) { }
@@ -284,7 +281,7 @@ namespace BazaarSpectate.Installer
             }
         }
 
-        private static string ApplyStagedUpdate(string target, string staged, string previous,
+        private static string ApplyStagedUpdate(string target, string staged,
             string version, Version offered, string current, bool automated)
         {
             // Source paths have already been resolved. Release any inherited working-directory lock before moving the plugin.
@@ -298,6 +295,7 @@ namespace BazaarSpectate.Installer
                     while (InUse(target)) System.Threading.Thread.Sleep(250);
                 }
 
+                RecoverInterruptedReplace(target);
                 string installedVersion = ReadVersion(target);
                 if (installedVersion != null)
                 {
@@ -308,8 +306,8 @@ namespace BazaarSpectate.Installer
                 }
 
                 Report("正在安装 " + version + "…");
-                try { Replace(target, staged, previous); }
-                catch (Exception error) when (attempt < 8 && !Directory.Exists(previous) && IsTemporarilyLocked(error))
+                try { Replace(target, staged); }
+                catch (Exception error) when (attempt < 8 && Directory.Exists(target) && Directory.Exists(staged) && IsTemporarilyLocked(error))
                 {
                     System.Threading.Thread.Sleep(250);
                     continue;

@@ -49,7 +49,6 @@ namespace BazaarSpectate.Installer
             string loader = Path.Combine(game, "BepInEx");
             string target = Path.Combine(loader, "plugins", "BazzarSpectate");
             string manifest = Path.Combine(package, "package-manifest.txt");
-            if (!File.Exists(manifest)) throw new IOException("请先完整解压安装包。");
 
             using (var operation = new Mutex(false, PluginInstall.UpdateMutex))
             {
@@ -59,13 +58,13 @@ namespace BazaarSpectate.Installer
                 }
                 catch (AbandonedMutexException) { }
 
-                if (PluginInstall.InUse(target)) throw new IOException("请先关闭《The Bazaar》和观战，再运行安装程序。");
                 string work = Path.Combine(game, ".sp-" + Path.GetRandomFileName());
                 string staged = Path.Combine(work, "next");
-                string previous = Path.Combine(work, "previous");
-                bool committed = false;
                 try
                 {
+                    if (PluginInstall.InUse(target)) throw new IOException("请先关闭《The Bazaar》和观战，再运行安装程序。");
+                    PluginInstall.RecoverInterruptedReplace(target);
+                    if (!File.Exists(manifest)) throw new IOException("请先完整解压安装包。");
                     using (var reader = File.OpenText(manifest))
                     {
                         string version = reader.ReadLine();
@@ -83,17 +82,15 @@ namespace BazaarSpectate.Installer
                     string updater = Path.Combine(loader, PluginInstall.UpdaterFile);
                     string nextUpdater = Path.Combine(work, PluginInstall.UpdaterFile);
                     File.Copy(Path.Combine(staged, "media", PluginInstall.UpdaterFile), nextUpdater);
-                    PluginInstall.Replace(target, staged, previous, () =>
+                    PluginInstall.Replace(target, staged, () =>
                     {
                         if (File.Exists(updater)) File.Replace(nextUpdater, updater, null);
                         else File.Move(nextUpdater, updater);
                     });
-                    committed = true;
                 }
                 finally
                 {
-                    // Retain the previous copy if a second I/O failure interrupted rollback.
-                    if ((committed || !Directory.Exists(previous)) && Directory.Exists(work))
+                    if (Directory.Exists(work))
                     {
                         try { Directory.Delete(work, true); }
                         catch (IOException) { }

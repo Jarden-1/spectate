@@ -89,6 +89,21 @@ internal static class FakeGame
         }
     }
 
+    # Reconstruct the first rename of an interrupted install, then retry with an invalid package.
+    # Recovery must happen before the next candidate is validated.
+    $recovery = Join-Path $loader 'BazzarSpectate.previous'
+    [IO.Directory]::Move($installed, $recovery)
+    $manifestPath = Join-Path $package 'package-manifest.txt'
+    $savedManifest = Join-Path $fixture 'saved-package-manifest.txt'
+    [IO.File]::Move($manifestPath, $savedManifest)
+    try {
+        Invoke-Checked $installer @('--install-game', ('"' + $game + '"')) 1
+        Assert-Installed $initial
+        if (Test-Path -LiteralPath $recovery) { throw 'Installer did not consume the recovery copy' }
+    } finally {
+        [IO.File]::Move($savedManifest, $manifestPath)
+    }
+
     $channel = Join-Path $fixture 'channel'
     $objects = Join-Path $channel 'objects'
     New-Item -ItemType Directory -Path $objects -Force | Out-Null
@@ -111,8 +126,19 @@ internal static class FakeGame
     }
 
     Set-Content -LiteralPath "$objects/$versionHash" -Value 'corrupt update' -Encoding utf8
+    [IO.Directory]::Move($installed, $recovery)
     Invoke-Checked $updater @('--apply-source', ('"' + $channel + '"')) 1
     Assert-Installed $initial
+    if (Test-Path -LiteralPath $recovery) { throw 'Updater did not consume the recovery copy' }
+
+    # Older updaters kept their rollback copy inside a random staging directory.
+    $legacyWork = Join-Path $loader ('.su-' + [IO.Path]::GetRandomFileName())
+    New-Item -ItemType Directory -Path $legacyWork | Out-Null
+    $legacyBackup = Join-Path $legacyWork 'previous'
+    [IO.Directory]::Move($installed, $legacyBackup)
+    Invoke-Checked $updater @('--apply-source', ('"' + $channel + '"')) 1
+    Assert-Installed $initial
+    if (Test-Path -LiteralPath $legacyBackup) { throw 'Updater did not recover the legacy staging copy' }
     Copy-Item -LiteralPath $versionFile -Destination "$objects/$versionHash" -Force
 
     $stop = Join-Path $fixture 'close-game.txt'
@@ -135,7 +161,7 @@ internal static class FakeGame
 
     Invoke-Checked $installer @('--install-game', ('"' + $game + '"')) 1
     Assert-Installed $next
-    Write-Output "Install, update discovery, corrupt update rejection, apply on close, and downgrade rejection passed ($initial → $next)."
+    Write-Output "Install, interrupted install/update recovery, update discovery, corrupt update rejection, apply on close, and downgrade rejection passed ($initial → $next)."
 } finally {
     foreach ($process in @($actor, $worker)) {
         if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }

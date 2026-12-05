@@ -133,10 +133,61 @@ namespace BazaarSpectate.Installer
             return false;
         }
 
-        internal static void Replace(string target, string staged, string previous, Action commit = null)
+        private static string LoaderDirectory(string target) =>
+            Path.GetDirectoryName(Path.GetDirectoryName(target));
+
+        // Store the rollback copy outside BepInEx's plugin search path and the disposable staging directory.
+        private static string RecoveryPath(string target) =>
+            Path.Combine(LoaderDirectory(target), "BazzarSpectate.previous");
+
+        internal static void RecoverInterruptedReplace(string target)
         {
+            if (Directory.Exists(target)) return;
+
+            string backup = RecoveryPath(target);
+            if (!Directory.Exists(backup))
+            {
+                string loader = LoaderDirectory(target);
+                backup = FindLegacyBackup(Path.GetDirectoryName(loader), ".sp-");
+                string updaterBackup = FindLegacyBackup(loader, ".su-");
+                if (backup != null && updaterBackup != null)
+                    throw new IOException("找到多个中断的观战安装，请先确认需恢复的版本。");
+                backup = backup ?? updaterBackup;
+                if (backup == null) return;
+            }
+            if (InUse(target)) throw new IOException("请先关闭《The Bazaar》和观战，再恢复中断的安装。");
+            Directory.Move(backup, target);
+        }
+
+        private static string FindLegacyBackup(string directory, string prefix)
+        {
+            if (!Directory.Exists(directory)) return null;
+
+            string found = null;
+            foreach (string work in Directory.EnumerateDirectories(directory, prefix + "*"))
+            {
+                if (!Regex.IsMatch(Path.GetFileName(work), @"\A" + Regex.Escape(prefix) + @"[a-z0-9]{8}\.[a-z0-9]{3}\z") ||
+                    (File.GetAttributes(work) & FileAttributes.ReparsePoint) != 0) continue;
+                string backup = Path.Combine(work, "previous");
+                if (!Directory.Exists(backup) || (File.GetAttributes(backup) & FileAttributes.ReparsePoint) != 0 ||
+                    !File.Exists(Path.Combine(backup, "BazzarSpectate.dll")) ||
+                    !TryParseVersion(ReadVersionFile(backup), out _)) continue;
+                if (found != null) throw new IOException("找到多个中断的观战安装，请先确认需恢复的版本。");
+                found = backup;
+            }
+            return found;
+        }
+
+        internal static void Replace(string target, string staged, Action commit = null)
+        {
+            string backup = RecoveryPath(target);
             bool hadPrevious = Directory.Exists(target);
-            if (hadPrevious) Directory.Move(target, previous);
+            if (Directory.Exists(backup))
+            {
+                if (!hadPrevious) throw new IOException("请先恢复中断的观战安装。");
+                Directory.Move(backup, Path.Combine(Path.GetDirectoryName(staged), "retired"));
+            }
+            if (hadPrevious) Directory.Move(target, backup);
             bool moved = false;
             try
             {
@@ -147,9 +198,15 @@ namespace BazaarSpectate.Installer
             catch
             {
                 if (moved) Directory.Move(target, staged);
-                if (hadPrevious) Directory.Move(previous, target);
+                if (hadPrevious) Directory.Move(backup, target);
                 throw;
             }
+
+            // The active directory is complete. If retiring the backup fails, the next replacement can retry.
+            if (hadPrevious)
+                try { Directory.Move(backup, Path.Combine(Path.GetDirectoryName(staged), "completed-backup")); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
         }
     }
 }
