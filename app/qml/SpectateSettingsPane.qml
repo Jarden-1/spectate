@@ -76,6 +76,19 @@ Flickable {
         id: settingsContent
         width: Math.max(0, parent.width - settingsScrollbar.width - 10)
         spacing: 6
+        SettingsHeading { text: "声音" }
+        VolumeRow {
+            label: "房间人声音量"
+            maximum: call.maxVolume
+            level: call.roomVoiceVolume
+            onMoved: level => preferences.roomVoiceVolume = level
+        }
+        VolumeRow {
+            label: "游戏播放音量"
+            maximum: settings.maxGameVolume
+            level: call.shareVolume
+            onMoved: level => call.shareVolume = level
+        }
         SettingsHeading { text: "个人与设备" }
         GridLayout {
             Layout.fillWidth: true
@@ -149,32 +162,6 @@ Flickable {
             onClicked: call.listDevices()
         }
         SettingsHeading { text: "观看" }
-        RowLayout {
-            visible: settings.practiceAvailable
-            Layout.fillWidth: true
-            SettingsLabel { text: "单机联调"; Layout.fillWidth: true }
-            Action {
-                text: "新增虚拟观众"
-                enabled: settings.canAddPractice
-                onClicked: settings.requestNewPractice()
-            }
-        }
-        RowLayout {
-            visible: settings.practiceAvailable && settings.practiceChoices.length > 0
-            Layout.fillWidth: true
-            SettingsLabel { text: "观众身份" }
-            Picker {
-                Layout.fillWidth: true
-                Accessible.name: "虚拟观众身份"
-                choices: settings.practiceChoices
-                selected: String(settings.selectedPractice)
-                onChosen: slot => settings.selectPractice(Number(slot))
-            }
-            Action {
-                text: "切换视角"
-                onClicked: settings.showPractice()
-            }
-        }
         Repeater {
             model: ["laser", "enchant"]
             delegate: RowLayout {
@@ -216,64 +203,6 @@ Flickable {
             text: "悬停查看物品说明"
             checked: preferences.inspectCards
             onToggled: next => preferences.inspectCards = next
-        }
-        RowLayout {
-            Layout.fillWidth: true
-            SettingsLabel { text: "游戏播放音量" }
-            Slider {
-                id: settingsVolume
-                Layout.fillWidth: true
-                from: 0
-                to: settings.maxGameVolume
-                stepSize: 0.05
-                value: call.shareVolume
-                onMoved: call.shareVolume = value
-                Accessible.name: "游戏播放音量"
-                implicitHeight: 34
-                background: Plate {
-                    x: settingsVolume.leftPadding
-                    y: (settingsVolume.height - height) / 2
-                    width: settingsVolume.availableWidth
-                    height: 10
-                    corner: 4
-                    lit: settingsVolume.visualFocus
-                    faceLight: "#38261b"
-                    faceDark: "#241a14"
-                    Rectangle {
-                        anchors.verticalCenter: parent.verticalCenter
-                        x: 3
-                        width: Math.max(0, (parent.width - 6) * settingsVolume.visualPosition)
-                        height: 4
-                        radius: 1
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: "#ffc06d" }
-                            GradientStop { position: 1; color: "#b96728" }
-                        }
-                    }
-                }
-                handle: Rectangle {
-                    x: settingsVolume.leftPadding + settingsVolume.visualPosition * (settingsVolume.availableWidth - width)
-                    y: (settingsVolume.height - height) / 2
-                    width: 21
-                    height: 21
-                    radius: width / 2
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: settingsVolume.hovered ? "#ffe9a6" : "#e4b366" }
-                        GradientStop { position: 1; color: "#935720" }
-                    }
-                    border.color: settingsVolume.visualFocus ? "#fff1b9" : "#67391d"
-                    Rectangle {
-                        anchors.fill: parent
-                        anchors.margins: 3
-                        radius: width / 2
-                        gradient: Gradient {
-                            GradientStop { position: 0; color: settingsVolume.pressed ? "#93daef" : "#559fcb" }
-                            GradientStop { position: 1; color: "#234b66" }
-                        }
-                    }
-                }
-            }
-            Label { text: Math.round(call.shareVolume * 100) + "%"; color: settings.settingsInk }
         }
         SettingsCheck {
             text: "观看时显示播放帧率"
@@ -381,6 +310,33 @@ Flickable {
             wrapMode: Text.Wrap
             text: settings.updateMessage
         }
+        SettingsHeading { visible: settings.practiceAvailable; text: "本机测试" }
+        RowLayout {
+            visible: settings.practiceAvailable
+            Layout.fillWidth: true
+            SettingsLabel { text: "单机联调"; Layout.fillWidth: true }
+            Action {
+                text: "新增虚拟观众"
+                enabled: settings.canAddPractice
+                onClicked: settings.requestNewPractice()
+            }
+        }
+        RowLayout {
+            visible: settings.practiceAvailable && settings.practiceChoices.length > 0
+            Layout.fillWidth: true
+            SettingsLabel { text: "观众身份" }
+            Picker {
+                Layout.fillWidth: true
+                Accessible.name: "虚拟观众身份"
+                choices: settings.practiceChoices
+                selected: String(settings.selectedPractice)
+                onChosen: slot => settings.selectPractice(Number(slot))
+            }
+            Action {
+                text: "切换视角"
+                onClicked: settings.showPractice()
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             Layout.topMargin: 9
@@ -413,6 +369,75 @@ Flickable {
             destructive: true
             text: "卸载插件"
             onClicked: settings.requestUninstall()
+        }
+    }
+
+    component VolumeRow: RowLayout {
+        id: volumeRow
+        required property string label
+        required property real maximum
+        required property real level
+        signal moved(real level)
+        Layout.fillWidth: true
+        FieldLabel { text: volumeRow.label }
+        Slider {
+            id: settingsVolume
+            Layout.fillWidth: true
+            from: 0
+            to: volumeRow.maximum
+            stepSize: 0.05
+            value: volumeRow.level
+            onMoved: volumeRow.moved(value)
+            Accessible.name: volumeRow.label
+            implicitHeight: 34
+            background: Plate {
+                x: settingsVolume.leftPadding
+                y: (settingsVolume.height - height) / 2
+                width: settingsVolume.availableWidth
+                height: 10
+                corner: 4
+                lit: settingsVolume.visualFocus
+                faceLight: "#38261b"
+                faceDark: "#241a14"
+                Rectangle {
+                    anchors.verticalCenter: parent.verticalCenter
+                    x: 3
+                    width: Math.max(0, (parent.width - 6) * settingsVolume.visualPosition)
+                    height: 4
+                    radius: 1
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: "#ffc06d" }
+                        GradientStop { position: 1; color: "#b96728" }
+                    }
+                }
+            }
+            handle: Rectangle {
+                x: settingsVolume.leftPadding + settingsVolume.visualPosition * (settingsVolume.availableWidth - width)
+                y: (settingsVolume.height - height) / 2
+                width: 21
+                height: 21
+                radius: width / 2
+                gradient: Gradient {
+                    GradientStop { position: 0; color: settingsVolume.hovered ? "#ffe9a6" : "#e4b366" }
+                    GradientStop { position: 1; color: "#935720" }
+                }
+                border.color: settingsVolume.visualFocus ? "#fff1b9" : "#67391d"
+                Rectangle {
+                    anchors.fill: parent
+                    anchors.margins: 3
+                    radius: width / 2
+                    gradient: Gradient {
+                        GradientStop { position: 0; color: settingsVolume.pressed ? "#93daef" : "#559fcb" }
+                        GradientStop { position: 1; color: "#234b66" }
+                    }
+                }
+            }
+        }
+        Label {
+            Layout.preferredWidth: 43
+            horizontalAlignment: Text.AlignRight
+            text: Math.round(settingsVolume.value * 100) + "%"
+            color: settings.settingsInk
         }
     }
 

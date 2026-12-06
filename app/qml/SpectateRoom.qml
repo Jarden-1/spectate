@@ -75,7 +75,7 @@ ApplicationWindow {
     property int roomCount: 0
     property real roomLeaseAt: 0
     readonly property int settingsRowSpacing: 10
-    readonly property real maxGameVolume: 2
+    readonly property real maxGameVolume: 1
     readonly property var shareResolutions: [
         { id: "1440", name: "1440p（2K）" }, { id: "1080", name: "1080p" }, { id: "720", name: "720p" }
     ]
@@ -177,6 +177,7 @@ ApplicationWindow {
         property bool textClarity: true
         property bool leaveSound: false
         property bool mirrorSelf: true
+        property real roomVoiceVolume: 1.25
         property bool recordGameSound: true
         property bool recordRoomVoice: true
         property string skippedTestVersion
@@ -194,6 +195,8 @@ ApplicationWindow {
         property bool showRoomMarks: true
         property bool inspectCards: true
     }
+
+    Binding { target: call; property: "roomVoiceVolume"; value: preferences.roomVoiceVolume }
 
     function viewFrame() {
         if (hosting) return call.annotationClock()
@@ -575,6 +578,11 @@ ApplicationWindow {
         case "fps": preferences.showFps = !preferences.showFps; break
         case "textClarity": preferences.textClarity = request.value === "true"; break
         case "gameVolume": call.shareVolume = Number(request.value); break
+        case "roomVoiceVolume": {
+            const volume = Number(request.value)
+            if (Number.isFinite(volume)) preferences.roomVoiceVolume = Math.max(0, Math.min(call.maxVolume, volume))
+            break
+        }
         case "folder": chooseRecordingDirectory(); break
         case "update": checkUpdate(true); break
         case "uninstall": startUninstall(); break
@@ -770,6 +778,7 @@ ApplicationWindow {
                 watching: root.watching,
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
+                roomVoiceVolume: call.roomVoiceVolume,
                 roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
                 laserAvailable: root.laserAvailable, laserActive: root.laserActive,
                 laserKeys: Array.from(root.laserKeyCodes),
@@ -946,10 +955,8 @@ ApplicationWindow {
     function refreshMembers() {
         const active = []
         const available = []
-        let volumePeerPresent = false
         for (let i = 0; i < roster.count; ++i) {
             const person = roster.objectAt(i)
-            if (person?.peerId === membersPanel.volumePeer) volumePeerPresent = true
             if (!person || person.reconnecting)
                 continue
             if (person.speaking)
@@ -957,7 +964,6 @@ ApplicationWindow {
             if (person.camera && person.cameraShown)
                 available.push(person)
         }
-        if (membersPanel.volumePeer && !volumePeerPresent) membersPanel.volumePeer = ""
         speakerNames = active
         const selected = available.find(person => person.peerId === speakerDock.selectedPeer)
         if (speakerDock.selectedPeer && !selected) speakerDock.selectedPeer = ""
@@ -1647,14 +1653,12 @@ ApplicationWindow {
         }
         ColumnLayout {
             id: membersPanel
-            property string volumePeer: ""
             visible: root.joined && !root.collapsed && root.membersVisible
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             spacing: 6
-            onVisibleChanged: if (!visible) volumePeer = ""
             onImplicitHeightChanged: if (visible) root.positionRoom()
 
             RowLayout {
@@ -1686,8 +1690,7 @@ ApplicationWindow {
                 readonly property int rowHeight: 44
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredHeight: Math.min(4, roster.count + 1) * rowHeight +
-                    (membersPanel.volumePeer ? 34 : 0)
+                Layout.preferredHeight: Math.min(4, roster.count + 1) * rowHeight
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: call.members
@@ -1701,7 +1704,7 @@ ApplicationWindow {
                     detail: (root.hosting ? "你 · 房主" : "你 · 观众") +
                         (call.muted ? " · 已静音" : speaking ? " · 正在发言" : "")
                 }
-                delegate: ColumnLayout {
+                delegate: RowLayout {
                     id: memberRow
                     required property string name
                     required property string peer
@@ -1711,78 +1714,39 @@ ApplicationWindow {
                     required property bool muted
                     required property bool camera
                     required property bool cameraShown
-                    required property real volume
-                    readonly property bool volumeOpen: membersPanel.volumePeer === peerId
                     width: Math.max(0, memberList.width - 12)
-                    height: memberList.rowHeight + (volumeOpen ? 34 : 0)
-                    spacing: 0
+                    height: memberList.rowHeight
+                    spacing: 6
 
-                    RowLayout {
+                    RosterIdentity {
                         Layout.fillWidth: true
-                        Layout.preferredHeight: memberList.rowHeight
-                        spacing: 6
-
-                        RosterIdentity {
-                            Layout.fillWidth: true
-                            nickname: memberRow.name || memberRow.peer
-                            speaking: memberRow.speaking && !memberRow.reconnecting
-                            detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
-                                (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
-                                    : memberRow.muted ? " · 已静音" : "")
-                        }
-                        RoomIcon {
-                            compactIcon: true
-                            glyph: "volume-2"
-                            text: "调整 " + (memberRow.name || memberRow.peer) + " 的语音音量"
-                            selected: memberRow.volumeOpen
-                            onClicked: membersPanel.volumePeer = memberRow.volumeOpen ? "" : memberRow.peerId
-                        }
-                        RoomIcon {
-                            visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
-                            compactIcon: true
-                            glyph: "video"
-                            text: "查看 " + (memberRow.name || memberRow.peer) + " 的摄像头"
-                            onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.name || memberRow.peer)
-                        }
-                        RoomIcon {
-                            visible: root.hosting
-                            compactIcon: true
-                            glyph: "ellipsis"
-                            text: "管理 " + (memberRow.name || memberRow.peer)
-                            onClicked: memberActions.open()
-                            Menu {
-                                id: memberActions
-                                x: parent.width - width
-                                y: -height
-                                MenuItem {
-                                    text: "移出房间"
-                                    onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
-                                }
-                            }
-                        }
+                        nickname: memberRow.name || memberRow.peer
+                        speaking: memberRow.speaking && !memberRow.reconnecting
+                        detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
+                            (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
+                                : memberRow.muted ? " · 已静音" : "")
                     }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 34
-                        Layout.leftMargin: 10
-                        Layout.rightMargin: 4
-                        visible: memberRow.volumeOpen
-                        Label { text: "语音音量"; color: root.gameGold }
-                        Slider {
-                            id: memberVoiceVolume
-                            Layout.fillWidth: true
-                            from: 0
-                            to: call.maxVolume
-                            stepSize: .05
-                            value: memberRow.volume
-                            onMoved: call.setVolume(memberRow.peerId, value)
-                            Accessible.name: (memberRow.name || memberRow.peer) + " 的语音音量"
-                        }
-                        Label {
-                            Layout.preferredWidth: 44
-                            horizontalAlignment: Text.AlignRight
-                            text: Math.round(memberVoiceVolume.value * 100) + "%"
-                            color: root.gameGold
+                    RoomIcon {
+                        visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
+                        compactIcon: true
+                        glyph: "video"
+                        text: "查看 " + (memberRow.name || memberRow.peer) + " 的摄像头"
+                        onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.name || memberRow.peer)
+                    }
+                    RoomIcon {
+                        visible: root.hosting
+                        compactIcon: true
+                        glyph: "ellipsis"
+                        text: "管理 " + (memberRow.name || memberRow.peer)
+                        onClicked: memberActions.open()
+                        Menu {
+                            id: memberActions
+                            x: parent.width - width
+                            y: -height
+                            MenuItem {
+                                text: "移出房间"
+                                onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
+                            }
                         }
                     }
                 }

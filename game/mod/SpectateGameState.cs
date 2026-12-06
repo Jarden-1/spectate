@@ -17,7 +17,7 @@ namespace BazaarSpectate
         public string status = "", name = "", version = "", micId = "", speakerId = "", cameraId = "";
         public string recordingFolder = "", recorded = "", recordFileType = "mp4", recordResolution = "1080";
         public string sharingResolution = "1440";
-        public float volume = 1, maxGameVolume = 2;
+        public float volume = 1, maxGameVolume = 1, roomVoiceVolume = 1.25f;
         public SpectateDevice[] recordResolutions = new SpectateDevice[0], recordFormats = new SpectateDevice[0];
         public SpectateDevice[] shareResolutions = new SpectateDevice[0];
         public int deviceFailures;

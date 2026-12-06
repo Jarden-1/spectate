@@ -484,8 +484,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     if (!native_art_path.isEmpty()) {
         const auto path = QDir(native_art_path).filePath(QStringLiteral("game-cursor.png"));
         pointer.loadLocalCursor(path);
-        QObject::connect(&native_art_watcher, &QFileSystemWatcher::directoryChanged, &native_art_watcher,
-                         [&pointer, path] { pointer.loadLocalCursor(path); });
+        QObject::connect(&native_art_watcher, &QFileSystemWatcher::directoryChanged,
+                         &native_art_watcher, [&pointer, path] { pointer.loadLocalCursor(path); });
     }
 #endif
     qApp->installNativeEventFilter(&pointer);

@@ -428,6 +428,8 @@ public:
     /// the voices — as set_volume() takes it; whoever is watched, for as long
     /// as the call lasts.
     void set_share_volume(float volume);
+    /// Set the default gain for existing and future voice streams without overrides.
+    void set_voice_volume(float volume);
     float share_volume() const;
 
     /// The pictures and the sound with them, of the one watched.
@@ -579,6 +581,7 @@ private:
     Playing<AudioPlayer> sound_;
     std::map<PeerId, Member> members_;
     std::map<PeerId, float> volumes_;  ///< the voices with a non-default gain
+    float voice_volume_ = config_.playback.voice_volume;
     float share_volume_ = 1.0f;
     Playing<DataPlayer> feed_;
     std::unique_ptr<DataPlayer> ended_feed_;  ///< writing out what it held

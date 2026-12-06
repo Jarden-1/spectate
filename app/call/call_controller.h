@@ -169,6 +169,8 @@ class CallController : public QObject {
     /// How loud the sound of the share watched plays, beside the voices: from
     /// 0 through 1, as it comes, to maxVolume; whoever's it is.
     Q_PROPERTY(double shareVolume READ shareVolume WRITE setShareVolume NOTIFY shareVolumeChanged)
+    Q_PROPERTY(double roomVoiceVolume READ roomVoiceVolume WRITE setRoomVoiceVolume NOTIFY
+                   roomVoiceVolumeChanged)
     /// This side's voice on the microphone.
     Q_PROPERTY(bool speaking READ speaking NOTIFY speakingChanged)
     Q_PROPERTY(float microphoneLevel READ microphoneLevel NOTIFY microphoneLevelChanged)
@@ -473,6 +475,8 @@ public:
     void setDeafened(bool deafened);
     double shareVolume() const { return share_volume_; }
     void setShareVolume(double volume);
+    double roomVoiceVolume() const { return room_voice_volume_; }
+    void setRoomVoiceVolume(double volume);
     bool speaking() const { return speaking_; }
     float microphoneLevel() const { return microphone_level_; }
     QVariantList microphoneDevices() const { return listed_[Microphone]; }
@@ -527,6 +531,7 @@ Q_SIGNALS:
     void mutedChanged();
     void deafenedChanged();
     void shareVolumeChanged();
+    void roomVoiceVolumeChanged();
     void speakingChanged();
     void microphoneLevelChanged();
     void devicesChanged();
@@ -721,6 +726,7 @@ private:
     bool muted_ = false;
     bool deafened_ = false;
     double share_volume_ = 1.0;
+    double room_voice_volume_ = 1.25;
     bool speaking_ = false;
     float microphone_level_ = 0.0f;
     bool heard_ = false;  ///< the microphone allowed in this room

@@ -470,7 +470,7 @@ void CallController::start(CallConfig config, State state) {
         };
     };
     config.playback.sound = speaker_.get();
-    config.playback.voice_volume = static_cast<float>(hearing_volume({}));
+    config.playback.voice_volume = static_cast<float>(game_companion_ ? room_voice_volume_ : 1.0);
     if (game_companion_) config.playback.voice_min_delay = std::chrono::milliseconds(40);
     Result<std::unique_ptr<Call>> started = Call::start(std::move(config), handlers(generation));
     if (!started) {
@@ -485,8 +485,10 @@ void CallController::start(CallConfig config, State state) {
     };
     LOG_INFO("app", "microphone " << named(Microphone) << ", speaker " << named(Speaker)
                                   << ", camera " << named(Camera));
-    for (auto it = hearing_.cbegin(); it != hearing_.cend(); ++it)
-        tell_hearing(it.key(), it.value());
+    if (!game_companion_) {
+        for (auto it = hearing_.cbegin(); it != hearing_.cend(); ++it)
+            tell_hearing(it.key(), it.value());
+    }
     call_->set_share_volume(float(share_volume_));
     // As web links: clickable wherever they are sent (rats_url.h). A
     // group's room is given as the group: its link in place of the room's.
@@ -726,6 +728,14 @@ void CallController::setShareVolume(double volume) {
     if (call_) call_->set_share_volume(float(volume));
 }
 
+void CallController::setRoomVoiceVolume(double volume) {
+    volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;
+    if (volume == room_voice_volume_) return;
+    room_voice_volume_ = volume;
+    if (call_ && game_companion_) call_->set_voice_volume(float(volume));
+    Q_EMIT roomVoiceVolumeChanged();
+}
+
 void CallController::apply_voice() {
     if (voice_) {
         voice_->set_muted(muted_ || deafened_);
@@ -790,10 +800,10 @@ void CallController::update_members() {
             const Presence presence = call_->presence(peer).value_or(Presence{});
             const std::optional<IdentityCard> card = call_->identity(peer);
             const QString key = hearing_key(peer);
-            const Hearing hearing = hearing_.value(key);
+            const Hearing hearing = game_companion_ ? Hearing{} : hearing_.value(key);
             // How a person is heard follows them to whichever device they are on.
             if (const auto told = told_hearing_.find(peer);
-                told == told_hearing_.end() || told->second != hearing) {
+                !game_companion_ && (told == told_hearing_.end() || told->second != hearing)) {
                 call_->set_volume(peer, hearing.muted ? 0.0f : float(hearing_volume(hearing)));
                 told_hearing_[peer] = hearing;
             }
@@ -1063,7 +1073,7 @@ QString CallController::hearing_key(const PeerId& peer) const {
 }
 
 double CallController::hearing_volume(const Hearing& hearing) const {
-    return hearing.volume.value_or(game_companion_ ? 1.25 : 1.0);
+    return game_companion_ ? room_voice_volume_ : hearing.volume.value_or(1.0);
 }
 
 void CallController::setVolume(const QString& id, double volume) {
@@ -1136,7 +1146,7 @@ void CallController::load_hearing() {
 
 void CallController::hear(const QString& id, Hearing hearing) {
     const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
-    if (!peer || hearing == hearing_.value(id)) return;
+    if (game_companion_ || !peer || hearing == hearing_.value(id)) return;
     const bool as_they_come = hearing == Hearing{};
     if (as_they_come) {
         hearing_.remove(id);

@@ -791,6 +791,32 @@ TEST_F(CallTest, EachVoicePlaysAsLoudAsThisSideSets) {
     EXPECT_EQ(host->volume(host->id()), 1.0f) << "anyone else's as it comes";
 }
 
+TEST_F(CallTest, DefaultVoiceGainAppliesToExistingAndFutureVoiceStreams) {
+    Side host;
+    host.start(config(), false, false);
+    Side ann;
+    ann.start(config(RatsUrl{host.address()}), false, false);
+    ann.publish_voice();
+    ASSERT_TRUE(wait_for([&] { return host.heard_from(ann->id()) >= 25; }));
+    EXPECT_GT(host.loudest(), 0.35f);
+
+    host->set_voice_volume(0.0f);
+    EXPECT_EQ(host.loudest(), 0.0f) << "existing voice";
+
+    Side bob;
+    bob.start(config(RatsUrl{host.address()}), false, false);
+    bob.publish_voice();
+    ASSERT_TRUE(wait_for([&] { return host.heard_from(bob->id()) >= 25; }));
+    EXPECT_EQ(host.loudest(), 0.0f) << "new voice";
+
+    host->set_volume(ann->id(), 0.25f);
+    host->set_voice_volume(1.25f);
+    EXPECT_FLOAT_EQ(host->volume(ann->id()), 0.25f) << "Ratcast member override";
+    EXPECT_FLOAT_EQ(host->volume(bob->id()), 1.25f);
+    EXPECT_GT(host.loudest(), 0.35f);
+    EXPECT_FLOAT_EQ(host->share_volume(), 1.0f);
+}
+
 TEST_F(CallTest, TheSoundWatchedPlaysAsLoudAsThisSideSetsApartFromTheVoices) {
     Side host;
     host.start(config(), false, false);

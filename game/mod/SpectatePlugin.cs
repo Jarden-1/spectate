@@ -53,6 +53,7 @@ namespace BazaarSpectate
         private bool sampledHosting;
         private Vector2 settingsScroll;
         private float requestedVolume = -1, volumeSentAt;
+        private float requestedVoiceVolume = -1, voiceVolumeSentAt;
         private GUIStyle heading, button, primaryButton, panel, body, inputStyle, textButton, slider, thumb, errorText;
         private GUIStyle uninstallButton;
         private GUIStyle rowLabel, sectionLabel, deviceButton, pickerOption, selectedPickerOption, videoLabel, headerButton;
@@ -560,8 +561,45 @@ namespace BazaarSpectate
             Send("join", code);
         }
 
+        private void DrawPlaybackVolume(string label, string command, float level, float maxVolume,
+            ref float requestedVolume, ref float volumeSentAt)
+        {
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(label, rowLabel, GUILayout.Width(125), GUILayout.Height(30));
+            if (requestedVolume >= 0 && (Mathf.Abs(level - requestedVolume) < .012f ||
+                    Time.unscaledTime > volumeSentAt + 1)) requestedVolume = -1;
+            float shown = requestedVolume < 0 ? Mathf.Clamp(level, 0, maxVolume) : requestedVolume;
+            var track = GUILayoutUtility.GetRect(90, 30, GUILayout.ExpandWidth(true));
+            float requested = GUI.HorizontalSlider(track, shown, 0, maxVolume, slider, thumb);
+            if (Event.current.type == EventType.Repaint)
+            {
+                const float diameter = 16;
+                GUI.DrawTexture(new Rect(track.x + 2, track.center.y - 2, track.width - 4, 4), rail);
+                GUI.DrawTexture(new Rect(track.x + (track.width - diameter) * (shown / maxVolume),
+                    track.center.y - diameter / 2, diameter, diameter), knob);
+            }
+            if (Mathf.Abs(requested - shown) > .001f)
+            {
+                float snapped = Mathf.Round(requested * 20) / 20;
+                if (Mathf.Abs(snapped - shown) > .001f)
+                {
+                    requestedVolume = snapped;
+                    volumeSentAt = Time.unscaledTime;
+                    Send(command, snapped.ToString(CultureInfo.InvariantCulture));
+                }
+            }
+            GUILayout.Label(Mathf.RoundToInt(shown * 100) + "%", rowLabel, GUILayout.Width(50), GUILayout.Height(30));
+            GUILayout.EndHorizontal();
+        }
+
         private void DrawSettings()
         {
+            GUILayout.Label("声音", sectionLabel);
+            DrawPlaybackVolume("房间人声音量", "roomVoiceVolume", state.roomVoiceVolume, 2f,
+                ref requestedVoiceVolume, ref voiceVolumeSentAt);
+            DrawPlaybackVolume("游戏播放音量", "gameVolume", state.volume,
+                state.maxGameVolume > 0 ? state.maxGameVolume : 1f, ref requestedVolume, ref volumeSentAt);
+            GUILayout.Space(8);
             GUILayout.Label("个人与设备", sectionLabel);
             GUILayout.BeginHorizontal();
             GUILayout.Label("你的昵称", rowLabel, GUILayout.Width(125), GUILayout.Height(36));
@@ -580,33 +618,6 @@ namespace BazaarSpectate
             DeviceRow("摄像头", state.cameras, state.cameraId, "cameraDevice");
             GUILayout.Space(8);
             GUILayout.Label("观看", sectionLabel);
-            GUILayout.BeginHorizontal();
-            GUILayout.Label("游戏播放音量", rowLabel, GUILayout.Width(125), GUILayout.Height(30));
-            if (requestedVolume >= 0 && (Mathf.Abs(state.volume - requestedVolume) < .012f ||
-                    Time.unscaledTime > volumeSentAt + 1)) requestedVolume = -1;
-            float maxVolume = state.maxGameVolume > 0 ? state.maxGameVolume : 2f;
-            float shown = requestedVolume < 0 ? Mathf.Clamp(state.volume, 0, maxVolume) : requestedVolume;
-            var track = GUILayoutUtility.GetRect(90, 30, GUILayout.ExpandWidth(true));
-            float requested = GUI.HorizontalSlider(track, shown, 0, maxVolume, slider, thumb);
-            if (Event.current.type == EventType.Repaint)
-            {
-                const float diameter = 16;
-                GUI.DrawTexture(new Rect(track.x + 2, track.center.y - 2, track.width - 4, 4), rail);
-                GUI.DrawTexture(new Rect(track.x + (track.width - diameter) * (shown / maxVolume),
-                    track.center.y - diameter / 2, diameter, diameter), knob);
-            }
-            if (Mathf.Abs(requested - shown) > .001f)
-            {
-                float snapped = Mathf.Round(requested * 20) / 20;
-                if (Mathf.Abs(snapped - shown) > .001f)
-                {
-                    requestedVolume = snapped;
-                    volumeSentAt = Time.unscaledTime;
-                    Send("gameVolume", snapped.ToString(CultureInfo.InvariantCulture));
-                }
-            }
-            GUILayout.Label(Mathf.RoundToInt(shown * 100) + "%", rowLabel, GUILayout.Width(50), GUILayout.Height(30));
-            GUILayout.EndHorizontal();
             SettingSwitch("显示播放帧率", state.showFps, "fps");
             SettingSwitch("镜像本地摄像头", state.mirror, "mirror");
             GUILayout.Space(8);
