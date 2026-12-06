@@ -14,6 +14,8 @@ Popup {
     readonly property var items: lineup.filter(entry => entry && !entry.skill)
     readonly property var skills: lineup.filter(entry => entry?.skill)
     readonly property int slots: items.reduce((sum, item) => sum + cardSpan(item), 0)
+    readonly property real layoutScale: Math.max(1, width / 825)
+    readonly property real skillSize: Math.round(54 * layoutScale)
     readonly property var tierColors: ["#db9467", "#c6d2e7", "#ffe079", "#95e8fa", "#ff9e62"]
     readonly property var rewards: [
         { label: "金币", value: Number(encounter?.gold || 0), icon: monsterBoard.cardArt["stat-coins"] ? "stat-coins" : "coins" },
@@ -32,7 +34,7 @@ Popup {
         return typeof id === "string" && /^[a-f0-9]{32}$/.test(id) ? monsterBoard.cardArt["card/" + id + "/background"] || "" : ""
     }
     anchors.centerIn: Overlay.overlay
-    width: Math.max(0, Math.min(825, surface.width - 26))
+    width: Math.max(0, Math.min(surface.width - 26, 1440, Math.max(825, surface.width * .76)))
     height: Math.max(0, Math.min(surface.height - 26, boardContents.implicitHeight + topPadding + bottomPadding))
     padding: 18
     focus: true
@@ -71,7 +73,8 @@ Popup {
                 Rectangle {
                     Layout.fillWidth: true
                     Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .55 : encounterHeader.width
-                    Layout.preferredHeight: Math.min(298, width * (encounterHeader.columns === 2 ? .77 : .55))
+                    Layout.preferredHeight: Math.min(298 * monsterBoard.layoutScale, surface.height * .52,
+                        width * (encounterHeader.columns === 2 ? .77 : .55))
                     radius: 9
                     border.color: "#e1b268"
                     gradient: Gradient {
@@ -108,7 +111,7 @@ Popup {
                             text: monsterBoard.encounter?.name ?? ""
                             textFormat: Text.PlainText
                             color: "#ffdfae"
-                            font.pixelSize: 24
+                            font.pixelSize: Math.round(24 * monsterBoard.layoutScale)
                             font.bold: true
                             wrapMode: Text.Wrap
                         }
@@ -222,7 +225,8 @@ Popup {
                         Layout.fillWidth: true
                         Layout.preferredHeight: skillRows.implicitHeight
                         visible: monsterBoard.skills.length > 0
-                        readonly property int perRow: Math.max(1, Math.floor((width + skillRows.spacing) / (54 + skillRows.spacing)))
+                        readonly property int perRow: Math.max(1, Math.floor(
+                            (width + skillRows.spacing) / (monsterBoard.skillSize + skillRows.spacing)))
                         Column {
                             id: skillRows
                             width: parent.width
@@ -238,7 +242,7 @@ Popup {
                                     spacing: skillRows.spacing
                                     Repeater {
                                         model: monsterBoard.skills.slice(skillRow.first, skillRow.first + skillTiles.perRow)
-                                        delegate: MonsterTile { width: 54; height: 54 }
+                                        delegate: MonsterTile { width: monsterBoard.skillSize; height: width }
                                     }
                                 }
                             }
@@ -249,7 +253,9 @@ Popup {
             Flickable {
                 id: itemStrip
                 Layout.fillWidth: true
-                Layout.preferredHeight: Math.max(92, Math.min(156, width * .25)) + (interactive ? 7 : 0)
+                readonly property real cardHeight: Math.max(92,
+                    Math.min(156 * monsterBoard.layoutScale, width * .25, surface.height * .26))
+                Layout.preferredHeight: cardHeight + (interactive ? 7 : 0)
                 visible: monsterBoard.items.length > 0
                 contentWidth: itemTiles.width
                 contentHeight: itemTiles.height
@@ -260,14 +266,14 @@ Popup {
                 ScrollBar.horizontal: ScrollBar { policy: itemStrip.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                 Row {
                     id: itemTiles
-                    readonly property real slot: Math.max(42, Math.min(itemStrip.height / 2,
+                    readonly property real slot: Math.max(42, Math.min(itemStrip.cardHeight / 2,
                         (itemStrip.width - Math.max(0, monsterBoard.items.length - 1) * spacing) / Math.max(1, monsterBoard.slots)))
                     spacing: 5
                     Repeater {
                         model: monsterBoard.items
                         delegate: MonsterTile {
                             width: itemTiles.slot * monsterBoard.cardSpan(modelData)
-                            height: itemStrip.height - (itemStrip.interactive ? 7 : 0)
+                            height: itemStrip.cardHeight
                         }
                     }
                 }

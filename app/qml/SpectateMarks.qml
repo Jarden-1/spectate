@@ -54,6 +54,7 @@ Item {
         pollRequest.cancel()
         pollDelay.stop()
         ready = false
+        localColor = 0
         guestsEnabled = true
         cursor = 0
         pending = []

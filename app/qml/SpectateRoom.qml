@@ -128,7 +128,8 @@ ApplicationWindow {
     readonly property bool videoFrameAvailable: picture.pictureSize.width > 0
     readonly property bool viewerVisible: watching && viewerProtected && gameFocused &&
         (!practiceMode || practiceShown)
-    readonly property bool viewerPointerInside: viewerVisible && pictureHover.hovered && !laserActive
+    readonly property bool viewerPointerInside: viewerVisible && pictureHover.hovered &&
+        !laserActive && !pictureMarks.monsterBoardOpen
     readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
         (!hosting || annotationProtected) &&
         (hosting ? call.sharing : viewerVisible && roomMarks.guestsEnabled && viewFrame() > 0)
@@ -908,8 +909,10 @@ ApplicationWindow {
     function refreshMembers() {
         const active = []
         const available = []
+        let volumePeerPresent = false
         for (let i = 0; i < roster.count; ++i) {
             const person = roster.objectAt(i)
+            if (person?.peerId === membersPanel.volumePeer) volumePeerPresent = true
             if (!person || person.reconnecting)
                 continue
             if (person.speaking)
@@ -917,6 +920,7 @@ ApplicationWindow {
             if (person.camera && person.cameraShown)
                 available.push(person)
         }
+        if (membersPanel.volumePeer && !volumePeerPresent) membersPanel.volumePeer = ""
         speakerNames = active
         const selected = available.find(person => person.peerId === speakerDock.selectedPeer)
         if (speakerDock.selectedPeer && !selected) speakerDock.selectedPeer = ""
@@ -1612,12 +1616,14 @@ ApplicationWindow {
         }
         ColumnLayout {
             id: membersPanel
+            property string volumePeer: ""
             visible: root.joined && !root.collapsed && root.membersVisible
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: 10
             Layout.rightMargin: 10
             spacing: 6
+            onVisibleChanged: if (!visible) volumePeer = ""
             onImplicitHeightChanged: if (visible) root.positionRoom()
 
             RowLayout {
@@ -1649,7 +1655,8 @@ ApplicationWindow {
                 readonly property int rowHeight: 44
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.preferredHeight: Math.min(4, roster.count + 1) * rowHeight
+                Layout.preferredHeight: Math.min(4, roster.count + 1) * rowHeight +
+                    (membersPanel.volumePeer ? 34 : 0)
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 model: call.members
@@ -1663,7 +1670,7 @@ ApplicationWindow {
                     detail: (root.hosting ? "你 · 房主" : "你 · 观众") +
                         (call.muted ? " · 已静音" : speaking ? " · 正在发言" : "")
                 }
-                delegate: RowLayout {
+                delegate: ColumnLayout {
                     id: memberRow
                     required property string name
                     required property string peer
@@ -1673,39 +1680,78 @@ ApplicationWindow {
                     required property bool muted
                     required property bool camera
                     required property bool cameraShown
+                    required property real volume
+                    readonly property bool volumeOpen: membersPanel.volumePeer === peerId
                     width: Math.max(0, memberList.width - 12)
-                    height: memberList.rowHeight
-                    spacing: 6
+                    height: memberList.rowHeight + (volumeOpen ? 34 : 0)
+                    spacing: 0
 
-                    RosterIdentity {
+                    RowLayout {
                         Layout.fillWidth: true
-                        nickname: memberRow.name || memberRow.peer
-                        speaking: memberRow.speaking && !memberRow.reconnecting
-                        detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
-                            (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
-                                : memberRow.muted ? " · 已静音" : "")
-                    }
-                    RoomIcon {
-                        visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
-                        compactIcon: true
-                        glyph: "video"
-                        text: "查看 " + (memberRow.name || memberRow.peer) + " 的摄像头"
-                        onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.name || memberRow.peer)
-                    }
-                    RoomIcon {
-                        visible: root.hosting
-                        compactIcon: true
-                        glyph: "ellipsis"
-                        text: "管理 " + (memberRow.name || memberRow.peer)
-                        onClicked: memberActions.open()
-                        Menu {
-                            id: memberActions
-                            x: parent.width - width
-                            y: -height
-                            MenuItem {
-                                text: "移出房间"
-                                onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
+                        Layout.preferredHeight: memberList.rowHeight
+                        spacing: 6
+
+                        RosterIdentity {
+                            Layout.fillWidth: true
+                            nickname: memberRow.name || memberRow.peer
+                            speaking: memberRow.speaking && !memberRow.reconnecting
+                            detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
+                                (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
+                                    : memberRow.muted ? " · 已静音" : "")
+                        }
+                        RoomIcon {
+                            compactIcon: true
+                            glyph: "volume-2"
+                            text: "调整 " + (memberRow.name || memberRow.peer) + " 的语音音量"
+                            selected: memberRow.volumeOpen
+                            onClicked: membersPanel.volumePeer = memberRow.volumeOpen ? "" : memberRow.peerId
+                        }
+                        RoomIcon {
+                            visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
+                            compactIcon: true
+                            glyph: "video"
+                            text: "查看 " + (memberRow.name || memberRow.peer) + " 的摄像头"
+                            onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.name || memberRow.peer)
+                        }
+                        RoomIcon {
+                            visible: root.hosting
+                            compactIcon: true
+                            glyph: "ellipsis"
+                            text: "管理 " + (memberRow.name || memberRow.peer)
+                            onClicked: memberActions.open()
+                            Menu {
+                                id: memberActions
+                                x: parent.width - width
+                                y: -height
+                                MenuItem {
+                                    text: "移出房间"
+                                    onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
+                                }
                             }
+                        }
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 34
+                        Layout.leftMargin: 10
+                        Layout.rightMargin: 4
+                        visible: memberRow.volumeOpen
+                        Label { text: "语音音量"; color: root.gameGold }
+                        Slider {
+                            id: memberVoiceVolume
+                            Layout.fillWidth: true
+                            from: 0
+                            to: call.maxVolume
+                            stepSize: .05
+                            value: memberRow.volume
+                            onMoved: call.setVolume(memberRow.peerId, value)
+                            Accessible.name: (memberRow.name || memberRow.peer) + " 的语音音量"
+                        }
+                        Label {
+                            Layout.preferredWidth: 44
+                            horizontalAlignment: Text.AlignRight
+                            text: Math.round(memberVoiceVolume.value * 100) + "%"
+                            color: root.gameGold
                         }
                     }
                 }
@@ -1740,7 +1786,7 @@ ApplicationWindow {
         }
         HoverHandler {
             id: pictureHover
-            enabled: root.viewerVisible && !root.laserActive
+            enabled: root.viewerVisible && !root.laserActive && !pictureMarks.monsterBoardOpen
             cursorShape: Qt.BlankCursor
         }
         SpectateMarkLayer {
@@ -2532,10 +2578,16 @@ ApplicationWindow {
                     color: root.gameGold
                 }
                 Label {
-                    anchors.left: parent.left
+                    readonly property size frame: dockRemote.pictureSize
+                    readonly property real scaleToFit: frame.width > 0 && frame.height > 0
+                        ? Math.min(parent.width / frame.width, parent.height / frame.height) : 0
+                    readonly property real pictureWidth: scaleToFit > 0 ? frame.width * scaleToFit : parent.width
+                    readonly property real pictureHeight: scaleToFit > 0 ? frame.height * scaleToFit : parent.height
+                    anchors.right: parent.right
                     anchors.top: parent.top
-                    anchors.margins: 6
-                    width: Math.min(implicitWidth, parent.width - 12)
+                    anchors.rightMargin: (parent.width - pictureWidth) / 2 + 6
+                    anchors.topMargin: (parent.height - pictureHeight) / 2 + 6
+                    width: Math.max(0, Math.min(implicitWidth, pictureWidth - 12))
                     visible: !speakerDock.showingSelf && !!speakerDock.cameraPeer
                     padding: 4
                     elide: Text.ElideRight

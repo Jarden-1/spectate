@@ -125,6 +125,22 @@ Rectangle {
             verify(grabImage(layer).red(150, 160) < 100)
         }
 
+        function test_guestStrokeUsesTheAssignedColor() {
+            marks.localColor = 1
+            layer.drawing = true
+            compare(layer.laserColor, Qt.color(marks.colors[1]))
+            mousePress(layer, 100, 160)
+            mouseMove(layer, 190, 160)
+            tryVerify(() => {
+                const picture = grabImage(layer)
+                return picture.blue(150, 160) > 220 && picture.blue(150, 160) > picture.red(150, 160)
+            })
+            mouseRelease(layer, 190, 160)
+            tryCompare(layer, "hasLocalTrail", false, 3000)
+            marks.reset()
+            compare(layer.laserColor, Qt.color(marks.colors[0]))
+        }
+
         function test_hoverShowsPrivateCardAndPointer() {
             const card = { id: "diamond", name: "测试物品", details: "获得10怒火\n增加飞行时间",
                 tier: 3, rect: [.15, .25, .16, .4], size: "小型", types: ["工具"], heroes: ["卡诺克"], heroKeys: ["KAR"], cooldown: "3.9",
@@ -190,6 +206,7 @@ Rectangle {
             compare(boardArtRequest.count, 0)
             mouseClick(layer, 150, 160, Qt.RightButton)
             tryCompare(board, "visible", true)
+            verify(layer.monsterBoardOpen)
             compare(board.encounter.name, "焚毁机器人")
             compare(board.rewards.map(reward => reward.value), [4, 3, 1])
             compare(board.items[0].name, "测试物品")
@@ -257,10 +274,27 @@ Rectangle {
             tryVerify(() => keyboardTile.visualFocus && keyboardTile.highlightFrame)
             keyClick(Qt.Key_Escape)
             tryCompare(board, "visible", false)
+            verify(!layer.monsterBoardOpen)
             mouseClick(layer, 150, 160, Qt.RightButton)
             tryCompare(board, "visible", true)
             layer.canInspectMonster = false
             tryCompare(board, "visible", false)
+        }
+
+        function test_monsterBoardUsesFullScreenSpace() {
+            const board = findChild(layer, "spectateMonsterBoard")
+            const surface = Qt.createQmlObject("import QtQuick; Item { width: 1707; height: 1067 }", layer)
+            try {
+                board.surface = surface
+                verify(board.width > surface.width * .70 && board.width < surface.width * .85)
+                verify(board.skillSize > 54)
+                surface.width = 410
+                compare(board.width, 384)
+                compare(board.skillSize, 54)
+            } finally {
+                board.surface = layer
+                surface.destroy()
+            }
         }
 
         function test_relayRejectsPreviousLayout() {

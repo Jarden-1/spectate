@@ -18,6 +18,7 @@ Item {
     signal requestBoardArt(var ids)
     property point cursor: Qt.point(-1, -1)
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
+    readonly property bool monsterBoardOpen: monsterBoard.visible
     readonly property point pointed: normalized(cursor.x, cursor.y)
     property var inspectedCard: null
     property point lastCursor: Qt.point(-1, -1)
@@ -28,7 +29,7 @@ Item {
     property bool dragging: false
     property bool moved: false
     property double stroke: 0
-    readonly property color laserColor: "#ff233d"
+    readonly property color laserColor: marks.colors[marks.localColor] ?? marks.colors[0]
 
     function normalized(x, y) {
         return showingPicture ? Qt.point((x - videoRect.x) / videoRect.width,
@@ -151,8 +152,7 @@ Item {
                 id: event
                 required property var modelData
                 readonly property var points: modelData.points
-                readonly property color ink: modelData.local ? overlay.laserColor
-                    : overlay.marks?.colors[modelData.color] || overlay.laserColor
+                readonly property color ink: overlay.marks.colors[modelData.color] ?? overlay.marks.colors[0]
                 readonly property bool dot: modelData.kind === "point"
                 readonly property var tip: points[points.length - 1]
                 anchors.fill: parent
