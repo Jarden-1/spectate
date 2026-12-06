@@ -21,6 +21,7 @@ Flickable {
     required property string shortcutError
     required property real maxGameVolume
     required property var recordResolutions
+    required property var shareResolutions
     required property var recordFormats
     required property string testVersion
     required property bool canCheckUpdate
@@ -274,6 +275,21 @@ Flickable {
             text: "镜像本地摄像头画面"
             checked: preferences.mirrorSelf
             onToggled: next => preferences.mirrorSelf = next
+        }
+        SettingsHeading { text: "共享" }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 16
+            SettingsLabel { text: "下次共享画质" }
+            Picker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: "下次共享画质"
+                choices: settings.shareResolutions
+                defaultChoice: "1440"
+                selected: preferences.sharingResolution
+                onChosen: id => preferences.sharingResolution = id
+            }
         }
         SettingsHeading { text: "录制" }
         GridLayout {

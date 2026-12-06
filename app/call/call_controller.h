@@ -354,7 +354,7 @@ public:
     Q_INVOKABLE QString spectatePeerId() const;
     Q_INVOKABLE QString newSpectateClientKey() const;
     Q_INVOKABLE void setSpectatePeers(const QStringList& peers);
-    Q_INVOKABLE void shareGameWindow(const QString& window);
+    Q_INVOKABLE void shareGameWindow(const QString& window, int preferredLines);
     Q_INVOKABLE void roomChime();
     Q_INVOKABLE double annotationClock() const;
     Q_INVOKABLE void checkTestUpdate();

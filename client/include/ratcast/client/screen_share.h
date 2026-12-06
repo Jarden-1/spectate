@@ -66,6 +66,7 @@ struct ScreenShareConfig {
     bool bitrate_by_size = true;
     /// Optional 1080-line bitrate reference for resolution adaptation at the source cadence.
     uint32_t size_adaptation_bitrate = 0;
+    uint32_t high_resolution_min_bitrate = 0;  ///< minimum to keep more than 1080 lines
     uint32_t audio_bitrate = 128'000;
     /// How long a frame is worth delivering.
     Duration latency = std::chrono::milliseconds(200);

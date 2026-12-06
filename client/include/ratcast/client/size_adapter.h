@@ -89,6 +89,7 @@ struct SizeAdapterConfig {
     uint32_t at_1080p60 = 8'000'000;
     /// When set, use this 1080-line reference at the current capture frame rate.
     uint32_t at_1080p = 0;
+    uint32_t high_resolution_min_bitrate = 0;  ///< minimum to keep more than 1080 lines
 };
 
 class SizeAdapter {

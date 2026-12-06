@@ -607,6 +607,12 @@ namespace BazaarSpectate
             SettingSwitch("显示播放帧率", state.showFps, "fps");
             SettingSwitch("镜像本地摄像头", state.mirror, "mirror");
             GUILayout.Space(8);
+            if (state.shareResolutions.Length > 0)
+            {
+                GUILayout.Label("共享", sectionLabel);
+                PickerRow("下次共享画质", state.shareResolutions, state.sharingResolution, "sharingResolution", false);
+                GUILayout.Space(8);
+            }
             GUILayout.Label("录制", sectionLabel);
             RecordPicker("房主录制分辨率", state.recordResolution, "recordingResolution", state.recordResolutions);
             GUILayout.Space(8);

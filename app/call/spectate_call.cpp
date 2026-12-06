@@ -142,7 +142,7 @@ void CallController::setSpectatePeers(const QStringList& peers) {
     update_members();
 }
 
-void CallController::shareGameWindow(const QString& window) {
+void CallController::shareGameWindow(const QString& window, int preferredLines) {
     if (state_ != State::InRoom || sharing_ || choosing_) return;
 #ifdef Q_OS_WIN
     bool valid = false;
@@ -152,11 +152,24 @@ void CallController::shareGameWindow(const QString& window) {
         ScreenShareConfig config;
         config.window = true;
         config.sound = false;
-        config.max_lines = 1080;
         // Spend the available bandwidth on picture detail at 60 FPS.
         config.bitrate_by_size = false;
-        config.video.bitrate = 4'000'000;
+        switch (preferredLines) {
+        case 720:
+            config.max_lines = 720;
+            config.video.bitrate = 2'500'000;
+            break;
+        case 1080:
+            config.max_lines = 1080;
+            config.video.bitrate = 4'000'000;
+            break;
+        default:
+            config.max_lines = 1440;
+            config.video.bitrate = 8'000'000;
+            break;
+        }
         config.size_adaptation_bitrate = 5'000'000;
+        config.high_resolution_min_bitrate = 5'000'000;
         // Allow another repair round on a relayed connection before a frame expires.
         config.latency = kSpectateDeliveryWindow;
         // MediaSession retries recovery until a keyframe arrives. Leave the encoder's

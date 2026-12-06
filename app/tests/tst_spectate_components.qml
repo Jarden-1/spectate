@@ -14,7 +14,7 @@ Item {
             hosting: false; practiceChoices: []; canAddPractice: false
             practiceAvailable: false; selectedPractice: 1
             laserShortcut: "Alt"; enchantShortcut: "Ctrl"; activeShortcut: ""; shortcutError: ""
-            maxGameVolume: 2; recordResolutions: []; recordFormats: []
+            maxGameVolume: 2; shareResolutions: []; recordResolutions: []; recordFormats: []
             testVersion: ""; canCheckUpdate: false; updateMessage: ""
             call: null; preferences: null
         }

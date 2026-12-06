@@ -8,6 +8,8 @@
     "recordVoice": false,
     "recordSound": false,
     "recordFileType": "mkv",
+    "sharingResolution": "1080",
+    "shareResolutions": [{"id": "1440", "name": "1440p（2K）"}, {"id": "1080", "name": "1080p"}, {"id": "720", "name": "720p"}],
     "laserKeys": [16, 90],
     "mics": [{"id": "mic-1", "name": "麦克风", "missing": false}]
   },

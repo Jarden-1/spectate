@@ -76,6 +76,9 @@ ApplicationWindow {
     property real roomLeaseAt: 0
     readonly property int settingsRowSpacing: 10
     readonly property real maxGameVolume: 2
+    readonly property var shareResolutions: [
+        { id: "1440", name: "1440p（2K）" }, { id: "1080", name: "1080p" }, { id: "720", name: "720p" }
+    ]
     readonly property var recordResolutions: [
         { id: "720", name: "720p" }, { id: "1080", name: "1080p" }, { id: "1440", name: "1440p" }
     ]
@@ -176,6 +179,7 @@ ApplicationWindow {
         property bool recordRoomVoice: true
         property string skippedTestVersion
         property string recordingResolution: "1080"
+        property string sharingResolution: "1440"
         property string recordingFileType: "mp4"
         property point speakerPosition: Qt.point(1, .2)
         property point quickChatPosition: Qt.point(0, 1)
@@ -454,7 +458,7 @@ ApplicationWindow {
             hosting = false
             status = call.notice || "加入房间失败"
         } else if (asHost) {
-            call.shareGameWindow(gameWindow)
+            call.shareGameWindow(gameWindow, Number(preferences.sharingResolution))
             if (!call.sharing) {
                 const reason = call.notice
                 call.leave()
@@ -581,6 +585,10 @@ ApplicationWindow {
             break
         case "copyRoom": copyRoomCode(); break
         case "roomLimit": setRoomLimit(Number(request.value)); break
+        case "sharingResolution":
+            if (shareResolutions.some(choice => choice.id === request.value))
+                preferences.sharingResolution = request.value
+            break
         case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
         case "recordingResolution":
@@ -758,6 +766,7 @@ ApplicationWindow {
                 copied: root.copied,
                 recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
                 recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
+                sharingResolution: preferences.sharingResolution, shareResolutions: root.shareResolutions,
                 maxGameVolume: root.maxGameVolume, version: root.testVersion
             }))
         }
@@ -2720,6 +2729,7 @@ ApplicationWindow {
         shortcutError: root.shortcutCaptureError
         maxGameVolume: root.maxGameVolume
         recordResolutions: root.recordResolutions
+        shareResolutions: root.shareResolutions
         recordFormats: root.recordFormats
         testVersion: root.testVersion
         canCheckUpdate: !root.updateChecking && !root.updateCheckAt

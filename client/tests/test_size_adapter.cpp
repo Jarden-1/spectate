@@ -122,6 +122,17 @@ TEST(SizeAdapter, StepsDownToWhatANarrowPathKeeps) {
     EXPECT_EQ(screen.run(120s, 4'000'000), 1080u);
 }
 
+TEST(SizeAdapter, Prefers1440OnlyWhenThePathHasRoom) {
+    Screen screen(
+        {.max_lines = 1440, .at_1080p = 5'000'000, .high_resolution_min_bitrate = 5'000'000}, 2560,
+        1440);
+    EXPECT_EQ(screen.run(20s, 8'000'000), 1440u);
+    EXPECT_EQ(screen.run(2s, 4'000'000), 1440u);
+    EXPECT_EQ(screen.run(20s, 4'000'000), 1080u);
+    EXPECT_EQ(screen.run(20s, 5'500'000), 1080u);
+    EXPECT_EQ(screen.run(20s, 8'000'000), 1440u);
+}
+
 TEST(SizeAdapter, NobodyWatchingIsNoReason) {
     // Rate control measures no path and stays at its start, short of what
     // 4K needs: it says nothing of a path.

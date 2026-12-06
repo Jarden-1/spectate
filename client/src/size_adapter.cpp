@@ -20,6 +20,8 @@ constexpr Duration kCountOver = 2s;
 /// What a size needs, of bitrate_for_size()'s, to be kept, and to be gone up to.
 constexpr double kKeep = 0.35;
 constexpr double kUp = 0.6;
+/// Extra headroom before trying a high resolution again after a downgrade.
+constexpr double kHighResolutionHeadroom = 1.2;
 /// How long the bitrate is enough for the next size up before it goes up,
 /// at first and at most.
 constexpr Duration kUpAfter = 10s;
@@ -121,6 +123,13 @@ uint32_t SizeAdapter::update(Timestamp now, uint32_t width, uint32_t height, uin
         return lines_;
     }
     const double aspect = double(std::max(width, height)) / shorter;
+    const auto rate_for = [&](uint32_t lines, bool going_up) {
+        const double estimated = needs(lines, aspect) * (going_up ? kUp : kKeep);
+        if (lines <= 1080) return estimated;
+        const double floor =
+            config_.high_resolution_min_bitrate * (going_up ? kHighResolutionHeadroom : 1.0);
+        return std::max(estimated, floor);
+    };
     if (up_at_ && now - *up_at_ >= kHeld) {
         up_at_.reset();
         up_after_ = kUpAfter;
@@ -186,7 +195,7 @@ uint32_t SizeAdapter::update(Timestamp now, uint32_t width, uint32_t height, uin
     }
 
     // The path narrower than the size needs: the largest it keeps, or the least.
-    if (bitrate < needs(shorter, aspect) * kKeep) {
+    if (bitrate < rate_for(shorter, false)) {
         if (!low_since_) low_since_ = now;
     } else {
         low_since_.reset();
@@ -196,7 +205,7 @@ uint32_t SizeAdapter::update(Timestamp now, uint32_t width, uint32_t height, uin
         for (const uint32_t level : kLevels) {
             if (!below(level)) continue;
             to = level;
-            if (bitrate >= needs(level, aspect) * kKeep) break;
+            if (bitrate >= rate_for(level, false)) break;
         }
         if (to) return step_down(*to);
     }
@@ -211,7 +220,7 @@ uint32_t SizeAdapter::update(Timestamp now, uint32_t width, uint32_t height, uin
     // As they come: a screen of more lines than the most level is not known
     // to need more than that level.
     const uint32_t next_lines = *next != 0 ? *next : lines_;
-    if (bitrate >= needs(next_lines, aspect) * kUp && keeps_up(*next, now)) {
+    if (bitrate >= rate_for(next_lines, true) && keeps_up(*next, now)) {
         if (!high_since_) high_since_ = now;
     } else {
         high_since_.reset();

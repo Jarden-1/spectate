@@ -20,6 +20,8 @@ Qt 通过房间批注接口发送 `{kind:"cards",frame,cards}`。HTTP 请求体�
 
 Qt 在 `state.json` 中单独报告 `watching`。只有已进入观众角色时为真，房主等待开始共享时也为假。Unity 使用该字段管理本机游戏静音。旧快照缺少此字段时默认不接管游戏音量。
 
+Qt 通过 `sharingResolution` 和 `shareResolutions` 传递下一次游戏共享的画质与选项。Unity 发送 `sharingResolution` 动作更新选择，Qt 只接受当前选项中的 ID。缺少选项的旧快照不显示该设置。
+
 跨端夹具 [spectate-wire.json](../app/tests/spectate-wire.json) 包含中文怪物阵容与简化旧卡片。Qt 回归覆盖内层解析和坏数据，C# 回归覆盖实际 UTF-8 大小，Node 回归覆盖 HTTP 大小、字段传输和扩展字段。
 
 `state` 和 `legacyState` 分别覆盖当前与旧版的状态。Qt 测试读取通过实际 IPC 写盘后的完整快照。Unity 保留缺失或空值字段的默认值，忽略新增字段，收到畸形 JSON 时继续使用最近一次成功读取的状态。

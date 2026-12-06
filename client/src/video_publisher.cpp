@@ -355,7 +355,9 @@ VideoFrame VideoPublisher::fit(VideoFrame picture) {
             adapter_.emplace(SizeAdapterConfig{.max_lines = max_lines,
                                                .frame_rate = frame_rate_of(config_.encoder),
                                                .at_1080p60 = config_.encoder.bitrate,
-                                               .at_1080p = config_.size_adaptation_bitrate},
+                                               .at_1080p = config_.size_adaptation_bitrate,
+                                               .high_resolution_min_bitrate =
+                                                   config_.high_resolution_min_bitrate},
                              clock_.now());
         } else {
             adapter_.reset();
