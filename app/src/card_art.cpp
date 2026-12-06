@@ -125,7 +125,7 @@ QVariantMap native_card_art(const QString& directory)
     add(QStringLiteral("clock-face"), QStringLiteral("clock-face"));
     for (const auto* piece : {"health-fill", "health-end", "health-gloss", "encounter-mask",
                               "reward-coins", "reward-xp", "reward-loot", "reward-slot",
-                              "reward-level"})
+                              "reward-level", "encounter-carpet"})
         add(QString::fromLatin1(piece), QString::fromLatin1(piece));
     for (int tier = 0; tier < 5; ++tier) {
         const auto key = QStringLiteral("clock-") + QString::number(tier);

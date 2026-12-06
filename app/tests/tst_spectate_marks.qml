@@ -237,6 +237,8 @@ Rectangle {
                 Math.abs(skillRow.x + skillRow.width / 2 - skillColumn.width / 2) <= 1)
             const itemTile = findChild(board.contentItem, "monsterItemTile")
             const skillTile = findChild(board.contentItem, "monsterSkillTile")
+            const carpet = findChild(board.contentItem, "monsterItemCarpet")
+            verify(carpet.visible && carpet.z < itemTile.parent.parent.z)
             compare(itemTile.Accessible.name, "测试物品")
             compare(skillTile.Accessible.name, "测试技能")
             verify(itemTile.hasTier && skillTile.hasTier)
@@ -256,10 +258,14 @@ Rectangle {
             verify(note.x >= 8 && note.x + note.width <= note.viewWidth - 8)
             mouseMove(layer, 5, 5)
             const sample = Qt.resolvedUrl("../qml/icons/info.svg").toString()
-            layer.cardArt = ({ "item-frame-3-2": sample, "skill-frame-3": sample, "encounter-frame-2": sample })
+            layer.cardArt = ({
+                "item-frame-3-2": sample, "skill-frame-3": sample,
+                "encounter-frame-2": sample, "encounter-carpet": sample
+            })
             tryCompare(itemTile.background, "visible", false)
             tryCompare(skillTile.background, "visible", false)
             tryCompare(portraitFrame, "status", Image.Ready)
+            tryCompare(carpet, "status", Image.Ready)
             const frame = findChild(itemTile, "monsterTileFrame")
             const art = findChild(itemTile, "monsterTileArtwork")
             compare(frame.fillMode, Image.PreserveAspectFit)
@@ -287,6 +293,7 @@ Rectangle {
             const skillRows = skillRow.parent
             const manySkills = Array.from({ length: 8 }, (_, i) => Object.assign({}, encounter.lineup[0], { name: "技能" + i }))
             board.encounter = Object.assign({}, encounter, { lineup: manySkills })
+            verify(!carpet.visible)
             tryVerify(() => {
                 const rows = skillRows.children.filter(child => child.objectName === "monsterSkillRow")
                 return rows.length > 1 && rows.every(row => row.width > 0 &&

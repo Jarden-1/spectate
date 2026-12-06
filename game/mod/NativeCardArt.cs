@@ -217,6 +217,7 @@ namespace BazaarSpectate
                     SaveHealthArt(output, warn);
                     yield return LoadPreviewFrames(output, warn);
                     yield return LoadRewardArt(output, warn);
+                    yield return LoadDefaultCarpet(output, warn);
                 }
             }
         }
@@ -280,6 +281,31 @@ namespace BazaarSpectate
             return prefab.GetComponentsInChildren<Image>(true).Select(image => image.sprite)
                 .Concat(prefab.GetComponentsInChildren<SpriteRenderer>(true).Select(renderer => renderer.sprite))
                 .FirstOrDefault(sprite => sprite && sprite.name.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static IEnumerator LoadDefaultCarpet(string output, Action<string> warn)
+        {
+            const string key = "Carpet_1";
+            if (!Addressables.ResourceLocators.Any(locator => locator.Locate(key, typeof(CarpetAssetDataSO), out _)))
+                yield break;
+            var carpet = Addressables.LoadAssetAsync<CarpetAssetDataSO>(key);
+            AsyncOperationHandle<Texture2D> image = default;
+            try
+            {
+                yield return carpet;
+                if (carpet.Status != AsyncOperationStatus.Succeeded) yield break;
+                var reference = carpet.Result.mainImageReference;
+                if (reference == null || !reference.RuntimeKeyIsValid()) yield break;
+                image = Addressables.LoadAssetAsync<Texture2D>(reference.RuntimeKey);
+                yield return image;
+                if (image.Status == AsyncOperationStatus.Succeeded)
+                    SavePortrait(image.Result, Path.Combine(output, "encounter-carpet.png"), warn, maxSize: 1160);
+            }
+            finally
+            {
+                if (image.IsValid()) Addressables.Release(image);
+                Addressables.Release(carpet);
+            }
         }
 
         private static IEnumerator LoadRewardArt(string output, Action<string> warn)
@@ -414,7 +440,7 @@ namespace BazaarSpectate
         }
 
         private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false,
-            bool round = false, Color32? tint = null, float previewAspect = 0, Rect? uv = null)
+            bool round = false, Color32? tint = null, float previewAspect = 0, Rect? uv = null, int maxSize = 580)
         {
             try
             {
@@ -440,7 +466,7 @@ namespace BazaarSpectate
                     float side = Mathf.Min(crop.width, crop.height);
                     crop = new Rect(crop.center - Vector2.one * (side / 2f), Vector2.one * side);
                 }
-                var png = PreviewPixels(texture, crop, round ? 144 : 580, opaque, round, tint, previewAspect);
+                var png = PreviewPixels(texture, crop, round ? 144 : maxSize, opaque, round, tint, previewAspect);
                 if (!Directory.Exists(Path.GetDirectoryName(file))) return;
                 File.WriteAllBytes(file + ".tmp", png);
                 File.Move(file + ".tmp", file);

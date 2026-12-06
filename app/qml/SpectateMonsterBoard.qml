@@ -349,21 +349,43 @@ Popup {
             Flickable {
                 id: itemStrip
                 Layout.fillWidth: true
-                readonly property real widthBudget: width - Math.max(0, monsterBoard.items.length - 1) * itemTiles.spacing
+                readonly property real gutter: Math.round(13 * monsterBoard.layoutScale)
+                readonly property real inset: Math.round(5 * monsterBoard.layoutScale)
+                readonly property real widthBudget: width - 2 * gutter -
+                    Math.max(0, monsterBoard.items.length - 1) * itemTiles.spacing
                 readonly property real cardHeight: Math.max(92, Math.min(156 * monsterBoard.layoutScale,
                     surface.height * .26, 2 * widthBudget / Math.max(1, monsterBoard.slots)))
-                Layout.preferredHeight: cardHeight + (interactive ? 7 : 0)
+                Layout.preferredHeight: contentHeight + (interactive ? 7 : 0)
                 visible: monsterBoard.items.length > 0
-                contentWidth: Math.max(width, itemTiles.width)
-                contentHeight: itemTiles.height
+                contentWidth: Math.max(width, itemTiles.width + 2 * gutter)
+                contentHeight: itemTiles.height + 2 * inset
                 interactive: contentWidth > width
                 clip: true
                 flickableDirection: Flickable.HorizontalFlick
                 boundsBehavior: Flickable.StopAtBounds
                 ScrollBar.horizontal: ScrollBar { policy: itemStrip.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
+                SpectatePlate {
+                    parent: itemStrip
+                    anchors.fill: parent
+                    z: -1
+                    visible: carpet.status !== Image.Ready
+                    corner: 5
+                    faceLight: "#29465d"
+                    faceDark: "#182c3c"
+                }
+                Image {
+                    id: carpet
+                    objectName: "monsterItemCarpet"
+                    parent: itemStrip
+                    anchors.fill: parent
+                    z: -1
+                    source: monsterBoard.cardArt["encounter-carpet"] || ""
+                    asynchronous: true
+                }
                 Row {
                     id: itemTiles
-                    x: Math.max(0, (itemStrip.width - width) / 2)
+                    x: Math.max(itemStrip.gutter, (itemStrip.width - width) / 2)
+                    y: itemStrip.inset
                     spacing: 5
                     Repeater {
                         model: monsterBoard.items
