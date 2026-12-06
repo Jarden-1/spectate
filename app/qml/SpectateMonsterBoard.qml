@@ -69,7 +69,7 @@ Popup {
                     id: portraitPane
                     objectName: "monsterPortraitPane"
                     Layout.fillWidth: true
-                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .54 : encounterHeader.width
+                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .57 : encounterHeader.width
                     Layout.preferredHeight: Math.min(274 * monsterBoard.layoutScale, surface.height * .39, width * .89)
                     Item {
                         anchors.centerIn: parent
@@ -116,9 +116,9 @@ Popup {
                         }
                         Image {
                             objectName: "monsterPortraitForeground"
-                            x: parent.width * .13
+                            x: parent.width * .106
                             y: parent.height * .018
-                            width: parent.width * .81
+                            width: parent.width * .79
                             height: parent.height * 1.02
                             z: 1
                             source: monsterBoard.portrait(monsterBoard.encounter?.artId)
@@ -129,16 +129,18 @@ Popup {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .40 : encounterHeader.width
+                    Layout.alignment: Qt.AlignBottom
+                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .38 : encounterHeader.width
                     spacing: Math.round(11 * monsterBoard.layoutScale)
                     ColumnLayout {
                         objectName: "monsterInfoPanel"
                         Layout.fillWidth: true
-                        spacing: -2
+                        spacing: -3
                         Pane {
                             objectName: "monsterTitlePanel"
                             Layout.fillWidth: true
-                            padding: 14
+                            horizontalPadding: 19
+                            verticalPadding: 10
                             background: EncounterPlate {
                                 artKey: "reward-title-" + monsterBoard.encounterTier
                                 slice: 20
@@ -191,7 +193,8 @@ Popup {
                             objectName: "monsterRewardPanel"
                             Layout.fillWidth: true
                             visible: monsterBoard.rewards.length > 0
-                            padding: 12
+                            horizontalPadding: 16
+                            verticalPadding: 11
                             background: EncounterPlate {
                                 artKey: "reward-panel-" + monsterBoard.encounterTier
                                 slice: 26
@@ -213,7 +216,7 @@ Popup {
                                     Layout.alignment: Qt.AlignVCenter
                                     spacing: 7
                                     readonly property int slotSize: Math.max(32, Math.min(
-                                        Math.round(67 * monsterBoard.layoutScale),
+                                        Math.round(56 * monsterBoard.layoutScale),
                                         Math.floor((rewardPanel.availableWidth - 52 - (monsterBoard.rewards.length - 1) * spacing)
                                             / Math.max(1, monsterBoard.rewards.length))))
                                     Repeater {
@@ -427,6 +430,7 @@ Popup {
         property int slice: 0
         SpectatePlate {
             anchors.fill: parent
+            anchors.margins: sliced.status === BorderImage.Ready ? 4 : 0
             visible: plate.slice > 0 || art.status !== Image.Ready && sliced.status !== BorderImage.Ready
             opacity: sliced.status === BorderImage.Ready ? .90 : 1
             corner: 7

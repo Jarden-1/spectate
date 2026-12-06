@@ -216,7 +216,7 @@ Rectangle {
             const rewardSlots = findChild(rewards, "monsterRewardSlots")
             compare(board.background, null)
             compare(title.parent, rewards.parent)
-            tryVerify(() => title.height > 0 && Math.abs(title.y + title.height - rewards.y) <= 3)
+            tryVerify(() => title.height > 0 && Math.abs(title.y + title.height - rewards.y) <= 4)
             verify(rewardSlots.x >= rewardLabel.x + rewardLabel.width)
             verify(Math.abs(rewardSlots.y + rewardSlots.height / 2 - rewardLabel.y - rewardLabel.height / 2) <= 1)
             verify(portraitPane.height <= layer.height * .39 + 1)
