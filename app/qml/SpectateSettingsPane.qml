@@ -351,20 +351,22 @@ Flickable {
             wrapMode: Text.Wrap
             text: settings.updateMessage
         }
-        SettingsHeading { text: "诊断" }
         RowLayout {
             Layout.fillWidth: true
-            Label {
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: settings.diagnosticsMessage
-            }
+            Layout.topMargin: 9
+            SettingsHeading { Layout.topMargin: 0; text: "诊断" }
             Action {
-                text: "复制诊断日志"
+                text: "复制日志"
                 onClicked: settings.diagnosticsMessage =
                     settings.call.copySpectateDiagnostics(settings.testVersion, settings.hosting)
-                    ? "日志已复制" : "暂无可复制的诊断日志"
+                    ? "日志已复制" : "暂无可复制的日志"
             }
+        }
+        Label {
+            visible: text.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: settings.diagnosticsMessage
         }
         Label {
             visible: settings.hosting
