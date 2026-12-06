@@ -35,6 +35,7 @@ namespace BazaarSpectate
 
         private static readonly string[] TierNames = { "Bronze", "Silver", "Gold", "Diamond", "Legendary" };
         private static readonly string[] PreviewKinds = { "SmallCard", "MediumCard", "LargeCard", "Skill", "Encounter" };
+        private static readonly string[] ItemFrameSizes = { "Small", "Medium", "Large" };
         private static readonly Dictionary<string, string> RewardArt = new Dictionary<string, string>
         {
             ["Tooltip_Reward_Icon_Coins_TUI"] = "reward-coins",
@@ -251,8 +252,9 @@ namespace BazaarSpectate
                             yield return frame;
                             if (frame.Status != AsyncOperationStatus.Succeeded) continue;
                             string tag = TierNames[tier];
-                            var face = PreviewSprite(frame.Result, kind == 4 ? "EncounterFrame_" + tag + "_TUI"
-                                : kind == 3 ? "Card_PreviewFrame_" + tag + "_Skill_TUI" : "Card_Frame_");
+                            string name = kind == 4 ? "EncounterFrame_" + tag + "_TUI"
+                                : $"Card_PreviewFrame_{tag}_{(kind == 3 ? "Skill" : ItemFrameSizes[kind])}_TUI";
+                            var face = PreviewSprite(frame.Result, name);
                             if (!face) continue;
                             string key = kind == 4 ? "encounter-frame-" + tier : kind == 3 ? "skill-frame-" + tier
                                 : $"item-frame-{kind + 1}-{tier}";
