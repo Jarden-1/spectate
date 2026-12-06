@@ -4,7 +4,7 @@ After=network.target
 
 [Service]
 DynamicUser=yes
-ExecStart=/opt/spectate/bin/ratcast-server --port 7700
+ExecStart=/opt/spectate/bin/ratcast-server --port 7700 --forward-kbps 4000
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict

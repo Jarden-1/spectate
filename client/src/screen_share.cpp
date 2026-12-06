@@ -60,6 +60,7 @@ Result<void> publish_screen_share(Call& call, ScreenShareSources sources,
     video.max_lines = config.max_lines;
     video.adapt_size = config.adapt_size;
     video.bitrate_by_size = config.bitrate_by_size;
+    video.size_adaptation_bitrate = config.size_adaptation_bitrate;
     if (Result<VideoPublisher*> published = call.publish(std::move(sources.pictures), video);
         !published) {
         return fail(published.error());

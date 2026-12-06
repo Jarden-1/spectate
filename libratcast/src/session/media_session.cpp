@@ -187,6 +187,7 @@ struct MediaSession::Copy {
     /// of the last sample.
     std::optional<uint64_t> capacity;
     std::optional<uint64_t> carried;
+    std::optional<uint64_t> forwarding_budget;
 
     /// A keyframe of the stream is known to have reached it.
     bool joined = false;
@@ -219,6 +220,7 @@ struct MediaSession::Copy {
         backpressured = false;
         capacity.reset();
         carried.reset();
+        forwarding_budget.reset();
         joined = false;
         joining.reset();
         relayed_rtt.reset();
@@ -605,6 +607,14 @@ struct MediaSession::OutgoingStream {
         settle(now);
         const uint32_t before = rate->target();
         const bool backpressured = std::exchange(subscriber.backpressured, false);
+        if (subscriber.forwarding_budget) {
+            if (auto capped = rate->limit_target(*subscriber.forwarding_budget)) {
+                return count(capped, before, now, [&] {
+                    return "forwarder's share " +
+                           bitrate_text(double(*subscriber.forwarding_budget));
+                });
+            }
+        }
         if (backpressured || rate->overused(path)) {
             return count(rate->on_overuse(now, path), before, now, [&] {
                 const std::string peer = subscriber.peer->id.short_hex();
@@ -621,11 +631,13 @@ struct MediaSession::OutgoingStream {
         };
         std::optional<uint64_t> capacity;
         std::optional<uint64_t> carried;
+        std::optional<uint64_t> forwarding_budget;
         for (const Copy& other : fanout.copies) {
             capacity = least(capacity, other.capacity);
             carried = least(carried, other.carried);
+            forwarding_budget = least(forwarding_budget, other.forwarding_budget);
         }
-        return count(rate->on_clear(now, capacity, carried), before, now,
+        return count(rate->on_clear(now, capacity, carried, forwarding_budget), before, now,
                      [] { return std::string(); });
     }
 
@@ -1487,7 +1499,7 @@ void MediaSession::on_peer_path(const PeerId& peer, const PathStats& sample) {
     // What this node passes on is rate-controlled where it is sent from: its
     // sender hears what the path says, of the stream's part of it.
     for (const auto& [key, stream] : relayed) {
-        wire::RelayedPath report{key.stream, peer, {}, false};
+        wire::RelayedPath report{.stream = key.stream, .viewer = peer};
         {
             std::lock_guard lock(stream->mutex);
             IncomingStream& s = *stream;
@@ -1498,6 +1510,10 @@ void MediaSession::on_peer_path(const PeerId& peer, const PathStats& sample) {
             if (per_most) {
                 const auto part = static_cast<uint64_t>(*per_most * s.relayed_most);
                 report.signal.capacity = std::min(report.signal.capacity.value_or(part), part);
+            }
+            if (config_.forwarder && config_.forwarding_budget_bps && all.weight > 0) {
+                report.forwarding_budget = static_cast<uint64_t>(
+                    double(config_.forwarding_budget_bps) * s.relayed_most / all.weight);
             }
         }
         network_.send_reliable(key.peer, wire::encode_control(report));
@@ -2246,6 +2262,7 @@ void MediaSession::on_relayed_path(const PeerId& relay, const wire::RelayedPath&
         const bool fixed = config_.window_forwarder && s.description.label == "window";
         too_far = !fixed && !in_time(s.reach(*through), *copy->relayed_rtt, s.description.lifetime);
         forwarder = through->peer->is_forwarder();
+        copy->forwarding_budget = forwarder ? report.forwarding_budget : std::nullopt;
         bitrate = s.follow(*copy, report.signal, std::nullopt, clock_.now());
         notes.swap(s.notes);
     }

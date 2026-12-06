@@ -27,6 +27,7 @@ constexpr const char* kUsage =
     "  --bind ADDRESS    the interface to listen on (every one)\n"
     "  --data-dir DIR    where the server keeps its identity across runs\n"
     "  --relay-mbps N    what one carried connection may move each way (20)\n"
+    "  --forward-kbps N total payload budget for forwarded media (0: adaptive)\n"
     "  --max-relayed N   connections carried at once (64)\n"
     "  --announce        be found by the other servers in the DHT and find them:\n"
     "                    calls they help are told of this one, and meet and are\n"
@@ -87,6 +88,8 @@ int main(int argc, char** argv) {
             config.port = static_cast<uint16_t>(*n);
         } else if (name == "--relay-mbps" && (n = number(value, 10000)) && *n > 0) {
             config.relay_rate_bps = uint64_t{*n} * 1'000'000;
+        } else if (name == "--forward-kbps" && (n = number(value, 10'000'000))) {
+            config.forwarding_budget_bps = uint64_t{*n} * 1000;
         } else if (name == "--max-relayed" && (n = number(value, 100000))) {
             config.max_relayed = *n;
         } else if (name == "--stats-every" && (n = number(value, 86400))) {

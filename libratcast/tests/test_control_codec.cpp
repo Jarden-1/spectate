@@ -2,7 +2,9 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
+#include <span>
 #include <vector>
 
 #include "wire/message.h"
@@ -290,6 +292,13 @@ TEST(ControlCodec, RoundTripsRelayedPath) {
     EXPECT_EQ(got.signal.capacity, std::nullopt);
     EXPECT_EQ(got.signal.delivered, 900'000u);
     EXPECT_EQ(got.signal.carried, 1'100'000u);
+    EXPECT_EQ(got.forwarding_budget, std::nullopt);
+
+    const auto legacy = bytes_of(encode_control(path));
+    path.forwarding_budget = 1'333'333;
+    const auto extended = bytes_of(encode_control(path));
+    EXPECT_TRUE(std::ranges::equal(legacy, std::span(extended).first(legacy.size())));
+    EXPECT_EQ(round_trip(path).forwarding_budget, path.forwarding_budget);
 }
 
 TEST(ControlCodec, RoundTripsCannotReach) {

@@ -178,13 +178,16 @@ public:
     /// stream is known to carry, `carried` the least any of them carried over
     /// the last second. Returns the new target if it changed.
     std::optional<uint32_t> on_clear(Timestamp now, std::optional<uint64_t> capacity,
-                                     std::optional<uint64_t> carried) noexcept;
+                                     std::optional<uint64_t> carried,
+                                     std::optional<uint64_t> ceiling = {}) noexcept;
 
     /// Each copy of the stream is known to have at most `capacity` (its part
     /// of an uplink found full, or of one that takes another copy): the target
     /// comes down at once to where a raise would stop. Returns the new target
     /// if it changed.
     std::optional<uint32_t> limit(uint64_t capacity) noexcept;
+    /// Apply an allocated payload ceiling, with transport headroom already reserved.
+    std::optional<uint32_t> limit_target(uint64_t ceiling) noexcept;
 
     /// Back to `start`, forgetting the paths: nobody is watching any more.
     /// Returns the new target if it changed.

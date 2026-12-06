@@ -67,6 +67,8 @@ struct ServerConfig {
     /// What one carried connection may move each way, in bits per second: a
     /// screen's share and its sound with room to spare.
     uint64_t relay_rate_bps = 20'000'000;
+    /// Total media payload budget for streams this server forwards. Zero leaves it adaptive.
+    uint64_t forwarding_budget_bps = 0;
     /// Connections carried at once, and opened by one peer: a member behind a
     /// NAT no punch gets through needs one to each other member.
     size_t max_relayed = 64;

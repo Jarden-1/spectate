@@ -2040,10 +2040,14 @@ class ForwarderTest : public ::testing::Test {
 protected:
     ForwarderTest() : ForwarderTest(false) {}
 
-    explicit ForwarderTest(bool fixed_server)
-        : sender(hub, clock, 1, fixed_server ? SessionConfig{.window_forwarder = [](const PeerId& id) {
-              return id == make_peer(9);
-          }} : SessionConfig{}) {
+    explicit ForwarderTest(bool fixed_server, uint64_t forwarding_budget = 0)
+        : sender(hub, clock, 1,
+                 fixed_server
+                     ? SessionConfig{.window_forwarder =
+                                         [](const PeerId& id) { return id == make_peer(9); }}
+                     : SessionConfig{}),
+          server(hub, clock, 9,
+                 SessionConfig{.forwarder = true, .forwarding_budget_bps = forwarding_budget}) {
         for (Party* p : {&server, &a, &b, &c}) connect(sender, *p);
         for (Party* p : {&a, &b, &c}) connect(server, *p);
         auto share = screen(2);
@@ -2101,7 +2105,7 @@ protected:
     ManualClock clock{Timestamp{100s}};
     Hub hub;
     Party sender;
-    Party server{hub, clock, 9, SessionConfig{.forwarder = true}};
+    Party server;
     Party a{hub, clock, 2};
     Party b{hub, clock, 3};
     Party c{hub, clock, 4};
@@ -2112,7 +2116,43 @@ protected:
     FixedForwarderTest() : ForwarderTest(true) {}
 };
 
+class BudgetedForwarderTest : public ForwarderTest {
+protected:
+    BudgetedForwarderTest() : ForwarderTest(true, 4'000'000) {}
+
+    void sample(std::initializer_list<Party*> viewers, uint64_t expired = 0) {
+        clock.advance(1s);
+        for (Party* viewer : viewers) server.session.on_peer_path(viewer->id, path(expired));
+        hub.deliver_all();
+    }
+
+    uint32_t target() const { return sender.session.outgoing_stats(2)->bitrate; }
+};
+
 }  // namespace
+
+TEST_F(BudgetedForwarderTest, SharesTheBudgetAndReturnsItWhenViewersLeave) {
+    watch({&a});
+    for (int i = 0; i < 5; ++i) sample({&a});
+    EXPECT_EQ(target(), 4'000'000u);
+
+    watch({&b, &c});
+    ASSERT_EQ(relaying_to(server), 3u);
+    sample({&a, &b, &c});
+    EXPECT_EQ(target(), 1'333'333u);
+    for (int i = 0; i < 5; ++i) sample({&a, &b, &c});
+    EXPECT_EQ(target(), 1'333'333u);
+
+    b.session.unsubscribe(sender.id, 2);
+    c.session.unsubscribe(sender.id, 2);
+    hub.deliver_all();
+    ASSERT_EQ(relaying_to(server), 1u);
+    for (int i = 0; i < 5; ++i) sample({&a});
+    EXPECT_EQ(target(), 4'000'000u);
+
+    sample({&a}, 1);
+    EXPECT_LT(target(), 4'000'000u) << "a congested path can still lower the target";
+}
 
 TEST_F(FixedForwarderTest, UsesOneServerCopyWithoutDirectFallback) {
     watch({&a, &b});
