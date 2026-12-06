@@ -224,7 +224,10 @@ public:
             const bool sharing = event.hwnd == overlays_[0].handle &&
                                  room->property("hosting").toBool() &&
                                  !room->property("settingsOpen").toBool();
-            if (sharing || event.hwnd == overlays_[1].handle) {
+            const bool drawing = event.hwnd == overlays_[kViewerOverlay].handle &&
+                                 room->property("laserActive").toBool();
+            // The viewer receives the stroke without activating its full-screen window.
+            if (sharing || drawing || event.hwnd == overlays_[1].handle) {
                 *result = MA_NOACTIVATE;
                 return true;
             }
@@ -500,8 +503,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const bool on_top =
             foreground || (!minimized && !focused && room->property("watching").toBool() &&
                            now - last_focus < std::chrono::milliseconds(180));
-        if (std::exchange(previous_foreground, focused) != focused && foreground)
-            placement_dirty = true;
+        const bool focus_changed = std::exchange(previous_foreground, focused) != focused;
+        if (focus_changed && foreground) placement_dirty = true;
         if (std::exchange(topmost, on_top) != on_top) {
             room->setProperty("gameFocused", on_top);
             for (const auto& surface : std::views::reverse(overlays))
@@ -676,9 +679,9 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         if (room->property("placementArea").toSizeF() != area)
             room->setProperty("placementArea", area);
         if (viewing) fit_surface(viewer, available);
-        // A newly shown surface must not cover the input controls. Resizing one
-        // control leaves the other windows' stacking order intact.
-        if (on_top && layer_visibility_changed) {
+        // Win32 activation can raise the full-screen viewer without changing visibility.
+        // Restore the controls above it whenever focus changes within the overlay.
+        if (on_top && (layer_visibility_changed || focus_changed)) {
             for (size_t index = visible.size(); index-- > 0;)
                 if (visible[index])
                     SetWindowPos(overlays[index].handle, HWND_TOPMOST, 0, 0, 0, 0,
