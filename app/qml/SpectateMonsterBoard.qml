@@ -125,7 +125,7 @@ Popup {
                         Image {
                             objectName: "monsterPortraitForeground"
                             x: parent.width * .106
-                            y: parent.height * .018
+                            y: parent.height * .007
                             width: parent.width * .79
                             height: parent.height * 1.02
                             z: 1
@@ -138,7 +138,7 @@ Popup {
                             objectName: "monsterExperienceTray"
                             anchors.horizontalCenter: parent.horizontalCenter
                             anchors.bottom: parent.bottom
-                            anchors.bottomMargin: parent.height * .036
+                            anchors.bottomMargin: parent.height * .016
                             height: Math.round(Math.min(parent.width * .084, parent.width / Math.max(4, markerCount + 3)))
                             width: height * ([0, 1.54, 2.37, 3.20, 4, 4.92][markerCount]
                                 ?? 1.1 + markerCount * .86)
