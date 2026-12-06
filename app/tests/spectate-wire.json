@@ -6,6 +6,7 @@
     "status": "正在启动游戏共享…",
     "futureField": "ignored",
     "recordVoice": false,
+    "recordSound": false,
     "recordFileType": "mkv",
     "laserKeys": [16, 90],
     "mics": [{"id": "mic-1", "name": "麦克风", "missing": false}]

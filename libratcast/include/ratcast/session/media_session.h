@@ -182,8 +182,10 @@ struct SessionConfig {
     /// and what is said, and tell it: null, every peer; never a forwarder.
     /// Asked on a network thread; must not call back into the session.
     std::function<bool(const PeerId& peer)> entitled = {};
-    /// When configured, window video is sent only to one matching forwarder.
+    /// The only allowed forwarder for window video. Without a direct preference,
+    /// all window video goes through the forwarder when this is configured.
     std::function<bool(const PeerId& peer)> window_forwarder = {};
+    bool prefer_direct_window = false;
     /// The messages kept of what was said, told to a peer that asks (a
     /// forwarder keeps none).
     size_t chat_kept = ChatLog::kDefaultKept;

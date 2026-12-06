@@ -227,15 +227,17 @@ Call::Call(CallConfig config, CallHandlers handlers)
     // server that carries or forwards it reads nothing.
     media_ = node_.add_subsystem(std::make_unique<MediaService>(
         session_handlers(),
-        SessionConfig{.capture_clock = config_.capture_clock,
-                      .relays = config_.relays,
-                      .entitled = [this](const PeerId& peer) { return !is_server(peer); },
-                      .window_forwarder = config_.screen_via_server
-                          ? std::function<bool(const PeerId&)>([this](const PeerId& peer) {
-                                return is_server(peer);
-                            })
-                          : std::function<bool(const PeerId&)>{}},
-        std::chrono::milliseconds(10), config_.managed_room ? Admission::Required : Admission::Everyone));
+        SessionConfig{
+            .capture_clock = config_.capture_clock,
+            .relays = config_.relays,
+            .entitled = [this](const PeerId& peer) { return !is_server(peer); },
+            .window_forwarder = config_.screen_via_server || config_.screen_direct_first
+                                    ? std::function<bool(const PeerId&)>(
+                                          [this](const PeerId& peer) { return is_server(peer); })
+                                    : std::function<bool(const PeerId&)>{},
+            .prefer_direct_window = config_.screen_direct_first},
+        std::chrono::milliseconds(10),
+        config_.managed_room ? Admission::Required : Admission::Everyone));
     // What this side decodes, for senders to code their pictures to it in.
     if (config_.playback.pictures || config_.playback.cameras)
         decodes_ = config_.playback.decodes.value_or(live_video_decoders());

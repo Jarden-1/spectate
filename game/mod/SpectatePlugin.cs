@@ -33,6 +33,9 @@ namespace BazaarSpectate
         private Rect roomLimitAnchor;
         private Rect deviceAnchor, deviceViewport;
         private bool forcedBackgroundUpdates;
+        private float? localVolumeBeforeWatching;
+        private FMOD.Studio.Bus gameMasterBus;
+        private bool gameMasterWasMuted;
         private float nextCards;
         private bool cardReadInBackoff;
         private int lastVisibleCardCount = -1;
@@ -148,6 +151,7 @@ namespace BazaarSpectate
             {
                 pollAt = now + .1f;
                 ReadState();
+                UpdateLocalGameAudio(state.watching);
             }
             if (state.laserAvailable && gameFocused && state.companionPid != 0)
             {
@@ -833,6 +837,7 @@ namespace BazaarSpectate
 
         private void StopLocal()
         {
+            UpdateLocalGameAudio(false);
             RestoreBackgroundUpdates();
             lastVisibleCardCount = -1;
             companion?.Dispose();
@@ -857,8 +862,45 @@ namespace BazaarSpectate
             Application.runInBackground = false;
         }
 
+        private void UpdateLocalGameAudio(bool watching)
+        {
+            if (watching)
+            {
+                if (!localVolumeBeforeWatching.HasValue)
+                {
+                    localVolumeBeforeWatching = AudioListener.volume;
+                    AudioListener.volume = 0;
+                }
+                if (!gameMasterBus.isValid() && FMODUnity.RuntimeManager.IsInitialized &&
+                    FMODUnity.RuntimeManager.StudioSystem.getBus("bus:/", out var bus) == FMOD.RESULT.OK &&
+                    bus.getMute(out var muted) == FMOD.RESULT.OK && bus.setMute(true) == FMOD.RESULT.OK)
+                {
+                    gameMasterBus = bus;
+                    gameMasterWasMuted = muted;
+                    Logger.LogInfo("Muted local game audio while spectating.");
+                }
+                return;
+            }
+            if (!localVolumeBeforeWatching.HasValue) return;
+            if (gameMasterBus.isValid())
+            {
+                gameMasterBus.setMute(gameMasterWasMuted);
+                Logger.LogInfo("Restored local game audio after spectating.");
+            }
+            gameMasterBus = default(FMOD.Studio.Bus);
+            if (AudioListener.volume == 0)
+                AudioListener.volume = localVolumeBeforeWatching.Value;
+            localVolumeBeforeWatching = null;
+        }
+
+        private void OnDisable()
+        {
+            UpdateLocalGameAudio(false);
+        }
+
         private void OnDestroy()
         {
+            UpdateLocalGameAudio(false);
             RestoreBackgroundUpdates();
             Send("close");
             if (companion == null || companion.HasExited) StopLocal();

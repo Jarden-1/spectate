@@ -222,8 +222,9 @@ struct CallConfig {
     /// What this side shares goes through relays — viewers that pass it on —
     /// while the copies through its uplink are short (SessionConfig::relays).
     bool relays = true;
-    bool screen_via_server = false;  ///< the game window goes through one server forwarder
-    bool managed_room = false;       ///< Spectate authorizes peers through its room directory
+    bool screen_via_server = false;    ///< the game window goes through one server forwarder
+    bool screen_direct_first = false;  ///< try direct game shares before using the room server
+    bool managed_room = false;         ///< Spectate authorizes peers through its room directory
     /// A peer whose link stays silent this long is lost (librats' UDP idle
     /// timeout); zero: librats' own, 45 s. A link silent for less is kept,
     /// and plays on when it hears again.

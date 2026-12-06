@@ -2040,18 +2040,20 @@ class ForwarderTest : public ::testing::Test {
 protected:
     ForwarderTest() : ForwarderTest(false) {}
 
-    explicit ForwarderTest(bool fixed_server, uint64_t forwarding_budget = 0)
+    explicit ForwarderTest(bool fixed_server, uint64_t forwarding_budget = 0,
+                           bool direct_window = false)
         : sender(hub, clock, 1,
-                 fixed_server
+                 fixed_server || direct_window
                      ? SessionConfig{.window_forwarder =
-                                         [](const PeerId& id) { return id == make_peer(9); }}
+                                         [](const PeerId& id) { return id == make_peer(9); },
+                                     .prefer_direct_window = direct_window}
                      : SessionConfig{}),
           server(hub, clock, 9,
                  SessionConfig{.forwarder = true, .forwarding_budget_bps = forwarding_budget}) {
         for (Party* p : {&server, &a, &b, &c}) connect(sender, *p);
         for (Party* p : {&a, &b, &c}) connect(server, *p);
         auto share = screen(2);
-        if (fixed_server) share.label = "window";
+        if (fixed_server || direct_window) share.label = "window";
         EXPECT_TRUE(sender.session.add_stream(share, kBitrate));
         EXPECT_TRUE(sender.session.add_stream(mic()));
         hub.deliver_all();
@@ -2116,6 +2118,11 @@ protected:
     FixedForwarderTest() : ForwarderTest(true) {}
 };
 
+class DirectWindowTest : public ForwarderTest {
+protected:
+    DirectWindowTest() : ForwarderTest(false, 4'000'000, true) {}
+};
+
 class BudgetedForwarderTest : public ForwarderTest {
 protected:
     BudgetedForwarderTest() : ForwarderTest(true, 4'000'000) {}
@@ -2130,6 +2137,66 @@ protected:
 };
 
 }  // namespace
+
+TEST_F(DirectWindowTest, UsesDirectVideoWhenTheViewerCanBeReached) {
+    watch({&a});
+    EXPECT_FALSE(server_watches());
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    EXPECT_EQ(a.frames, (Frames{0}));
+    EXPECT_EQ(sender.session.outgoing_stats(2)->relayed, 0u);
+}
+
+TEST_F(DirectWindowTest, ReturnsToDirectAfterTheTransportRecovers) {
+    watch({&a, &b});
+    sender.endpoint.carried.insert(b.id);
+    sender.session.on_peer_rerouted(b.id);
+    hub.deliver_all();
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    EXPECT_EQ(relaying_to(server), 1u);
+    EXPECT_EQ(b.frames, (Frames{0}));
+    sender.endpoint.carried.erase(b.id);
+    sender.session.on_peer_rerouted(b.id);
+    hub.deliver_all();
+    ASSERT_TRUE(send(1, true));
+    hub.deliver_all();
+    EXPECT_EQ(a.frames, (Frames{0, 1}));
+    EXPECT_EQ(b.frames, (Frames{0, 1}));
+    EXPECT_EQ(relaying_to(server), 0u);
+}
+
+TEST_F(DirectWindowTest, ReachesTheViewerWhenTheServerLinkReturns) {
+    sender.endpoint.carried.insert(b.id);
+    watch({&a, &b});
+    ASSERT_EQ(relaying_to(server), 1u);
+    server.session.on_peer_disconnected(b.id);
+    b.session.on_peer_disconnected(server.id);
+    connect(server, b);
+    hub.deliver_all();
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    ASSERT_EQ(a.frames, (Frames{0}));
+    ASSERT_TRUE(b.frames.empty());
+    clock.advance(2s);
+    b.session.tick();
+    hub.deliver_all();
+    EXPECT_EQ(relaying_to(server), 1u);
+    ASSERT_TRUE(send(1, true));
+    hub.deliver_all();
+    EXPECT_EQ(a.frames, (Frames{0, 1}));
+    EXPECT_EQ(b.frames, (Frames{1}));
+}
+
+TEST_F(DirectWindowTest, UsesTheRoomServerWhenCopiesFillTheUplink) {
+    watch({&a, &b, &c});
+    fill_uplink();
+    EXPECT_EQ(relaying_to(server), 3u);
+    EXPECT_TRUE(server_watches());
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    for (Party* viewer : {&a, &b, &c}) EXPECT_EQ(viewer->frames, (Frames{0}));
+}
 
 TEST_F(BudgetedForwarderTest, SharesTheBudgetAndReturnsItWhenViewersLeave) {
     watch({&a});

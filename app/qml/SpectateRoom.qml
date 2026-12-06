@@ -172,7 +172,7 @@ ApplicationWindow {
         property bool textClarity: true
         property bool leaveSound: false
         property bool mirrorSelf: true
-        property bool recordGameSound: false
+        property bool recordGameSound: true
         property bool recordRoomVoice: true
         property string skippedTestVersion
         property string recordingResolution: "1080"
@@ -720,6 +720,7 @@ ApplicationWindow {
                 hostReady: root.hostReady,
                 settingsOpen: root.settingsOpen, settingsProtected: root.overlayProtected,
                 joining: root.opening || root.hostReady || call.state === CallController.Joining, joined: root.joined,
+                watching: root.watching,
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
                 muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
                 roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,

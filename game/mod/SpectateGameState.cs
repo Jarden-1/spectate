@@ -13,7 +13,7 @@ namespace BazaarSpectate
         internal static SpectateGameState Read(string json) =>
             JsonConvert.DeserializeObject<SpectateGameState>(json, ReaderSettings);
 
-        public bool hosting, hostReady, joining, joined, mirror = true, showFps = true, recording, recordSound, devicesListed;
+        public bool hosting, hostReady, joining, joined, watching, mirror = true, showFps = true, recording, recordSound = true, devicesListed;
         public string status = "", name = "", version = "", micId = "", speakerId = "", cameraId = "";
         public string recordingFolder = "", recorded = "", recordFileType = "mp4", recordResolution = "1080";
         public float volume = 1, maxGameVolume = 2;

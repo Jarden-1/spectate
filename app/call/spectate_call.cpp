@@ -113,7 +113,7 @@ void CallController::openSpectateRoom(const QString& link, bool host, bool manag
         config.dht = false;
         config.built_in_servers.clear();
         config.dht_seed_dir.clear();
-        config.screen_via_server = host;
+        config.screen_direct_first = host;
 #ifdef Q_OS_WIN
         config.playback.picture_queue_frames = kSpectatePictureQueue;
 #endif
