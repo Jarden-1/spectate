@@ -63,7 +63,7 @@ test('room markers wake subscribers, authorize data, and clear revoked markers',
     const marker = { kind: 'point', frame: 123456, stroke: 1, points: [[.52, .42]] };
     assert.equal((await request(path, null, 'POST', marker)).status, 403);
     assert.equal((await request(path, guestToken, 'POST', { ...marker, points: [[1.2, .42]] })).status, 400);
-    assert.equal((await request(path, guestToken, 'POST', { kind: 'policy', enabled: false })).status, 403);
+    assert.equal((await request(path, guestToken, 'POST', { kind: 'policy', enabled: false })).status, 400);
     const start = await request(path, hostToken);
     assert.equal(start.body.selfColor, 0);
     const enteredServer = once(server, 'request');
@@ -88,13 +88,14 @@ test('room markers wake subscribers, authorize data, and clear revoked markers',
         assert.equal(received.body.events[0].peer, guestPeer);
         assert.deepEqual(received.body.events[0].points, trail.points);
     }
-    assert.equal((await request(path, hostToken, 'POST', { kind: 'policy', enabled: false })).status, 200);
-    assert.equal((await request(path, guestToken, 'POST', marker)).body.error, 'annotations_disabled');
-    const cleared = await request(path, guestToken);
-    assert.equal(cleared.body.events.length, 0);
-    assert.equal(cleared.body.enabled, false);
+    assert.equal((await request(path, hostToken, 'POST', { kind: 'policy', enabled: false })).status, 400);
+    now += 55;
+    assert.equal((await request(path, guestToken, 'POST', marker)).status, 200);
+    const beforeHost = await request(path, guestToken);
+    assert.equal(beforeHost.body.enabled, true);
+    assert.ok(beforeHost.body.events.some(event => event.peer === guestPeer));
     assert.equal((await request(path, hostToken, 'POST', marker)).status, 200);
-    const hostDelivery = await request(path + '?since=' + cleared.body.cursor, observer.body.token);
+    const hostDelivery = await request(path + '?since=' + beforeHost.body.cursor, observer.body.token);
     assert.equal(hostDelivery.body.events[0].peer, hostPeer);
     const cards = { kind: 'cards', frame: 123456, cards: [{ id: 'card_1', name: '卡牌',
         details: '造成30伤害', tier: 2, rect: [.12, .30, .18, .24],
@@ -223,7 +224,6 @@ test('room nicknames are shared, owner-scoped, and cleared by the member or by l
     const nickname = room + '/members/' + guestPeer + '/nickname';
     assert.equal((await request(nickname, null, 'POST', { name: '未登录' })).status, 403);
     assert.equal((await request(nickname, otherToken, 'POST', { name: '对方' })).status, 403);
-    assert.equal((await request(nickname, guestToken, 'POST', { name: '本人' })).status, 400);
     assert.equal((await request(room + '/members/' + 'd'.repeat(64) + '/nickname',
         hostToken, 'POST', { name: '离开' })).status, 404);
     for (const name of ['', 'a'.repeat(33), 'a\nb']) {
@@ -236,7 +236,13 @@ test('room nicknames are shared, owner-scoped, and cleared by the member or by l
     assert.deepEqual((await request(room + '/session', otherToken, 'POST', { peer: otherPeer })).body.nicknames,
         changed.body.nicknames);
     assert.equal((await request(nickname, otherToken, 'POST', { name: null })).status, 403);
-    const reset = await request(nickname, guestToken, 'POST', { name: null });
+    const disallowed = await request(nickname, guestToken, 'POST', { name: '習 書 記' });
+    assert.deepEqual(disallowed, { status: 400, body: { error: 'reserved_nickname' } });
+    assert.equal((await request(room + '/session', hostToken, 'POST', { peer: hostPeer }))
+        .body.nicknames[guestPeer], '房内昵称');
+    assert.equal((await request(nickname, hostToken, 'POST', { name: '习·书记' })).body.error,
+        'reserved_nickname');
+    const reset = await request(nickname, guestToken, 'POST', { name: '永久昵称' });
     assert.equal(reset.status, 200);
     assert.deepEqual(reset.body.nicknames, {});
 
@@ -244,4 +250,14 @@ test('room nicknames are shared, owner-scoped, and cleared by the member or by l
     assert.equal((await request(room + '/session', guestToken, 'DELETE')).status, 200);
     assert.deepEqual((await request(room + '/session', hostToken, 'POST', { peer: hostPeer })).body.nicknames, {});
     assert.equal((await request(room, hostToken, 'DELETE')).status, 200);
+});
+
+test('personal nickname checks only reserve the requested name and reject invalid input', async () => {
+    const route = '/nicknames/check';
+    for (const name of ['习书记', '習書記', '习 書·记', '习\u200b书记'])
+        assert.equal((await request(route, null, 'POST', { name })).body.error, 'reserved_nickname');
+    for (const name of ['小明', '管理员', '李强', '学习书记读书会', '观众 🐱'])
+        assert.deepEqual(await request(route, null, 'POST', { name }), { status: 200, body: { ok: true } });
+    for (const name of ['', ' ', 'x'.repeat(33), '朋\u202e友'])
+        assert.equal((await request(route, null, 'POST', { name })).body.error, 'invalid_nickname');
 });

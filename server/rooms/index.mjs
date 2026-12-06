@@ -31,6 +31,15 @@ async function readBody(request, limit = 4096) {
     return body && typeof body === 'object' && !Array.isArray(body) ? body : null;
 }
 
+function nicknameError(value) {
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > 32 ||
+        /[\p{Cc}\p{Zl}\p{Zp}\p{Bidi_Control}]/u.test(value)) return 'invalid_nickname';
+    const key = value.normalize('NFKC').replace(/[\p{White_Space}\p{Punctuation}\p{Default_Ignorable_Code_Point}]/gu, '');
+    if (key.replaceAll('習', '习').replaceAll('書', '书').replaceAll('記', '记') === '习书记')
+        return 'reserved_nickname';
+    return '';
+}
+
 function validLimit(limit) {
     return Number.isInteger(limit) && limit >= 1 && limit <= maxPeople;
 }
@@ -133,6 +142,10 @@ async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint
     const now = clock();
     cleanup(rooms, now);
     if (method === 'GET' && request.url === '/health') return reply(response, 200, { status: 'ok' });
+    if (method === 'POST' && url.pathname === '/nicknames/check') {
+        const error = nicknameError(body.name);
+        return error ? reply(response, 400, { error }) : reply(response, 200, { ok: true });
+    }
     if (method === 'POST' && request.url === '/rooms')
         return createRoom(body, response, now, rooms, mediaEndpoint, mediaIpv6Endpoint);
 
@@ -171,16 +184,13 @@ async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint
         if (!owner && peer !== member.peer) return reply(response, 403, { error: 'owner_required' });
         const target = [room.owner, ...room.members.values()].find(entry => entry.peer === peer);
         if (!target) return reply(response, 404, { error: 'member_not_found' });
-        if (target === member && body.name === null) {
-            delete target.nickname;
-        } else if (owner && target !== member && typeof body.name === 'string') {
-            const name = body.name.trim();
-            if (!name || name.length > 32 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name))
-                return reply(response, 400, { error: 'invalid_nickname' });
-            target.nickname = name;
-        } else {
-            return reply(response, 400, { error: 'invalid_nickname' });
+        // An older client can still clear its existing room alias.
+        if (target !== member || body.name !== null) {
+            const error = nicknameError(body.name);
+            if (error) return reply(response, 400, { error });
         }
+        if (target === member) delete target.nickname;
+        else target.nickname = body.name.trim();
         return reply(response, 200, snapshot(room));
     }
     if (!owner) return reply(response, 403, { error: 'owner_required' });

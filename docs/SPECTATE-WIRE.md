@@ -37,4 +37,6 @@ Qt 通过 `sharingResolution` 和 `shareResolutions` 传递下一次游戏共享
 Unity 回退设置通过 state.json 读取 volume、maxGameVolume 和 roomVoiceVolume，分别使用 gameVolume 和 roomVoiceVolume 命令调节本地播放。房间人声增益默认 1.25，有效范围 0 至 2。
 
 
-房间快照的可选 `nicknames` 字段是以媒体 peer ID 为键的房内昵称覆盖。字段存在表示该服务支持改名。房主可以用房间令牌向 `POST /rooms/{code}/members/{peer}/nickname` 提交 `{name: "昵称"}`，目标必须是当前房间已绑定的其他成员。昵称去除首尾空格，最多 32 个 UTF-16 单元。媒体身份和房间认证不变。成员永久修改自己的昵称时沿用客户端个人设置与媒体 Presence，并以自己的令牌发送 `{name: null}` 清除自己的房内覆盖。旧服务仍支持客户端保存自身昵称，旧客户端会忽略新增快照字段。
+房间快照的可选 `nicknames` 字段是以媒体 peer ID 为键的房内昵称覆盖。字段存在表示该服务支持改名。房主可以用房间令牌向 `POST /rooms/{code}/members/{peer}/nickname` 提交 `{name: "昵称"}`，目标必须是当前房间已绑定的其他成员。昵称去除首尾空格，最多 32 个 UTF-16 单元。媒体身份和房间认证不变。成员永久修改自己的昵称时沿用客户端个人设置与媒体 Presence，并以自己的令牌发送新昵称，房间服务校验通过后清除房内覆盖。没有房内覆盖时与设置中的永久昵称一样，通过 `POST /nicknames/check` 校验后保存到本机。旧客户端仍可发送 `{name: null}` 清除自己的覆盖，并会忽略新增快照字段。新客户端须与支持校验的新服务配合。昵称风控仅完整匹配约定的保留名，校验端点不保存提交的名字。
+
+批注读响应的 `enabled` 固定为真，以兼容旧观众端。房间服务不提供房主禁用观众标记的操作。

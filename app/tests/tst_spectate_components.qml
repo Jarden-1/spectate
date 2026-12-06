@@ -19,6 +19,13 @@ Item {
             call: null; preferences: null
         }
     }
+    Spectate.SpectateNicknameEditor {
+        id: nicknameEditor
+        width: 320
+        motionEnabled: false
+    }
+    SignalSpy { id: submitted; target: nicknameEditor; signalName: "submitted" }
+
     Component {
         id: chatBody
         Spectate.SpectateChatBody {
@@ -48,6 +55,30 @@ Item {
 
     TestCase {
         name: "SpectateComponents"
+
+        when: windowShown
+
+        function test_nicknameCanSaveChineseByClickAndEnter() {
+            const input = findChild(nicknameEditor, "memberNickname")
+            const button = findChild(nicknameEditor, "saveMemberNickname")
+            verify(input)
+            verify(button)
+            nicknameEditor.draft = "  "
+            verify(!button.enabled)
+            nicknameEditor.draft = " 月亮观众 "
+            verify(button.enabled)
+            mouseClick(button)
+            compare(submitted.count, 1)
+            compare(submitted.signalArguments[0][0], "月亮观众")
+
+            nicknameEditor.draft = "新的昵称"
+            nicknameEditor.focusDraft()
+            keyClick(Qt.Key_Return)
+            compare(submitted.count, 2)
+            compare(submitted.signalArguments[1][0], "新的昵称")
+            nicknameEditor.pending = true
+            verify(!button.enabled)
+        }
 
         function test_settingsPickerAndDisconnectedSession() {
             compare(settingsPane.status, Component.Ready)

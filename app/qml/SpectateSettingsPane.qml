@@ -32,6 +32,7 @@ Flickable {
     property bool canUninstall: false
     readonly property real fieldLabelWidth: Math.min(128, settingsContent.width * .41)
     property string diagnosticsMessage: ""
+    property string nicknameStatus: ""
     signal chooseRecordingFolder()
     signal nicknameEdited(string nickname)
     signal nicknameCommitted(string nickname)
@@ -109,10 +110,7 @@ Flickable {
                 selectByMouse: true
                 Accessible.name: "你的昵称"
                 onTextEdited: settings.nicknameEdited(text)
-                onEditingFinished: {
-                    settings.nicknameCommitted(text)
-                    text = call.name
-                }
+                onEditingFinished: settings.nicknameCommitted(text)
                 background: Plate {
                     corner: 6
                     lit: settingsName.activeFocus || settingsName.hovered
@@ -144,6 +142,12 @@ Flickable {
                 selected: call.cameraDevice
                 onChosen: id => call.cameraDevice = id
             }
+        }
+        Label {
+            visible: !!settings.nicknameStatus
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: settings.nicknameStatus
         }
         Label {
             visible: settings.devicesListed && !call.microphoneDevices.length &&

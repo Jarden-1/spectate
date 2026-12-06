@@ -76,6 +76,9 @@ ApplicationWindow {
     property bool editingOwnNickname: false
     property bool nicknamePending: false
     property string nicknameError: ""
+    property string personalNicknameStatus: ""
+    property string checkedNickname: ""
+    property bool checkingFromRoster: false
     property bool ownsRoomLease: false
     property int roomLimit: 4
     property int roomCount: 0
@@ -139,7 +142,7 @@ ApplicationWindow {
         (!practiceMode || practiceShown)
     readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
         (!hosting || annotationProtected) &&
-        (hosting ? call.sharing : viewerVisible && roomMarks.guestsEnabled && viewFrame() > 0)
+        (hosting ? call.sharing : viewerVisible && viewFrame() > 0)
     readonly property string roomNotice: (!toastProtected && copied ? "房间号已复制" : "")
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
@@ -462,11 +465,13 @@ ApplicationWindow {
         onChangeCompleted: (request, timedOut, valid) => {
             if (root.nicknamePending) {
                 root.nicknamePending = false
-                if (valid) root.closeSettingsPage()
-                else if (timedOut) root.nicknameError = "改名超时，请重试"
+                if (valid) {
+                    if (root.editingOwnNickname) call.name = nicknameEditor.draft.trim()
+                    root.closeSettingsPage()
+                } else if (timedOut) root.nicknameError = "改名超时，请重试"
                 else if (request.status === 404) root.nicknameError = "该成员已离开，或房间服务未更新"
                 else if (request.status === 403) root.nicknameError = "当前没有修改该成员昵称的权限"
-                else root.nicknameError = "昵称更新失败，请重试"
+                else root.nicknameError = root.nicknameResponseError(request)
                 return
             }
             if (valid) root.status = ""
@@ -955,24 +960,19 @@ ApplicationWindow {
         nicknamePeer = peerId
         editingOwnNickname = own
         nicknameError = ""
-        memberNickname.text = name
+        nicknameEditor.draft = name
         openAuxiliarySettings("nickname")
         Qt.callLater(function() {
             if (root.settingsPage !== "nickname" || !root.settingsOpen) return
-            memberNickname.forceActiveFocus()
-            memberNickname.selectAll()
+            nicknameEditor.focusDraft()
         })
     }
 
-    function commitMemberNickname() {
-        const nickname = memberNickname.text.trim()
-        if (nicknamePending || !memberNickname.acceptableInput || !nickname.length) return
-        if (editingOwnNickname) {
-            saveNickname(nickname)
-            if (!roomNicknames[nicknamePeer]) {
-                closeSettingsPage()
-                return
-            }
+    function commitMemberNickname(nickname) {
+        if (nicknamePending) return
+        if (editingOwnNickname && !roomNicknames[nicknamePeer]) {
+            saveNickname(nickname, true)
+            return
         }
         if (roomSession.changing) {
             nicknameError = "房间操作正在进行，请稍后重试"
@@ -980,22 +980,72 @@ ApplicationWindow {
         }
         nicknameError = ""
         nicknamePending = true
-        if (!roomSession.rename(nicknamePeer, editingOwnNickname ? null : nickname)) {
+        if (!roomSession.rename(nicknamePeer, nickname)) {
             nicknamePending = false
             nicknameError = "房间连接已关闭"
         }
     }
 
+    function nicknameResponseError(request) {
+        let code = ""
+        try { code = JSON.parse(request.responseText).error } catch (_) {}
+        if (code === "reserved_nickname") return "这个昵称不可用，请换一个"
+        if (code === "invalid_nickname") return "昵称格式无效，请换一个"
+        return "昵称校验暂不可用，请重试"
+    }
+
     function queueNickname(value) {
+        if (!checkingFromRoster) personalNicknameCheck.cancel()
+        personalNicknameStatus = ""
         nicknameSave.draft = value
         nicknameSave.restart()
     }
 
-    function saveNickname(value = nicknameSave.draft) {
+    function saveNickname(value = nicknameSave.draft, fromRoster = false) {
         nicknameSave.stop()
         const name = value.trim()
-        if (name.length && name !== call.name)
-            call.name = name
+        if (!name.length) return
+        if (personalNicknameCheck.active && checkingFromRoster && !fromRoster) return
+        if (name === call.name) {
+            if (fromRoster) closeSettingsPage()
+            return
+        }
+        if (personalNicknameCheck.active && name === checkedNickname && fromRoster === checkingFromRoster) return
+        checkedNickname = name
+        checkingFromRoster = fromRoster
+        if (fromRoster) {
+            nicknamePending = true
+            nicknameError = ""
+        } else {
+            personalNicknameStatus = "正在保存昵称…"
+        }
+        personalNicknameCheck.send("POST", roomApi + "/nicknames/check", "", { name })
+    }
+
+    SpectateRoomRequest {
+        id: personalNicknameCheck
+        onCompleted: (request, timedOut) => {
+            const fromRoster = root.checkingFromRoster
+            root.checkingFromRoster = false
+            if (fromRoster && !root.nicknamePending) return
+            if (!timedOut && request.status === 200) {
+                call.name = root.checkedNickname
+                if (fromRoster) {
+                    root.nicknamePending = false
+                    root.closeSettingsPage()
+                } else {
+                    root.personalNicknameStatus = ""
+                }
+            } else {
+                const message = timedOut ? "昵称校验超时，请重试" : root.nicknameResponseError(request)
+                if (fromRoster) {
+                    root.nicknamePending = false
+                    root.nicknameError = message
+                } else {
+                    root.personalNicknameStatus = message
+                }
+            }
+        }
     }
 
     function focusToolbar() {
@@ -1744,12 +1794,6 @@ ApplicationWindow {
                 }
                 RoomLimitPicker { visible: root.hosting; live: true }
                 Item { Layout.fillWidth: true }
-                SpectateButton {
-                    visible: root.hosting && roomMarks.ready
-                    text: "观众标记 " + (roomMarks.guestsEnabled ? "开" : "关")
-                    implicitHeight: 30
-                    onClicked: roomMarks.changePolicy(!roomMarks.guestsEnabled)
-                }
                 RoomIcon {
                     compactIcon: true
                     glyph: "x"
@@ -2821,40 +2865,15 @@ ApplicationWindow {
                     ? (root.editingOwnNickname ? "保存后会更新你的个人昵称。" : "此昵称只在当前房间显示。")
                     : root.updateMessage
         }
-        ColumnLayout {
+        SpectateNicknameEditor {
+            id: nicknameEditor
             visible: root.settingsPage === "nickname"
-            Layout.fillWidth: true
-            TextField {
-                id: memberNickname
-                Layout.fillWidth: true
-                Layout.preferredHeight: 40
-                maximumLength: 32
-                enabled: !root.nicknamePending
-                Accessible.name: "昵称"
-                validator: RegularExpressionValidator { regularExpression: /[^\x00-\x1f\x7f-\x9f\u2028\u2029]*/ }
-                onAccepted: root.commitMemberNickname()
-                onTextEdited: root.nicknameError = ""
-            }
-            Label {
-                visible: !!root.nicknameError
-                Layout.fillWidth: true
-                wrapMode: Text.Wrap
-                text: root.nicknameError
-            }
-            RowLayout {
-                Layout.alignment: Qt.AlignRight
-                SpectateButton {
-                    text: "取消"
-                    enabled: !root.nicknamePending
-                    onClicked: root.closeSettingsPage()
-                }
-                SpectateButton {
-                    text: root.nicknamePending ? "正在保存…" : "保存"
-                    highlighted: true
-                    enabled: !root.nicknamePending && memberNickname.acceptableInput && !!memberNickname.text.trim()
-                    onClicked: root.commitMemberNickname()
-                }
-            }
+            pending: root.nicknamePending
+            error: root.nicknameError
+            motionEnabled: root.motionEnabled
+            onSubmitted: nickname => root.commitMemberNickname(nickname)
+            onCanceled: root.closeSettingsPage()
+            onEdited: root.nicknameError = ""
         }
         CheckBox {
             id: stopUpdateReminder
@@ -2936,6 +2955,7 @@ ApplicationWindow {
         updateMessage: root.updateMessage
         call: root.callController
         preferences: root.spectatePreferences
+        nicknameStatus: root.personalNicknameStatus
         onNicknameEdited: nickname => root.queueNickname(nickname)
         onNicknameCommitted: nickname => root.saveNickname(nickname)
         onRequestNewPractice: root.openPracticeViewer(root.practiceCreated + 1)

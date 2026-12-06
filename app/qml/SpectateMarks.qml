@@ -15,7 +15,6 @@ Item {
     readonly property int pointDurationMs: 2500
     readonly property int fadeDurationMs: 500
     property bool ready: false
-    property bool guestsEnabled: true
     property int cursor: 0
     property var pending: []
     property var visibleMarks: []
@@ -55,7 +54,6 @@ Item {
         pollDelay.stop()
         ready = false
         localColor = 0
-        guestsEnabled = true
         cursor = 0
         pending = []
         visibleMarks = []
@@ -98,11 +96,9 @@ Item {
         try {
             const packet = JSON.parse(reply.responseText)
             ready = true
-            guestsEnabled = packet.enabled
             localColor = packet.selfColor
             cursor = packet.cursor
-            const allowed = item => item.local || (showOthers && packet.peers.includes(item.peer)
-                && (guestsEnabled || item.color === 0))
+            const allowed = item => item.local || (showOthers && packet.peers.includes(item.peer))
             pending = pending.filter(allowed)
             visibleMarks = visibleMarks.filter(allowed)
             if (packet.cards) {
@@ -135,13 +131,9 @@ Item {
         schedulePoll(ready ? 0 : pollRetryMs)
     }
 
-    function changePolicy(enabled) {
-        if (hosting && ready) post({ kind: "policy", enabled })
-    }
-
     function sendMark(kind, frame, points, stroke) {
         const stamp = Date.now()
-        if (!ready || (!hosting && !guestsEnabled) || frame <= 0 || !points.length ||
+        if (!ready || frame <= 0 || !points.length ||
                 stamp - lastSend < 55) return false
         lastSend = stamp
         post({ kind, frame, points, stroke })

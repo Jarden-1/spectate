@@ -2,7 +2,7 @@ const lifetimeMs = 2500;
 const maxEvents = 96;
 
 export function annotationState() {
-    return { enabled: true, cursor: 0, events: [], cards: null, waiters: new Map() };
+    return { cursor: 0, events: [], cards: null, waiters: new Map() };
 }
 
 function unit(value) {
@@ -31,7 +31,7 @@ function card(item) {
 function payload(state, member, since, now, peers) {
     return {
         cursor: state.cursor,
-        enabled: state.enabled,
+        enabled: true, // Legacy spectators read this field before sending marks.
         selfColor: member.color,
         peers,
         events: state.events.filter(event => event.id > since && now - event.at < lifetimeMs)
@@ -84,14 +84,6 @@ export function annotations(request, response, reply, state, member, owner, sinc
     }
 
     if (request.method !== 'POST') return reply(response, 405, { error: 'method' });
-    if (body.kind === 'policy') {
-        if (!owner) return reply(response, 403, { error: 'owner_required' });
-        if (typeof body.enabled !== 'boolean') return reply(response, 400, { error: 'invalid_annotation' });
-        state.enabled = body.enabled;
-        if (!state.enabled) state.events = state.events.filter(event => event.peer === member.peer);
-        clearAnnotations(state);
-        return reply(response, 200, { enabled: state.enabled, cursor: state.cursor });
-    }
     if (body.kind === 'cards') {
         if (!owner) return reply(response, 403, { error: 'owner_required' });
         if (!frame(body.frame) || !Array.isArray(body.cards) || body.cards.length > 32 || !body.cards.every(card))
@@ -104,7 +96,6 @@ export function annotations(request, response, reply, state, member, owner, sinc
         clearAnnotations(state);
         return reply(response, 200, { ok: true });
     }
-    if (!owner && !state.enabled) return reply(response, 403, { error: 'annotations_disabled' });
     if (!['point', 'trail'].includes(body.kind) || !frame(body.frame) || !frame(body.stroke) ||
         !Array.isArray(body.points) || body.points.length === 0 || body.points.length > 12 ||
         !body.points.every(coordinate) || (body.kind === 'point' && body.points.length !== 1))

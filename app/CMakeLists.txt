@@ -180,6 +180,7 @@ qt_add_qml_module(ratcast_app
         qml/SpectateActionButton.qml
         qml/SpectateSettingsPicker.qml
         qml/SpectateSettingsPane.qml
+        qml/SpectateNicknameEditor.qml
         qml/SpectateRoomSession.qml
         qml/SpectateCardSnapshot.js
         qml/MessageView.qml
