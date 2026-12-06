@@ -1914,7 +1914,8 @@ ApplicationWindow {
         }
         HoverHandler {
             id: pictureHover
-            enabled: root.viewerVisible && !root.laserActive && !pictureMarks.monsterBoardOpen
+            enabled: root.viewerVisible && !root.laserActive
+            cursorShape: Qt.ArrowCursor
         }
         SpectateMarkLayer {
             id: pictureMarks
@@ -1924,7 +1925,8 @@ ApplicationWindow {
             marks: roomMarks
             frameNow: root.viewFrame
             drawing: root.laserActive
-            canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible
+            canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible &&
+                !pictureMarks.monsterBoardOpen
             canInspectMonster: preferences.inspectCards && root.viewerVisible
             inspectEnchants: root.inspectEnchants
             enchantShortcutLabel: Array.from(root.enchantKeyCodes).map(root.laserKeyName).join(" + ")

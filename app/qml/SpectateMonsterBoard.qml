@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtQuick.Effects
 import QtQuick.Layouts
 
 Popup {
@@ -16,10 +17,11 @@ Popup {
     readonly property real layoutScale: Math.max(1, width / 825)
     readonly property real skillSize: Math.round(54 * layoutScale)
     readonly property var tierColors: ["#db9467", "#c6d2e7", "#ffe079", "#95e8fa", "#ff9e62"]
+    readonly property int encounterTier: tierColors[encounter?.tier] ? Number(encounter.tier) : 0
     readonly property var rewards: [
-        { label: "金币", value: Number(encounter?.gold || 0), icon: monsterBoard.cardArt["stat-coins"] ? "stat-coins" : "coins" },
-        { label: "经验", value: Number(encounter?.experience || 0), icon: "xp" },
-        { label: "战利品", value: Number(encounter?.loot || 0), icon: "loot" }
+        { label: "金币", value: Number(encounter?.gold || 0), icon: "reward-coins", fallback: "coins", ink: "#ffd15d" },
+        { label: "经验", value: Number(encounter?.experience || 0), icon: "reward-xp", fallback: "xp", ink: "#8de0ff" },
+        { label: "战利品", value: Number(encounter?.loot || 0), icon: "reward-loot", fallback: "loot", ink: "#f8d9ad" }
     ].filter(reward => reward.value > 0)
     property var selected: null
     property Item hoveredTile: null
@@ -36,6 +38,7 @@ Popup {
     width: Math.max(0, Math.min(surface.width - 26, 1440, Math.max(825, surface.width * .76)))
     height: Math.max(0, Math.min(surface.height - 26, boardContents.implicitHeight + topPadding + bottomPadding))
     padding: 18
+    popupType: Popup.Item
     focus: true
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
     onClosed: {
@@ -66,30 +69,62 @@ Popup {
                 columns: width >= 470 ? 2 : 1
                 columnSpacing: 18
                 rowSpacing: 12
-                Rectangle {
+                Item {
+                    id: portraitPane
+                    objectName: "monsterPortraitPane"
                     Layout.fillWidth: true
-                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .55 : encounterHeader.width
-                    Layout.preferredHeight: Math.min(298 * monsterBoard.layoutScale, surface.height * .52,
-                        width * (encounterHeader.columns === 2 ? .77 : .55))
-                    radius: 9
-                    border.color: "#e1b268"
-                    gradient: Gradient {
-                        GradientStop { position: 0; color: "#a9743b" }
-                        GradientStop { position: .52; color: "#553622" }
-                        GradientStop { position: 1; color: "#ad753b" }
-                    }
+                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .44 : encounterHeader.width
+                    Layout.preferredHeight: Math.min(235 * monsterBoard.layoutScale, surface.height * .34, width * .89)
                     Item {
-                        anchors.fill: parent
-                        anchors.margins: 5
-                        clip: true
+                        anchors.centerIn: parent
+                        height: parent.height
+                        width: Math.min(parent.width, height * 729 / 647)
                         Image {
+                            id: portraitFrame
+                            objectName: "monsterPortraitFrame"
                             anchors.fill: parent
+                            source: monsterBoard.cardArt["encounter-frame-" + monsterBoard.encounterTier] || ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                        SpectatePlate {
+                            anchors.fill: parent
+                            visible: portraitFrame.status !== Image.Ready
+                            corner: 14
+                            faceLight: "#6f4930"
+                            faceDark: "#211612"
+                        }
+                        Image {
+                            id: backdrop
+                            anchors.fill: parent
+                            anchors.margins: aperture.status === Image.Ready ? 0 : parent.width * .13
+                            visible: aperture.status !== Image.Ready
                             source: monsterBoard.portraitBackground(monsterBoard.encounter?.artId)
                             fillMode: Image.PreserveAspectCrop
                             asynchronous: true
                         }
                         Image {
+                            id: aperture
                             anchors.fill: parent
+                            visible: false
+                            source: monsterBoard.cardArt["encounter-mask"] || ""
+                            fillMode: Image.PreserveAspectFit
+                            asynchronous: true
+                        }
+                        MultiEffect {
+                            anchors.fill: parent
+                            visible: !backdrop.visible && backdrop.status === Image.Ready
+                            source: backdrop
+                            maskSource: aperture
+                            maskEnabled: true
+                        }
+                        Image {
+                            objectName: "monsterPortraitForeground"
+                            x: parent.width * .08
+                            y: parent.height * .025
+                            width: parent.width * .84
+                            height: parent.height * .91
+                            z: 1
                             source: monsterBoard.portrait(monsterBoard.encounter?.artId)
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
@@ -98,64 +133,110 @@ Popup {
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
-                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .41 : encounterHeader.width
-                    spacing: 9
-                    RowLayout {
+                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .50 : encounterHeader.width
+                    spacing: 8
+                    Pane {
+                        objectName: "monsterTitlePanel"
                         Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: monsterBoard.encounter?.name ?? ""
-                            textFormat: Text.PlainText
-                            color: "#ffdfae"
-                            font.pixelSize: Math.round(24 * monsterBoard.layoutScale)
-                            font.bold: true
-                            wrapMode: Text.Wrap
-                        }
-                        Label {
-                            visible: monsterBoard.encounter?.level > 0
-                            text: visible ? "等级 " + Number(monsterBoard.encounter.level) : ""
-                            color: "#8dd6f0"
-                            font.bold: true
-                        }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: monsterBoard.encounter?.subtitle ?? ""
-                        visible: !!text.length
-                        textFormat: Text.PlainText
-                        color: "#dcb995"
-                        wrapMode: Text.Wrap
-                    }
-                    Flow {
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: implicitHeight
-                        visible: monsterBoard.rewards.length > 0
-                        spacing: 8
-                        Repeater {
-                            model: monsterBoard.rewards
-                            delegate: Rectangle {
-                                required property var modelData
-                                width: rewardRow.implicitWidth + 14
-                                height: 28
-                                color: "#271c12"
-                                radius: 4
-                                border.color: "#654627"
-                                Row {
-                                    id: rewardRow
+                        padding: 10
+                        background: EncounterPlate { artKey: "reward-title-" + monsterBoard.encounterTier }
+                        contentItem: RowLayout {
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 1
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: monsterBoard.encounter?.name ?? ""
+                                    textFormat: Text.PlainText
+                                    color: "#ffdfae"
+                                    font.pixelSize: Math.round(22 * monsterBoard.layoutScale)
+                                    font.bold: true
+                                    wrapMode: Text.Wrap
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: monsterBoard.encounter?.subtitle ?? ""
+                                    visible: !!text.length
+                                    textFormat: Text.PlainText
+                                    color: "#dcb995"
+                                    wrapMode: Text.Wrap
+                                }
+                            }
+                            Item {
+                                objectName: "monsterLevel"
+                                Layout.preferredWidth: 47
+                                Layout.preferredHeight: 35
+                                visible: monsterBoard.encounter?.level > 0
+                                Image { anchors.fill: parent; source: monsterBoard.cardArt["reward-level"] || "" }
+                                Image {
+                                    anchors.fill: parent
+                                    source: monsterBoard.cardArt["reward-level-frame-" + monsterBoard.encounterTier] || ""
+                                }
+                                Label {
                                     anchors.centerIn: parent
-                                    spacing: 5
-                                    Image {
-                                        width: 18
-                                        height: 18
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        visible: status === Image.Ready
-                                        source: monsterBoard.cardArt[parent.parent.modelData.icon] || ""
-                                        fillMode: Image.PreserveAspectFit
-                                    }
-                                    Label {
-                                        anchors.verticalCenter: parent.verticalCenter
-                                        text: parent.parent.modelData.label + " " + parent.parent.modelData.value
-                                        color: "#f4c58a"
+                                    text: String(monsterBoard.encounter?.level ?? "")
+                                    Accessible.name: "等级 " + text
+                                    color: "#8dd6f0"
+                                    font.bold: true
+                                    font.pixelSize: 19
+                                }
+                            }
+                        }
+                    }
+                    Pane {
+                        objectName: "monsterRewardPanel"
+                        Layout.fillWidth: true
+                        visible: monsterBoard.rewards.length > 0
+                        padding: 8
+                        background: EncounterPlate { artKey: "reward-panel-" + monsterBoard.encounterTier }
+                        contentItem: ColumnLayout {
+                            spacing: 4
+                            Label { text: "奖励"; color: "#ffdfae"; font.bold: true }
+                            Flow {
+                                Layout.fillWidth: true
+                                Layout.preferredHeight: implicitHeight
+                                spacing: 6
+                                Repeater {
+                                    model: monsterBoard.rewards
+                                    delegate: Item {
+                                        id: reward
+                                        objectName: "monsterRewardSlot"
+                                        required property var modelData
+                                        width: 56
+                                        height: 57
+                                        Accessible.role: Accessible.StaticText
+                                        Accessible.name: modelData.label + " " + modelData.value
+                                        EncounterPlate { anchors.fill: parent; artKey: "reward-slot" }
+                                        Column {
+                                            anchors.centerIn: parent
+                                            spacing: 1
+                                            Item {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                width: 36
+                                                height: 30
+                                                Image {
+                                                    id: rewardIcon
+                                                    anchors.fill: parent
+                                                    source: monsterBoard.cardArt[reward.modelData.icon] ||
+                                                        monsterBoard.cardArt[reward.modelData.fallback] || ""
+                                                    fillMode: Image.PreserveAspectFit
+                                                    asynchronous: true
+                                                }
+                                                Label {
+                                                    anchors.centerIn: parent
+                                                    visible: rewardIcon.status === Image.Null || rewardIcon.status === Image.Error
+                                                    text: reward.modelData.label
+                                                    color: "#f4c58a"
+                                                }
+                                            }
+                                            Label {
+                                                anchors.horizontalCenter: parent.horizontalCenter
+                                                text: String(reward.modelData.value)
+                                                color: reward.modelData.ink
+                                                font.bold: true
+                                                font.pixelSize: 16
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -299,6 +380,24 @@ Popup {
         }
     }
 
+    component EncounterPlate: Item {
+        id: plate
+        required property string artKey
+        SpectatePlate {
+            anchors.fill: parent
+            visible: art.status !== Image.Ready
+            corner: 7
+            faceLight: "#44301c"
+            faceDark: "#21150e"
+        }
+        Image {
+            id: art
+            anchors.fill: parent
+            source: monsterBoard.cardArt[plate.artKey] || ""
+            asynchronous: true
+        }
+    }
+
     component MonsterTile: AbstractButton {
         id: tile
         required property var modelData
@@ -348,7 +447,7 @@ Popup {
                 width: Math.max(0, frameWidth - 2 * (tile.skill ? 6 : Math.max(3, frameHeight * .03)))
                 height: Math.max(0, frameHeight - 2 * (tile.skill ? 6 : Math.max(3, frameHeight * .036)))
                 source: monsterBoard.portrait(tile.modelData?.artId)
-                fillMode: tile.skill ? Image.PreserveAspectFit : Image.PreserveAspectCrop
+                fillMode: Image.PreserveAspectFit
                 asynchronous: true
                 clip: true
             }
@@ -356,8 +455,8 @@ Popup {
                 id: nativeFrame
                 objectName: "monsterTileFrame"
                 anchors.fill: parent
-                source: tile.skill || !tile.hasTier ? "" : monsterBoard.cardArt[
-                    "item-frame-" + monsterBoard.cardSpan(tile.modelData) + "-" + tile.modelData.tier] || ""
+                source: !tile.hasTier ? "" : monsterBoard.cardArt[(tile.skill ? "skill-frame-"
+                    : "item-frame-" + monsterBoard.cardSpan(tile.modelData) + "-") + tile.modelData.tier] || ""
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
             }

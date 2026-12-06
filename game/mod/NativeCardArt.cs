@@ -16,6 +16,7 @@ using TMPro;
 using UnityEngine;
 using UnityEngine.AddressableAssets;
 using UnityEngine.ResourceManagement.AsyncOperations;
+using UnityEngine.ResourceManagement.ResourceLocations;
 using UnityEngine.U2D;
 using UnityEngine.UI;
 
@@ -32,6 +33,16 @@ namespace BazaarSpectate
             ["Reload"] = "reload", ["Shield"] = "shield", ["Slow"] = "slow", ["Slowness"] = "slow", ["XP"] = "xp"
         };
 
+        private static readonly string[] TierNames = { "Bronze", "Silver", "Gold", "Diamond", "Legendary" };
+        private static readonly string[] PreviewKinds = { "SmallCard", "MediumCard", "LargeCard", "Skill", "Encounter" };
+        private static readonly Dictionary<string, string> RewardArt = new Dictionary<string, string>
+        {
+            ["Tooltip_Reward_Icon_Coins_TUI"] = "reward-coins",
+            ["Tooltip_Reward_Icon_XP_TUI"] = "reward-xp",
+            ["Tooltip_Reward_Icon_Chest_TUI"] = "reward-loot",
+            ["Tooltip_Reward_BG_01_TUI"] = "reward-slot",
+            ["Tooltip_Reward_Level_BG_TUI"] = "reward-level",
+        };
         private static readonly Dictionary<string, string> HeroKeys = new Dictionary<string, string>
         {
             ["DOO"] = "dooley", ["JUL"] = "jules", ["KAR"] = "karnok", ["MAK"] = "mak",
@@ -197,25 +208,25 @@ namespace BazaarSpectate
                     try { template = catalog.GetCardById(id); }
                     catch (Exception) { continue; }
                     if (template == null || string.IsNullOrWhiteSpace(template.ArtKey)) continue;
-                    yield return LoadPortrait(template.ArtKey, file, template.Type == ECardType.Skill, warn);
+                    yield return LoadPortrait(template.ArtKey, file, template.Size, template.Type == ECardType.Skill, warn);
                 }
                 if (!loadedDecorations && Directory.Exists(output))
                 {
                     loadedDecorations = true;
                     SaveHealthArt(output, warn);
-                    yield return LoadItemFrames(output, warn);
+                    yield return LoadPreviewFrames(output, warn);
+                    yield return LoadRewardArt(output, warn);
                 }
             }
         }
 
-        private static IEnumerator LoadItemFrames(string output, Action<string> warn)
+        private static IEnumerator LoadPreviewFrames(string output, Action<string> warn)
         {
             var loader = Resources.FindObjectsOfTypeAll<AssetLoader>().FirstOrDefault();
             if (!loader) yield break;
-            string[] sizes = { "Small", "Medium", "Large" };
-            for (int size = 0; size < sizes.Length; ++size)
+            for (int kind = 0; kind < PreviewKinds.Length; ++kind)
             {
-                var field = AccessTools.Field(typeof(AssetLoader), sizes[size] + "CardUIAssetRef");
+                var field = AccessTools.Field(typeof(AssetLoader), PreviewKinds[kind] + "UIAssetRef");
                 if (!(field?.GetValue(loader) is AssetReference reference) || !reference.RuntimeKeyIsValid()) continue;
                 var preview = Addressables.LoadAssetAsync<GameObject>(reference.RuntimeKey);
                 try
@@ -224,7 +235,13 @@ namespace BazaarSpectate
                     if (preview.Status != AsyncOperationStatus.Succeeded) continue;
                     var card = preview.Result.GetComponentInChildren<CardPreviewBase>(true);
                     if (!card || !(PreviewFrames?.GetValue(card) is CardTierFrameSO frames)) continue;
-                    for (int tier = 0; tier < 5; ++tier)
+                    if (kind == 4)
+                    {
+                        var interior = PreviewSprite(preview.Result, "EncounterFrame_Interior_TUI");
+                        if (interior && !interior.packed)
+                            SavePortrait(interior.texture, Path.Combine(output, "encounter-mask.png"), warn);
+                    }
+                    for (int tier = 0; tier < TierNames.Length; ++tier)
                     {
                         var rarity = frames.GetAssetReferenceByRarity((ETier)tier);
                         if (rarity == null || !rarity.RuntimeKeyIsValid()) continue;
@@ -233,17 +250,89 @@ namespace BazaarSpectate
                         {
                             yield return frame;
                             if (frame.Status != AsyncOperationStatus.Succeeded) continue;
-                            var images = frame.Result.GetComponentsInChildren<Image>(true);
-                            var face = images.Select(image => image.sprite).FirstOrDefault(sprite =>
-                                sprite && sprite.name.StartsWith("Card_Frame_", StringComparison.OrdinalIgnoreCase));
-                            if (!face && images.Length == 1) face = images[0].sprite;
-                            if (face) SavePortrait(face, Path.Combine(output, $"item-frame-{size + 1}-{tier}.png"), warn);
+                            string tag = TierNames[tier];
+                            var face = PreviewSprite(frame.Result, kind == 4 ? "EncounterFrame_" + tag + "_TUI"
+                                : kind == 3 ? "Card_PreviewFrame_" + tag + "_Skill_TUI" : "Card_Frame_");
+                            if (!face) continue;
+                            string key = kind == 4 ? "encounter-frame-" + tier : kind == 3 ? "skill-frame-" + tier
+                                : $"item-frame-{kind + 1}-{tier}";
+                            SavePortrait(kind >= 3 && !face.packed ? (UnityEngine.Object)face.texture : face,
+                                Path.Combine(output, key + ".png"), warn);
                         }
                         finally { Addressables.Release(frame); }
                         yield return null;
                     }
                 }
                 finally { Addressables.Release(preview); }
+            }
+            if (!File.Exists(Path.Combine(output, "encounter-mask.png")))
+            {
+                var mask = Resources.FindObjectsOfTypeAll<Texture2D>()
+                    .FirstOrDefault(texture => texture && texture.name == "EncounterFrame_Interior_TUI");
+                if (mask) SavePortrait(mask, Path.Combine(output, "encounter-mask.png"), warn);
+            }
+        }
+
+        private static Sprite PreviewSprite(GameObject prefab, string name)
+        {
+            return prefab.GetComponentsInChildren<Image>(true).Select(image => image.sprite)
+                .Concat(prefab.GetComponentsInChildren<SpriteRenderer>(true).Select(renderer => renderer.sprite))
+                .FirstOrDefault(sprite => sprite && sprite.name.StartsWith(name, StringComparison.OrdinalIgnoreCase));
+        }
+
+        private static IEnumerator LoadRewardArt(string output, Action<string> warn)
+        {
+            var atlas = Resources.FindObjectsOfTypeAll<SpriteAtlas>().FirstOrDefault(value => value.name == "Tooltip_TAtlas");
+            AsyncOperationHandle<SpriteAtlas> request = default;
+            try
+            {
+                if (!atlas)
+                {
+                    IResourceLocation location = null;
+                    foreach (string key in new[] { "Tooltip_TAtlas", "Assets/TheBazaar/Art/UI/Tooltip/Tooltip_TAtlas.spriteatlas" })
+                    {
+                        foreach (var locator in Addressables.ResourceLocators)
+                            if (locator.Locate(key, typeof(SpriteAtlas), out var matches) && matches.Count > 0)
+                            {
+                                location = matches[0];
+                                break;
+                            }
+                        if (location != null) break;
+                    }
+                    if (location != null)
+                    {
+                        request = Addressables.LoadAssetAsync<SpriteAtlas>(location);
+                        yield return request;
+                        if (request.Status == AsyncOperationStatus.Succeeded) atlas = request.Result;
+                    }
+                }
+                SaveRewardArt(output, atlas, warn);
+            }
+            finally { if (request.IsValid()) Addressables.Release(request); }
+        }
+
+        private static void SaveRewardArt(string output, SpriteAtlas atlas, Action<string> warn)
+        {
+            var keys = new Dictionary<string, string>(RewardArt);
+            for (int i = 0; i < TierNames.Length; ++i)
+            {
+                string tier = TierNames[i];
+                keys["Tooltip_" + tier + "_Frame_Main_TUI"] = "reward-title-" + i;
+                keys["Tooltip_" + tier + "_Frame_Active_TUI"] = "reward-panel-" + i;
+                keys["Tooltip_Reward_Level_Frame_" + tier + "_TUI"] = "reward-level-frame-" + i;
+            }
+            foreach (var sprite in Resources.FindObjectsOfTypeAll<Sprite>())
+                if (sprite && keys.TryGetValue(sprite.name, out var key))
+                    SavePortrait(sprite, Path.Combine(output, key + ".png"), warn);
+            if (!atlas) return;
+            foreach (var pair in keys)
+            {
+                string file = Path.Combine(output, pair.Value + ".png");
+                if (File.Exists(file)) continue;
+                var sprite = atlas.GetSprite(pair.Key);
+                if (!sprite) continue;
+                try { SavePortrait(sprite, file, warn); }
+                finally { UnityEngine.Object.Destroy(sprite); }
             }
         }
 
@@ -270,7 +359,7 @@ namespace BazaarSpectate
                 }
         }
 
-        private static IEnumerator LoadPortrait(string artKey, string file, bool skill, Action<string> warn)
+        private static IEnumerator LoadPortrait(string artKey, string file, ECardSize size, bool skill, Action<string> warn)
         {
             var asset = Addressables.LoadAssetAsync<UnityEngine.Object>(artKey);
             AsyncOperationHandle<Material> material = default;
@@ -279,6 +368,8 @@ namespace BazaarSpectate
                 yield return asset;
                 if (asset.Status != AsyncOperationStatus.Succeeded) yield break;
                 var art = asset.Result;
+                Rect? materialUv = null;
+                float previewAspect = 0;
                 if (art is CardAssetDataSO card && card.cardMaterialReference != null && card.cardMaterialReference.RuntimeKeyIsValid())
                 {
                     material = Addressables.LoadAssetAsync<Material>(card.cardMaterialReference.RuntimeKey);
@@ -287,6 +378,20 @@ namespace BazaarSpectate
                     {
                         var cardMaterial = material.Result;
                         art = cardMaterial.HasProperty("_MainTex") ? cardMaterial.GetTexture("_MainTex") : cardMaterial.mainTexture;
+                        if (!skill)
+                        {
+                            // CardPreviewItem projects the material's UV area across the size-specific card.
+                            // Produce that image once so a square texture does not get cropped a second time.
+                            previewAspect = size == ECardSize.Large ? 1.5f : size == ECardSize.Medium ? 1f : .5f;
+                            if (cardMaterial.HasProperty("_MainTex"))
+                            {
+                                Vector2 scale = cardMaterial.GetTextureScale("_MainTex");
+                                Vector2 offset = cardMaterial.GetTextureOffset("_MainTex");
+                                if (scale.x > 0 && scale.y > 0 && offset.x >= 0 && offset.y >= 0 &&
+                                    scale.x + offset.x <= 1.001f && scale.y + offset.y <= 1.001f)
+                                    materialUv = new Rect(offset, scale);
+                            }
+                        }
                     }
                 }
                 else if (art is EncounterAssetDataSO encounter)
@@ -296,7 +401,8 @@ namespace BazaarSpectate
                 }
                 // The item material uses texture alpha as an effect mask. The board
                 // shows the complete illustration without that shader effect.
-                SavePortrait(art, file, warn, opaque: asset.Result is CardAssetDataSO && !skill, round: skill);
+                SavePortrait(art, file, warn, opaque: asset.Result is CardAssetDataSO && !skill,
+                    round: skill, previewAspect: previewAspect, uv: materialUv);
             }
             finally
             {
@@ -306,7 +412,7 @@ namespace BazaarSpectate
         }
 
         private static void SavePortrait(UnityEngine.Object art, string file, Action<string> warn, bool opaque = false,
-            bool round = false, Color32? tint = null)
+            bool round = false, Color32? tint = null, float previewAspect = 0, Rect? uv = null)
         {
             try
             {
@@ -321,7 +427,9 @@ namespace BazaarSpectate
                 else if (art is Texture pixels)
                 {
                     texture = pixels;
-                    crop = new Rect(0, 0, pixels.width, pixels.height);
+                    crop = uv.HasValue ? new Rect(uv.Value.x * pixels.width, uv.Value.y * pixels.height,
+                        uv.Value.width * pixels.width, uv.Value.height * pixels.height)
+                        : new Rect(0, 0, pixels.width, pixels.height);
                 }
                 else return;
 
@@ -330,7 +438,7 @@ namespace BazaarSpectate
                     float side = Mathf.Min(crop.width, crop.height);
                     crop = new Rect(crop.center - Vector2.one * (side / 2f), Vector2.one * side);
                 }
-                var png = PreviewPixels(texture, crop, round ? 144 : 580, opaque, round, tint);
+                var png = PreviewPixels(texture, crop, round ? 144 : 580, opaque, round, tint, previewAspect);
                 if (!Directory.Exists(Path.GetDirectoryName(file))) return;
                 File.WriteAllBytes(file + ".tmp", png);
                 File.Move(file + ".tmp", file);
@@ -339,10 +447,11 @@ namespace BazaarSpectate
         }
 
         private static byte[] PreviewPixels(Texture texture, Rect rect, int maxSize = 96, bool opaque = false,
-            bool round = false, Color32? tint = null)
+            bool round = false, Color32? tint = null, float previewAspect = 0)
         {
-            float ratio = Mathf.Min(1, (float)maxSize / Mathf.Max(rect.width, rect.height));
-            int width = Mathf.Max(1, Mathf.RoundToInt(rect.width * ratio));
+            float projectedWidth = previewAspect > 0 ? rect.height * previewAspect : rect.width;
+            float ratio = Mathf.Min(1, (float)maxSize / Mathf.Max(projectedWidth, rect.height));
+            int width = Mathf.Max(1, Mathf.RoundToInt(projectedWidth * ratio));
             int height = Mathf.Max(1, Mathf.RoundToInt(rect.height * ratio));
             var previous = RenderTexture.active;
             var render = RenderTexture.GetTemporary(width, height, 0, RenderTextureFormat.ARGB32);

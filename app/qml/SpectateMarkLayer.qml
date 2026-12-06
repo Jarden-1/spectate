@@ -222,7 +222,7 @@ Item {
         hoverEnabled: enabled
         preventStealing: true
         acceptedButtons: Qt.AllButtons
-        cursorShape: Qt.BlankCursor
+        cursorShape: overlay.drawing ? Qt.BlankCursor : Qt.ArrowCursor
         onPressed: mouse => {
             if (mouse.button !== Qt.LeftButton) return
             overlay.dragging = true

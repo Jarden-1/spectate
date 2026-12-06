@@ -243,17 +243,18 @@ public:
             return true;
         }
         for (const auto& surface : overlays_) {
-            if (surface.handle != event.hwnd || !surface.window ||
-                surface.window->cursor().shape() != Qt::ArrowCursor)
-                continue;
-            // Set the client arrow here so the platform cannot substitute the Windows arrow.
-            // Qt Quick still handles its text and drag cursors.
-            if (!game_cursor_) prepareFallback(surface.window->devicePixelRatio());
-            if (const auto arrow = game_cursor_ ? game_cursor_ : fallback_) {
-                SetCursor(arrow);
-                *result = TRUE;
-                return true;
-            }
+            if (surface.handle != event.hwnd || !surface.window) continue;
+            const auto shape = surface.window->cursor().shape();
+            const bool video = event.hwnd == overlays_[kViewerOverlay].handle;
+            if (shape != Qt::ArrowCursor && !(video && shape == Qt::BlankCursor)) continue;
+            // The video can inherit a blank cursor before Qt dispatches its first hover.
+            // Give the ordinary pointer a visible fallback and leave text and drag shapes to Qt.
+            prepareFallback(surface.window->devicePixelRatio());
+            HCURSOR arrow = local_cursor_.isNull() && game_cursor_ ? game_cursor_ : fallback_;
+            if (!arrow) arrow = LoadCursorW(nullptr, IDC_ARROW);
+            SetCursor(arrow);
+            *result = TRUE;
+            return true;
         }
         return false;
     }
@@ -283,8 +284,16 @@ void SpectatePointer::loadLocalCursor(const QString& path) {
     QImageReader reader(path, "png");
     const QSize size = reader.size();
     if (!size.isValid() || size.width() > 256 || size.height() > 256) return;
-    local_cursor_ = reader.read();
-    if (!local_cursor_.isNull()) fallback_scale_ = 0;
+    const auto pixels = reader.read().convertToFormat(QImage::Format_ARGB32);
+    for (int y = 0; y < pixels.height(); ++y) {
+        const auto* row = reinterpret_cast<const QRgb*>(pixels.constScanLine(y));
+        if (std::any_of(row, row + pixels.width(),
+                        [](QRgb pixel) { return qAlpha(pixel) >= 128; })) {
+            local_cursor_ = pixels;
+            fallback_scale_ = 0;
+            break;
+        }
+    }
 }
 
 void SpectatePointer::prepareFallback(qreal scale) {

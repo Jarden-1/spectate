@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Controls
 import QtTest
 import "../qml" as Spectate
 
@@ -206,6 +207,13 @@ Rectangle {
             verify(layer.monsterBoardOpen)
             compare(board.encounter.name, "焚毁机器人")
             compare(board.rewards.map(reward => reward.value), [4, 3, 1])
+            const portraitPane = findChild(board.contentItem, "monsterPortraitPane")
+            const portraitFrame = findChild(portraitPane, "monsterPortraitFrame")
+            const portraitForeground = findChild(portraitPane, "monsterPortraitForeground")
+            const rewards = findChild(board.contentItem, "monsterRewardPanel")
+            verify(portraitPane.height <= layer.height * .34 + 1)
+            verify(portraitForeground.z > portraitFrame.z && rewards.visible)
+            compare(board.popupType, Popup.Item)
             compare(board.items[0].name, "测试物品")
             compare(board.skills[0].name, "测试技能")
             const health = findChild(board.contentItem, "monsterHealthBar")
@@ -238,12 +246,15 @@ Rectangle {
             compare(digits.width, digits.parent.width)
             verify(note.x >= 8 && note.x + note.width <= note.viewWidth - 8)
             mouseMove(layer, 5, 5)
-            layer.cardArt = ({ "item-frame-3-2": Qt.resolvedUrl("../qml/icons/info.svg").toString() })
+            const sample = Qt.resolvedUrl("../qml/icons/info.svg").toString()
+            layer.cardArt = ({ "item-frame-3-2": sample, "skill-frame-3": sample, "encounter-frame-2": sample })
             tryCompare(itemTile.background, "visible", false)
+            tryCompare(skillTile.background, "visible", false)
+            tryCompare(portraitFrame, "status", Image.Ready)
             const frame = findChild(itemTile, "monsterTileFrame")
             const art = findChild(itemTile, "monsterTileArtwork")
             compare(frame.fillMode, Image.PreserveAspectFit)
-            compare(art.fillMode, Image.PreserveAspectCrop)
+            compare(art.fillMode, Image.PreserveAspectFit)
             verify(Math.abs(frame.paintedWidth - frame.paintedHeight) <= 1)
             verify(art.width < frame.paintedWidth && art.height < frame.paintedHeight)
             verify(Math.abs(itemTile.width / itemTile.height - 1.5) <= .01)
