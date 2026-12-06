@@ -42,6 +42,8 @@ namespace BazaarSpectate
             ["Tooltip_Reward_Icon_XP_TUI"] = "reward-xp",
             ["Tooltip_Reward_Icon_Chest_TUI"] = "reward-loot",
             ["Tooltip_Reward_BG_01_TUI"] = "reward-slot",
+            ["Tooltip_Reward_BG_02_TUI"] = "reward-slot-xp",
+            ["Tooltip_Reward_BG_03_TUI"] = "reward-slot-loot",
             ["Tooltip_Reward_Level_BG_TUI"] = "reward-level",
         };
         private static readonly Dictionary<string, string> HeroKeys = new Dictionary<string, string>
@@ -216,6 +218,7 @@ namespace BazaarSpectate
                     loadedDecorations = true;
                     SaveHealthArt(output, warn);
                     yield return LoadPreviewFrames(output, warn);
+                    yield return LoadEncounterExperienceArt(output, warn);
                     yield return LoadRewardArt(output, warn);
                     yield return LoadDefaultCarpet(output, warn);
                 }
@@ -299,6 +302,30 @@ namespace BazaarSpectate
             finally { Addressables.Release(image); }
         }
 
+        private static IEnumerator LoadEncounterExperienceArt(string output, Action<string> warn)
+        {
+            var loader = Resources.FindObjectsOfTypeAll<AssetLoader>().FirstOrDefault();
+            if (!loader) yield break;
+            var reference = loader.GetEncounterPortraitTierFrame(ETier.Gold);
+            if (reference == null || !reference.RuntimeKeyIsValid()) yield break;
+            var frame = Addressables.LoadAssetAsync<GameObject>(reference.RuntimeKey);
+            try
+            {
+                yield return frame;
+                if (frame.Status != AsyncOperationStatus.Succeeded) yield break;
+                var renderers = frame.Result.GetComponentsInChildren<SpriteRenderer>(true);
+                for (int count = 1; count <= 5; ++count)
+                {
+                    var bar = renderers.FirstOrDefault(renderer => renderer.name == "Bar_" + count);
+                    if (bar && bar.sprite)
+                        SavePortrait(bar.sprite, Path.Combine(output, "encounter-xp-bar-" + count + ".png"), warn);
+                }
+                var pip = renderers.FirstOrDefault(renderer => renderer.name == "Pip_01" && renderer.sprite);
+                if (pip) SavePortrait(pip.sprite, Path.Combine(output, "encounter-xp-pip.png"), warn);
+            }
+            finally { Addressables.Release(frame); }
+        }
+
         private static IEnumerator LoadRewardArt(string output, Action<string> warn)
         {
             var atlas = Resources.FindObjectsOfTypeAll<SpriteAtlas>().FirstOrDefault(value => value.name == "Tooltip_TAtlas");
@@ -336,7 +363,8 @@ namespace BazaarSpectate
             for (int i = 0; i < TierNames.Length; ++i)
             {
                 string tier = TierNames[i];
-                keys["Tooltip_" + tier + "_Frame_Main_TUI"] = "reward-title-" + i;
+                keys["Tooltip_" + tier + (i == (int)ETier.Legendary ? "_Frame_Main_TUI" : "_Title_TUI")] =
+                    "reward-title-" + i;
                 keys["Tooltip_" + tier + "_Frame_Active_TUI"] = "reward-panel-" + i;
                 keys["Tooltip_Reward_Level_Frame_" + tier + "_TUI"] = "reward-level-frame-" + i;
             }

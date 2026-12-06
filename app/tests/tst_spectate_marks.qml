@@ -226,6 +226,8 @@ Rectangle {
             compare(board.items[0].name, "测试物品")
             compare(board.skills[0].name, "测试技能")
             const experienceTray = findChild(portraitPane, "monsterExperienceTray")
+            verify(experienceTray.z < portraitForeground.z)
+            compare(findChild(title, "monsterTitleName").text, "焚毁机器人")
             tryVerify(() => experienceTray.visible && experienceTray.markerCount === 3)
             board.encounter = Object.assign({}, encounter, { experience: 4 })
             tryCompare(experienceTray, "markerCount", 4)
