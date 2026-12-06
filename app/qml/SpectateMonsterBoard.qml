@@ -328,9 +328,10 @@ Popup {
                                                 font.pixelSize: Math.max(10, Math.round(reward.width * .23))
                                             }
                                             Label {
+                                                objectName: "monsterRewardValue"
                                                 anchors.horizontalCenter: parent.horizontalCenter
-                                                anchors.bottom: parent.bottom
-                                                anchors.bottomMargin: Math.round(parent.height * .07)
+                                                anchors.verticalCenter: parent.bottom
+                                                anchors.verticalCenterOffset: -Math.round(parent.height * .055)
                                                 text: String(reward.modelData.value)
                                                 color: reward.modelData.ink
                                                 font.bold: true
