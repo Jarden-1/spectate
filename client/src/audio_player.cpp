@@ -18,7 +18,7 @@ JitterBuffer::Config jitter_config(const StreamDescription& description,
                                    const AudioPlayerConfig& config) {
     JitterBuffer::Config jitter;
     jitter.max_delay = config.max_delay.value_or(description.lifetime);
-    jitter.min_delay = std::min(jitter.min_delay, jitter.max_delay);
+    jitter.min_delay = std::min(std::max(jitter.min_delay, config.min_delay), jitter.max_delay);
     // Room for every frame a delay of max_delay holds, and a few more.
     jitter.max_frames =
         std::max(jitter.max_frames, static_cast<size_t>(jitter.max_delay / kShortestFrame) + 8);

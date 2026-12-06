@@ -470,6 +470,8 @@ void CallController::start(CallConfig config, State state) {
         };
     };
     config.playback.sound = speaker_.get();
+    config.playback.voice_volume = static_cast<float>(hearing_volume({}));
+    if (game_companion_) config.playback.voice_min_delay = std::chrono::milliseconds(40);
     Result<std::unique_ptr<Call>> started = Call::start(std::move(config), handlers(generation));
     if (!started) {
         end(tr("The call cannot start (%1).").arg(describe(started.error())));
@@ -792,7 +794,7 @@ void CallController::update_members() {
             // How a person is heard follows them to whichever device they are on.
             if (const auto told = told_hearing_.find(peer);
                 told == told_hearing_.end() || told->second != hearing) {
-                call_->set_volume(peer, hearing.muted ? 0.0f : float(hearing.volume));
+                call_->set_volume(peer, hearing.muted ? 0.0f : float(hearing_volume(hearing)));
                 told_hearing_[peer] = hearing;
             }
             QString person;
@@ -829,7 +831,7 @@ void CallController::update_members() {
                 .camera_shown = std::ranges::find(shown, peer) != shown.end(),
                 .sharing = offers(peer, false),
                 .reconnecting = call_->interrupted(peer),
-                .volume = hearing.volume,
+                .volume = hearing_volume(hearing),
                 .muted_here = hearing.muted,
                 .person = person,
                 .tag = tag,
@@ -1060,11 +1062,19 @@ QString CallController::hearing_key(const PeerId& peer) const {
     return id_of(peer);
 }
 
+double CallController::hearing_volume(const Hearing& hearing) const {
+    return hearing.volume.value_or(game_companion_ ? 1.25 : 1.0);
+}
+
 void CallController::setVolume(const QString& id, double volume) {
     const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
     const QString key = peer ? hearing_key(*peer) : id;
     Hearing hearing = hearing_.value(key);
-    hearing.volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;  // NaN: 0
+    volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;  // NaN: 0
+    if (volume == hearing_volume({}))
+        hearing.volume.reset();
+    else
+        hearing.volume = volume;
     hear(key, hearing);
 }
 
@@ -1114,9 +1124,13 @@ void CallController::load_hearing() {
     settings->beginGroup(QStringLiteral("hearing"));
     for (const QString& id : settings->childGroups()) {
         if (!PeerId::from_hex(id.toStdString())) continue;
-        const double volume = settings->value(id + QStringLiteral("/volume"), 1.0).toDouble();
-        hearing_[id] = {.volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0,
-                        .muted = settings->value(id + QStringLiteral("/muted")).toBool()};
+        Hearing hearing{.muted = settings->value(id + QStringLiteral("/muted")).toBool()};
+        const QVariant stored = settings->value(id + QStringLiteral("/volume"));
+        if (stored.isValid()) {
+            const double volume = stored.toDouble();
+            hearing.volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;
+        }
+        hearing_[id] = hearing;
     }
 }
 
@@ -1135,7 +1149,11 @@ void CallController::hear(const QString& id, Hearing hearing) {
         if (as_they_come) {
             settings->remove(group);
         } else {
-            settings->setValue(group + QStringLiteral("/volume"), hearing.volume);
+            const QString volume_key = group + QStringLiteral("/volume");
+            if (hearing.volume)
+                settings->setValue(volume_key, *hearing.volume);
+            else
+                settings->remove(volume_key);
             settings->setValue(group + QStringLiteral("/muted"), hearing.muted);
         }
     }
@@ -1145,7 +1163,7 @@ void CallController::hear(const QString& id, Hearing hearing) {
 
 void CallController::tell_hearing(const QString& id, const Hearing& hearing) {
     const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
-    if (call_ && peer) call_->set_volume(*peer, hearing.muted ? 0.0f : float(hearing.volume));
+    if (call_ && peer) call_->set_volume(*peer, hearing.muted ? 0.0f : float(hearing_volume(hearing)));
     // A person's: told to each of their members (update_members()).
 }
 

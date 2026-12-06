@@ -912,9 +912,12 @@ void Call::play(Playing<Player>& slot, const PeerId& peer, const StreamDescripti
             output->set_volume(share_volume_);
         } else if (const auto set = volumes_.find(peer); set != volumes_.end()) {
             output->set_volume(set->second);
+        } else {
+            output->set_volume(playback.voice_volume);
         }
-        player = std::make_unique<AudioPlayer>(media, peer, description, *output,
-                                               AudioPlayerConfig{.sync = voice ? nullptr : &sync_},
+        const AudioPlayerConfig audio{.sync = voice ? nullptr : &sync_,
+                                      .min_delay = voice ? playback.voice_min_delay : Duration{}};
+        player = std::make_unique<AudioPlayer>(media, peer, description, *output, audio,
                                                std::move(observer));
     } else {
         player = std::make_unique<DataPlayer>(media, peer, description, *playback.feed,
@@ -1232,7 +1235,7 @@ std::optional<AudioPlayerStats> Call::sound_stats() const {
 void Call::set_volume(const PeerId& peer, float volume) {
     volume = volume > 0.0f ? volume : 0.0f;  // as the mixer takes it, NaN 0
     std::lock_guard lock(playing_);
-    if (volume == 1.0f) {
+    if (volume == config_.playback.voice_volume) {
         volumes_.erase(peer);
     } else {
         volumes_[peer] = volume;
@@ -1246,7 +1249,7 @@ void Call::set_volume(const PeerId& peer, float volume) {
 float Call::volume(const PeerId& peer) const {
     std::lock_guard lock(playing_);
     const auto set = volumes_.find(peer);
-    return set != volumes_.end() ? set->second : 1.0f;
+    return set != volumes_.end() ? set->second : config_.playback.voice_volume;
 }
 
 void Call::set_share_volume(float volume) {

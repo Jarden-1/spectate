@@ -47,6 +47,8 @@ struct AudioPlayerConfig {
     /// Shared with the video player of the same sender, for lip sync; must
     /// outlive the player. Null: the sound keeps its own time.
     PlayoutClock* sync = nullptr;
+    /// Local buffer floor. Zero uses the jitter buffer's usual floor.
+    Duration min_delay{};
 };
 
 struct AudioPlayerStats {

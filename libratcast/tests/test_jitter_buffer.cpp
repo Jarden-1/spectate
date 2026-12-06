@@ -144,6 +144,25 @@ TEST(JitterBufferTest, WaitsForTheFirstFrameAndThenTheTarget) {
     EXPECT_EQ(next.capture_time, kSent);
 }
 
+TEST(JitterBufferTest, AVocalBufferFloorKeepsAnIsolatedLateFramePlayable) {
+    const auto path = [](FrameNumber number) -> std::optional<Duration> {
+        return number == 60 ? 65ms : 30ms;
+    };
+    Simulation regular;
+    regular.transit = path;
+    regular.run(7s, 300);
+
+    Simulation buffered({.min_delay = 40ms});
+    buffered.transit = path;
+    buffered.run(7s, 300);
+
+    EXPECT_GT(regular.buffer().stats().lost, 0u);
+    EXPECT_EQ(buffered.buffer().stats().lost, 0u);
+    EXPECT_EQ(buffered.buffer().stats().concealed, 0ms);
+    EXPECT_EQ(buffered.buffer().target(), 40ms);
+    EXPECT_EQ(buffered.frames_played().size(), 300u);
+}
+
 TEST(JitterBufferTest, LearnsHowLongTheSendersFramesAre) {
     Simulation sim;
     sim.frame = 10ms;

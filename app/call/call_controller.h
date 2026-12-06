@@ -639,10 +639,11 @@ private:
     void switch_speaker();
     /// How a member is heard on this side, as the user set it.
     struct Hearing {
-        double volume = 1.0;
+        std::optional<double> volume = std::nullopt;
         bool muted = false;
         friend bool operator==(const Hearing&, const Hearing&) = default;
     };
+    double hearing_volume(const Hearing& hearing) const;
     /// What the settings keep, and the call told it.
     void load_hearing();
     /// The rooms last left, as the settings keep them; kept anew.

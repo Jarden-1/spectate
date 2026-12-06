@@ -154,6 +154,10 @@ struct CallPlayback {
     /// Where a feed is written out; must outlive the call.
     TsOutput* feed = nullptr;
     DataPlayerConfig feed_config = {};
+    /// Default gain for each room voice, before any member-specific setting.
+    float voice_volume = 1.0f;
+    /// Local playback buffer floor for room voices. Zero uses the usual floor.
+    Duration voice_min_delay{};
 };
 
 struct CallConfig {
@@ -574,7 +578,7 @@ private:
     Playing<VideoPlayer> video_;  ///< the watched's, as is sound_
     Playing<AudioPlayer> sound_;
     std::map<PeerId, Member> members_;
-    std::map<PeerId, float> volumes_;  ///< the voices not at 1
+    std::map<PeerId, float> volumes_;  ///< the voices with a non-default gain
     float share_volume_ = 1.0f;
     Playing<DataPlayer> feed_;
     std::unique_ptr<DataPlayer> ended_feed_;  ///< writing out what it held
