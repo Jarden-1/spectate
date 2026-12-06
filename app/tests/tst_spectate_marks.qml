@@ -219,13 +219,25 @@ Rectangle {
             tryVerify(() => title.height > 0 && Math.abs(title.y + title.height - rewards.y) <= 4)
             verify(rewardSlots.x >= rewardLabel.x + rewardLabel.width)
             verify(Math.abs(rewardSlots.y + rewardSlots.height / 2 - rewardLabel.y - rewardLabel.height / 2) <= 1)
-            verify(portraitPane.height <= layer.height * .39 + 1)
+            verify(portraitPane.height <= layer.height * .58 + 1)
             verify(portraitForeground.y + portraitForeground.height > portraitFrame.height * .98)
             verify(portraitForeground.z > portraitFrame.z && rewards.visible)
             compare(board.popupType, Popup.Item)
             compare(board.items[0].name, "测试物品")
             compare(board.skills[0].name, "测试技能")
+            const experienceTray = findChild(portraitPane, "monsterExperienceTray")
+            tryVerify(() => experienceTray.visible && experienceTray.markerCount === 3)
+            board.encounter = Object.assign({}, encounter, { experience: 4 })
+            tryCompare(experienceTray, "markerCount", 4)
+            board.encounter = Object.assign({}, encounter, { experience: 0 })
+            tryVerify(() => !experienceTray.visible && experienceTray.markerCount === 0)
+            board.encounter = encounter
             const health = findChild(board.contentItem, "monsterHealthBar")
+            const info = findChild(board.contentItem, "monsterInfoPanel")
+            const level = findChild(title, "monsterLevel")
+            tryVerify(() => health.y - info.y - info.height >= 26)
+            verify(health.width >= info.width)
+            verify(level.mapToItem(title, level.width, 0).x > title.width)
             const track = findChild(health, "monsterHealthTrack")
             verify(health.visible && track.clip)
             verify(track.x > 0 && track.x < health.capWidth)
@@ -321,10 +333,10 @@ Rectangle {
             try {
                 board.surface = surface
                 verify(board.width > surface.width * .70 && board.width < surface.width * .85)
-                verify(board.skillSize > 62)
+                verify(board.skillSize > 69)
                 surface.width = 410
                 compare(board.width, 384)
-                compare(board.skillSize, 62)
+                compare(board.skillSize, 69)
             } finally {
                 board.surface = layer
                 surface.destroy()

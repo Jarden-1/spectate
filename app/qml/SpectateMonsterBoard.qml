@@ -15,12 +15,13 @@ Popup {
     readonly property var skills: lineup.filter(entry => entry?.skill)
     readonly property int slots: items.reduce((sum, item) => sum + cardSpan(item), 0)
     readonly property real layoutScale: Math.max(1, width / 825)
-    readonly property real skillSize: Math.round(62 * layoutScale)
+    readonly property real skillSize: Math.round(69 * layoutScale)
     readonly property var tierColors: ["#db9467", "#c6d2e7", "#ffe079", "#95e8fa", "#ff9e62"]
     readonly property int encounterTier: tierColors[encounter?.tier] ? Number(encounter.tier) : 0
+    readonly property real experienceReward: Number(encounter?.experience || 0)
     readonly property var rewards: [
         { label: "金币", value: Number(encounter?.gold || 0), icon: "reward-coins", fallback: "coins", ink: "#ffd15d" },
-        { label: "经验", value: Number(encounter?.experience || 0), icon: "reward-xp", fallback: "xp", ink: "#8de0ff" },
+        { label: "经验", value: experienceReward, icon: "reward-xp", fallback: "xp", ink: "#8de0ff" },
         { label: "战利品", value: Number(encounter?.loot || 0), icon: "reward-loot", fallback: "loot", ink: "#f8d9ad" }
     ].filter(reward => reward.value > 0)
     property var selected: null
@@ -63,16 +64,20 @@ Popup {
                 id: encounterHeader
                 Layout.fillWidth: true
                 columns: width >= 470 ? 2 : 1
-                columnSpacing: 18
+                readonly property int levelOverhang: Math.round(13 * monsterBoard.layoutScale)
+                columnSpacing: Math.round(24 * monsterBoard.layoutScale)
                 rowSpacing: 12
                 Item {
                     id: portraitPane
                     objectName: "monsterPortraitPane"
                     Layout.fillWidth: true
-                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .57 : encounterHeader.width
-                    Layout.preferredHeight: Math.min(274 * monsterBoard.layoutScale, surface.height * .39, width * .89)
+                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .61 : encounterHeader.width
+                    Layout.preferredHeight: Math.min(390 * monsterBoard.layoutScale,
+                        surface.height * (encounterHeader.columns === 2 ? .58 : .39), width * .89)
                     Item {
-                        anchors.centerIn: parent
+                        anchors.verticalCenter: parent.verticalCenter
+                        x: encounterHeader.columns === 2 ? Math.round(5 * monsterBoard.layoutScale)
+                            : (parent.width - width) / 2
                         height: parent.height
                         width: Math.min(parent.width, height * 729 / 647)
                         Image {
@@ -125,18 +130,74 @@ Popup {
                             fillMode: Image.PreserveAspectFit
                             asynchronous: true
                         }
+                        Rectangle {
+                            id: experienceTray
+                            objectName: "monsterExperienceTray"
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            anchors.bottom: parent.bottom
+                            anchors.bottomMargin: parent.height * .036
+                            z: 2
+                            width: experienceGems.width + gemSize * .65
+                            height: experienceGems.height + gemSize * .30
+                            radius: height * .23
+                            color: "#1e2a34"
+                            border.color: "#56717e"
+                            readonly property int markerCount: experienceMarkers.count
+                            visible: markerCount > 0
+                            readonly property int gemSize: Math.round(Math.min(parent.width * .066,
+                                parent.width / Math.max(4, markerCount + 3)))
+                            Accessible.role: Accessible.StaticText
+                            Accessible.name: "经验奖励 " + monsterBoard.experienceReward
+                            Row {
+                                id: experienceGems
+                                anchors.centerIn: parent
+                                spacing: Math.round(experienceTray.gemSize * .17)
+                                Repeater {
+                                    id: experienceMarkers
+                                    // Guard against an unbounded number of delegates from a room snapshot.
+                                    model: Number.isInteger(monsterBoard.experienceReward) &&
+                                        monsterBoard.experienceReward > 0 && monsterBoard.experienceReward <= 12
+                                        ? monsterBoard.experienceReward : 0
+                                    delegate: Item {
+                                        objectName: "monsterExperienceGem"
+                                        width: experienceTray.gemSize
+                                        height: Math.round(width * .73)
+                                        Image {
+                                            id: experienceGem
+                                            anchors.fill: parent
+                                            source: monsterBoard.cardArt["reward-xp"] || monsterBoard.cardArt["xp"] || ""
+                                            fillMode: Image.PreserveAspectFit
+                                            asynchronous: true
+                                        }
+                                        Rectangle {
+                                            anchors.centerIn: parent
+                                            width: parent.height * .64
+                                            height: width
+                                            rotation: 45
+                                            color: "#4db6f5"
+                                            visible: experienceGem.status !== Image.Ready
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.alignment: Qt.AlignBottom
-                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .38 : encounterHeader.width
+                    Layout.preferredWidth: encounterHeader.columns === 2 ? encounterHeader.width * .36 : encounterHeader.width
                     spacing: Math.round(11 * monsterBoard.layoutScale)
                     ColumnLayout {
+                        id: infoPanel
                         objectName: "monsterInfoPanel"
                         Layout.fillWidth: true
+                        readonly property int rightInset: levelBadge.visible ? encounterHeader.levelOverhang : 0
+                        Layout.leftMargin: Math.round(5 * monsterBoard.layoutScale)
+                        Layout.rightMargin: rightInset
                         spacing: -3
                         Pane {
+                            id: titlePanel
                             objectName: "monsterTitlePanel"
                             Layout.fillWidth: true
                             horizontalPadding: 19
@@ -145,9 +206,12 @@ Popup {
                                 artKey: "reward-title-" + monsterBoard.encounterTier
                                 slice: 20
                             }
-                            contentItem: RowLayout {
+                            contentItem: Item {
+                                implicitHeight: Math.max(titleLabels.implicitHeight, levelBadge.height)
                                 ColumnLayout {
-                                    Layout.fillWidth: true
+                                    id: titleLabels
+                                    anchors.fill: parent
+                                    anchors.rightMargin: levelBadge.visible ? levelBadge.width - encounterHeader.levelOverhang : 0
                                     spacing: 1
                                     Label {
                                         Layout.fillWidth: true
@@ -168,9 +232,13 @@ Popup {
                                     }
                                 }
                                 Item {
+                                    id: levelBadge
                                     objectName: "monsterLevel"
-                                    Layout.preferredWidth: 47
-                                    Layout.preferredHeight: 35
+                                    anchors.right: parent.right
+                                    anchors.rightMargin: -(titlePanel.rightPadding + encounterHeader.levelOverhang)
+                                    anchors.verticalCenter: parent.verticalCenter
+                                    width: Math.round(44 * monsterBoard.layoutScale)
+                                    height: Math.round(width * .78)
                                     visible: monsterBoard.encounter?.level > 0
                                     Image { anchors.fill: parent; source: monsterBoard.cardArt["reward-level"] || "" }
                                     Image {
@@ -183,7 +251,7 @@ Popup {
                                         Accessible.name: "等级 " + text
                                         color: "#8dd6f0"
                                         font.bold: true
-                                        font.pixelSize: 19
+                                        font.pixelSize: Math.round(levelBadge.height * .60)
                                     }
                                 }
                             }
@@ -194,7 +262,7 @@ Popup {
                             Layout.fillWidth: true
                             visible: monsterBoard.rewards.length > 0
                             horizontalPadding: 16
-                            verticalPadding: 11
+                            verticalPadding: 12
                             background: EncounterPlate {
                                 artKey: "reward-panel-" + monsterBoard.encounterTier
                                 slice: 26
@@ -269,6 +337,8 @@ Popup {
                         objectName: "monsterHealthBar"
                         readonly property int capWidth: 17
                         Layout.fillWidth: true
+                        Layout.rightMargin: infoPanel.rightInset
+                        Layout.topMargin: Math.round(22 * monsterBoard.layoutScale)
                         Layout.preferredHeight: 23
                         visible: monsterBoard.encounter?.health > 0
                         radius: 4
@@ -322,6 +392,8 @@ Popup {
                         id: skillTiles
                         objectName: "monsterSkills"
                         Layout.fillWidth: true
+                        Layout.rightMargin: infoPanel.rightInset
+                        Layout.topMargin: Math.round(6 * monsterBoard.layoutScale)
                         Layout.preferredHeight: skillRows.implicitHeight
                         visible: monsterBoard.skills.length > 0
                         readonly property int perRow: Math.max(1, Math.floor(
