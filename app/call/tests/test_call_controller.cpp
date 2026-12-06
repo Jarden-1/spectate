@@ -12,6 +12,7 @@
 
 #include <gtest/gtest.h>
 
+#include <QClipboard>
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
@@ -19,6 +20,7 @@
 #include <QFileInfo>
 #include <QGuiApplication>
 #include <QImage>
+#include <QScopeGuard>
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QUrl>
@@ -261,6 +263,35 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     for (const QString& private_text :
          {"Private", "private-invite", "123456ab", "192.0.2.1", "2001:db8::1", "unfinished"})
         EXPECT_FALSE(result.contains(private_text));
+}
+
+TEST_F(CallControllerTest, CopiesDiagnosticsForBothRoles) {
+    both_in();
+    if (HasFatalFailure()) return;
+
+    const QDir profiles = QFileInfo(data_folder()).absoluteDir();
+    ASSERT_TRUE(QDir().mkpath(profiles.absolutePath()));
+    QTemporaryDir profile(profiles.filePath("spectate-log-test-XXXXXX"));
+    ASSERT_TRUE(profile.isValid());
+    const QString saved_name = QCoreApplication::applicationName();
+    const QScopeGuard restore_name([&] { QCoreApplication::setApplicationName(saved_name); });
+    QCoreApplication::setApplicationName(QFileInfo(profile.path()).fileName());
+    ASSERT_EQ(QDir(data_folder()).absolutePath(), QDir(profile.path()).absolutePath());
+
+    QFile log(profile.filePath("ratcast.log"));
+    ASSERT_TRUE(log.open(QIODevice::WriteOnly));
+    ASSERT_GT(log.write("[2026-12-06 10:50:24.321] [INFO ] [app] opening room\n"), 0);
+    log.close();
+    ASSERT_TRUE(ann_.copySpectateDiagnostics("0.3.0-dev.37", true));
+    EXPECT_TRUE(
+        QGuiApplication::clipboard()->text().startsWith("Bazaar Spectate 0.3.0-dev.37 · 房主"));
+    ASSERT_TRUE(bob_.copySpectateDiagnostics("0.3.0-dev.37", false));
+    const QString viewer_log = QGuiApplication::clipboard()->text();
+    EXPECT_TRUE(viewer_log.startsWith("Bazaar Spectate 0.3.0-dev.37 · 观众"));
+    EXPECT_TRUE(viewer_log.contains("[app] opening room"));
+    ASSERT_TRUE(log.remove());
+    EXPECT_FALSE(bob_.copySpectateDiagnostics("0.3.0-dev.37", false));
+    EXPECT_EQ(QGuiApplication::clipboard()->text(), viewer_log);
 }
 
 TEST_F(CallControllerTest, OneMakesARoomAndAnotherJoins) {
