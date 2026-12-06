@@ -1,5 +1,6 @@
 #include "ratcast/client/video_player.h"
 
+#include <algorithm>
 #include <chrono>
 #include <utility>
 
@@ -38,6 +39,7 @@ Result<void> VideoPlayer::start() {
     {
         std::lock_guard lock(stats_mutex_);
         stats_.pace.restart();
+        last_decode_.reset();
     }
     thread_ = std::thread(&VideoPlayer::run, this);
     if (Result<void> subscribed = session_.subscribe(peer_, stream_); !subscribed) {
@@ -69,14 +71,22 @@ void VideoPlayer::stop() {
 
 void VideoPlayer::push(EncodedFrame frame) {
     const Timestamp now = SteadyClock::instance().now();
+    size_t queued = 0;
     size_t dropped = 0;
+    Duration arrival_span{}, capture_span{};
+    std::optional<Timestamp> last_decode;
     bool need_keyframe = false;
     {
         std::lock_guard lock(mutex_);
         if (!running_) return;
         if (queue_.size() >= config_.max_queued_frames) {
             // Skip the backlog, but keep a keyframe already available to decode.
-            dropped = queue_.size();
+            queued = queue_.size();
+            if (!queue_.empty()) {
+                arrival_span = now - queue_.front().at;
+                capture_span = frame.info.capture_time - queue_.front().frame.info.capture_time;
+            }
+            dropped = queued;
             queue_.clear();
             awaiting_keyframe_ = true;
             need_keyframe = !frame.info.keyframe;
@@ -88,11 +98,21 @@ void VideoPlayer::push(EncodedFrame frame) {
         std::lock_guard lock(stats_mutex_);
         ++stats_.frames;
         stats_.dropped += dropped;
+        if (dropped) last_decode = last_decode_;
     }
-    if (dropped)
+    if (dropped) {
+        const auto millis = [](Duration duration) {
+            return std::chrono::duration_cast<std::chrono::milliseconds>(
+                       std::max(Duration::zero(), duration))
+                .count();
+        };
         LOG_INFO("client",
                  "stream " << stream_ << ": playback queue full; "
-                           << (need_keyframe ? "requesting keyframe" : "using arriving keyframe"));
+                           << (need_keyframe ? "requesting keyframe" : "using arriving keyframe")
+                           << ", queued " << queued << ", arrival span " << millis(arrival_span)
+                           << " ms, capture span " << millis(capture_span) << " ms, last decode "
+                           << (last_decode ? millis(now - *last_decode) : -1) << " ms");
+    }
     if (need_keyframe) {
         request_keyframe();
     } else {
@@ -173,7 +193,10 @@ void VideoPlayer::decode(const Arrival& arrival) {
         std::lock_guard lock(stats_mutex_);
         stats_.decode_time += took;
         stats_.max_decode_time = std::max(stats_.max_decode_time, took);
-        if (!decoded) ++stats_.decode_errors;
+        if (decoded)
+            last_decode_ = SteadyClock::instance().now();
+        else
+            ++stats_.decode_errors;
     }
     if (!decoded) {
         LOG_WARN("client", "stream " << stream_ << ": frame " << frame.info.number

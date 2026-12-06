@@ -44,7 +44,8 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"(\[node\] Peer [0-9a-f]{8} (?:connected|disconnected) \([a-zA-Z ]+\)$|)"
         R"(\[call\] (?:(?:no longer )?sending (?:window|sound|camera) \d+$|)"
         R"((?:stopped )?playing (?:window|sound|camera) \d+ \([A-Za-z0-9 ,x]+\) of [0-9a-f]{8}$)|)"
-        R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at |playback queue full; (?:using arriving keyframe|requesting keyframe)$))|)"
+        R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at |playback queue full; (?:using arriving keyframe|requesting keyframe))"
+        R"((?:, queued \d+, arrival span \d+ ms, capture span \d+ ms, last decode (?:\d+|-1) ms)?$))|)"
         R"(\[engine\] video (?:encoder|decoder): |\[qml\] Spectate (?:game-video submission FPS |)"
         R"(laser (?:hold|toggle|off) (?:host|viewer) camera (?:true|false)$|)"
         R"(sharing toolbar collapsed (?:true|false)$)))"));
@@ -82,6 +83,8 @@ bool CallController::copySpectateDiagnostics(const QString& version, bool hostin
 namespace {
 
 constexpr auto kSpectateDeliveryWindow = std::chrono::milliseconds(300);
+// A repaired frame can unblock 72 pictures at 240 Hz within that window.
+constexpr size_t kSpectatePictureQueue = 96;
 
 uint32_t display_refresh_rate(HWND window) {
     MONITORINFOEXW monitor{};
@@ -122,6 +125,9 @@ void CallController::openSpectateRoom(const QString& link, bool host, bool manag
         config.built_in_servers.clear();
         config.dht_seed_dir.clear();
         config.screen_via_server = host;
+#ifdef Q_OS_WIN
+        config.playback.picture_queue_frames = kSpectatePictureQueue;
+#endif
     } else if (!meet_at_server(config)) {
         return;
     }
@@ -165,6 +171,8 @@ void CallController::shareGameWindow(const QString& window) {
         // Allow another repair round on a relayed connection before a frame expires.
         config.latency = kSpectateDeliveryWindow;
         config.video.frame_rate_num = display_refresh_rate(hwnd);
+        // Periodic recovery points also cover a lost keyframe request.
+        config.video.keyframe_interval = 2 * std::min(config.video.frame_rate_num, 120u);
         auto source =
             wgc::capture_window(hwnd, {.monitors = false, .gpu = true, .max_frame_rate = 0});
         if (source) {

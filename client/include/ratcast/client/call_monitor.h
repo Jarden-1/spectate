@@ -114,6 +114,8 @@ struct SentStreamReport {
     uint64_t dropped = 0;  ///< frames not sent to a viewer whose queue was full
     size_t viewers = 0;
     size_t relayed = 0;  ///< of the viewers, those another viewer passes it on to
+    uint64_t keyframe_requests = 0;  ///< from subscribers and relays
+    uint64_t keyframes_asked = 0;    ///< forwarded to the publisher
     Verdict verdict;
 };
 
@@ -134,6 +136,7 @@ struct ReceivedVideoReport {
     double passed_on_bitrate = 0;  ///< what it passes on to them, all of it
     bool sealed = false;           ///< came sealed end to end, and opened
     uint64_t unopened = 0;         ///< dropped unread: no key for them, or passed on unsealed
+    uint64_t keyframe_requests = 0;  ///< immediate player requests and frame tracker retries
     Verdict verdict;
 };
 

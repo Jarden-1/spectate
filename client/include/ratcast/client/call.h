@@ -123,6 +123,8 @@ struct CallPlayback {
     /// Pictures, on the video player's thread.
     VideoPlayer::Sink pictures = {};
     VideoPlayerConfig video = {};  ///< its `sync` is the call's own
+    /// The video queue for shared pictures, if different from cameras.
+    std::optional<size_t> picture_queue_frames;
     /// The video codecs this side tells senders it decodes as they come
     /// (Presence::decodes), best first, which their pictures to it follow;
     /// none: this device's (live_video_decoders()). Said only where pictures

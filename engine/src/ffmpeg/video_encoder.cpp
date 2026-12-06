@@ -144,6 +144,9 @@ void tune_amf(const VideoEncoderConfig&, AVCodecContext&, av::Dictionary& option
     options.set("usage", "ultralowlatency");
     options.set("rc", "cbr");
     options.set("quality", "speed");
+    // A recovery picture must reset decoder references. AMF otherwise forces
+    // an intra-only picture that FFmpeg does not mark as a random access point.
+    options.set("forced_idr", "1");
 }
 
 void tune_svtav1(const VideoEncoderConfig& config, AVCodecContext& context,

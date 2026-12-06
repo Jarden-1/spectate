@@ -148,6 +148,7 @@ private:
 
     mutable std::mutex stats_mutex_;
     VideoPlayerStats stats_;
+    std::optional<Timestamp> last_decode_;
 };
 
 }  // namespace ratcast

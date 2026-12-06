@@ -106,6 +106,8 @@ SentStreamReport sent_video(const VideoPublisherStats& now, const VideoPublisher
     sent.encode_time = Interval::mean(now.encode_time - before.encode_time, frames);
     sent.skipped = now.skipped - before.skipped;
     sent.keyframes = now.keyframes - before.keyframes;
+    sent.keyframe_requests = session.keyframe_requests - session_before.keyframe_requests;
+    sent.keyframes_asked = session.keyframes_asked - session_before.keyframes_asked;
     sent.dropped = session.backpressure_drops - session_before.backpressure_drops;
 
     Verdict& verdict = sent.verdict;
@@ -212,6 +214,8 @@ ReceivedVideoReport received_video(const ReceivedVideoStats& now, const Received
     video.late = frames.late - frames_before.late;
     video.dropped =
         (frames.undecodable - frames_before.undecodable) + (player.dropped - before.player.dropped);
+    video.keyframe_requests = (frames.keyframe_requests - frames_before.keyframe_requests) +
+                              (player.keyframe_requests - before.player.keyframe_requests);
     video.buffer = player.delay;
     video.passed_on_to = now.stream.relaying_to;
     video.passed_on_bitrate =
@@ -361,11 +365,13 @@ std::string sent_line(const SentStreamReport& s) {
         case MediaKind::Video:
             return format(
                 "sent %-10s %s %s%s  %3.0f fps (source %3.0f)  %s (aim %s)  encode %5.2f ms"
-                "  viewers %s  skipped %llu  keyframes %llu  dropped %llu  %s",
+                "  viewers %s  skipped %llu  keyframes %llu  dropped %llu"
+                "  keyframe requests %llu (encoder %llu)  %s",
                 s.label.c_str(), size(s.width, s.height).c_str(), s.encoder.c_str(),
                 s.gpu_input ? " (GPU)" : "", s.fps, s.source_fps, rate(s.bitrate).c_str(),
                 rate(s.target).c_str(), ms(s.encode_time), viewers(s).c_str(), count(s.skipped),
-                count(s.keyframes), count(s.dropped), quality(s.verdict).c_str());
+                count(s.keyframes), count(s.dropped), count(s.keyframe_requests),
+                count(s.keyframes_asked), quality(s.verdict).c_str());
         case MediaKind::Audio:
             return format(
                 "sent %-10s %s  %3.0f fps  %s  encode %5.2f ms  viewers %zu  dropped %llu"
@@ -385,12 +391,14 @@ std::string video_line(const char* name, const ReceivedVideoReport& v) {
     const LatencyHistogram& frame = v.pace.intervals();
     return format(
         "%-15s %s %s  %3.0f fps  %s  decode %5.2f ms  frame %5.1f ms (p95 %5.1f, max %5.1f,"
-        " jitter %4.1f)  buffer %3.0f ms  lost %llu  late %llu  dropped %llu%s%s  %s",
+        " jitter %4.1f)  buffer %3.0f ms  lost %llu  late %llu  dropped %llu%s%s"
+        "  keyframe requests %llu  %s",
         name, size(v.width, v.height).c_str(), v.decoder.c_str(), v.fps, rate(v.bitrate).c_str(),
         ms(v.decode_time), ms(frame.percentile(0.5)), ms(frame.percentile(0.95)), ms(frame.max()),
         ms(v.pace.jitter()), ms(v.buffer), static_cast<unsigned long long>(v.lost),
         static_cast<unsigned long long>(v.late), static_cast<unsigned long long>(v.dropped),
-        passing_on(v).c_str(), v.sealed ? "  sealed" : "", quality(v.verdict).c_str());
+        passing_on(v).c_str(), v.sealed ? "  sealed" : "",
+        static_cast<unsigned long long>(v.keyframe_requests), quality(v.verdict).c_str());
 }
 
 std::string sound_line(const char* name, const ReceivedSoundReport& s) {

@@ -884,6 +884,8 @@ void Call::play(Playing<Player>& slot, const PeerId& peer, const StreamDescripti
         if (!sink) return;
         VideoPlayerConfig video = playback.video;
         video.sync = camera ? nullptr : &sync_;
+        if (!camera && playback.picture_queue_frames)
+            video.max_queued_frames = *playback.picture_queue_frames;
         player = std::make_unique<VideoPlayer>(media, peer, description, std::move(sink), video);
     } else if constexpr (std::is_same_v<Player, AudioPlayer>) {
         // A voice keeps its own time; the other sound goes with the pictures.

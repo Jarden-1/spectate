@@ -257,6 +257,9 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[qml] Spectate laser hold viewer camera true Private");
     record("[call] sending camera 3");
     record("[client] stream 1: playback queue full; using arriving keyframe");
+    record(
+        "[client] stream 1: playback queue full; requesting keyframe, queued 96, arrival span "
+        "4 ms, capture span 395 ms, last decode 12 ms");
     ASSERT_GT(log.write(prefix + "[stats] unfinished"), 0);
     log.close();
 
@@ -271,6 +274,8 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     EXPECT_TRUE(result.contains("sharing toolbar collapsed false"));
     EXPECT_TRUE(result.contains("sending camera 3"));
     EXPECT_TRUE(result.contains("playback queue full; using arriving keyframe"));
+    EXPECT_TRUE(
+        result.contains("queued 96, arrival span 4 ms, capture span 395 ms, last decode 12 ms"));
     for (const QString& private_text :
          {"Private", "private-invite", "123456ab", "192.0.2.1", "2001:db8::1", "unfinished"})
         EXPECT_FALSE(result.contains(private_text));

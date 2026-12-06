@@ -114,6 +114,12 @@ TEST_P(GpuEncodingTest, GpuPicturesComeBack) {
     }
     if (!encoder_->info().hardware) EXPECT_FALSE(encoder_->info().gpu_input);
     for (uint64_t i = 0; i < 20; ++i) {
+        if (i == 10 && GetParam().codec == Codec::AV1) {
+            // A viewer missing the earlier pictures has to restart here.
+            auto fresh = open_video_decoder({GetParam().codec, {}});
+            ASSERT_TRUE(fresh);
+            decoder_ = std::move(*fresh);
+        }
         EXPECT_EQ(round_trip(on_gpu(pattern(i)), i == 10), time_of(i)) << "picture " << i;
     }
 }

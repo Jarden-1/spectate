@@ -100,7 +100,8 @@ protected:
         sender_ = &loopback_.add(sender_id_, SessionHandlers{
                                                  .keyframe_needed =
                                                      [this](StreamId) {
-                                                         if (VideoPublisher* p = publisher_.get())
+                                                         if (VideoPublisher* p = publisher_.get();
+                                                             p && respond_to_keyframe_requests_)
                                                              p->request_keyframe();
                                                      },
                                              });
@@ -192,6 +193,7 @@ protected:
     std::unique_ptr<VideoPublisher> publisher_;
     std::unique_ptr<VideoPlayer> player_;
     std::atomic<VideoPlayer*> player_ptr_{nullptr};
+    std::atomic<bool> respond_to_keyframe_requests_{true};
 };
 
 }  // namespace
@@ -236,6 +238,27 @@ TEST_F(VideoPipelineTest, AStillScreenStillReachesANewViewer) {
     ASSERT_TRUE(
         wait_for_picture([](const VideoFrame& p) { return read_timestamp(p) == stamp(2); }));
     EXPECT_GE(publisher_->stats().repeated, 1u);
+}
+
+TEST_F(VideoPipelineTest, PeriodicKeyframesReachAnAlreadyPlayingViewer) {
+    VideoPublisherConfig config;
+    config.encoder.keyframe_interval = 12;
+    publisher_ = std::make_unique<VideoPublisher>(*sender_, config);
+    ASSERT_TRUE(publisher_->start(pattern_));
+    play();
+    ASSERT_TRUE(eventually([&] { return picture_count() >= 4; }));
+    respond_to_keyframe_requests_ = false;
+    // Lose references even though the publisher ignores recovery requests.
+    receiver_->request_keyframe(sender_id_, config.stream);
+    ASSERT_TRUE(eventually([&] {
+        const auto received = receiver_->incoming_stats(sender_id_, config.stream);
+        return received && received->frames.undecodable > 0;
+    }));
+    const size_t recovered_at = picture_count();
+    ASSERT_TRUE(eventually([&] { return picture_count() > recovered_at + 24; }));
+    EXPECT_GE(publisher_->stats().keyframes, 3u);
+    EXPECT_EQ(player_->stats().keyframe_requests, 0u);
+    EXPECT_EQ(player_->stats().decode_errors, 0u);
 }
 
 TEST_F(VideoPipelineTest, FollowsTheSourceToANewSize) {
