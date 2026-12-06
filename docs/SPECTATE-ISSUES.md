@@ -536,3 +536,24 @@
 - Moonlight 分开记录接收、解码和呈现帧率，也分开记连接丢帧、抖动丢帧和呈现队列。Sunshine 把编码码率上限设为独立配置。Spectate 应把房主→服务器和服务器→观众的信号也分开记录，便于核对降码率到底由哪一段触发。 [Moonlight 视频统计](https://github.com/moonlight-stream/moonlight-qt/blob/master/app/streaming/video/ffmpeg.cpp) · [Sunshine 配置](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html#max_bitrate)
 
 拟先在相同 1080 行、相同源帧率和素材下复现稳定带宽、短时抖动和持续限速。用发送与转发两段的排队、有效吞吐和过期帧判断何时恢复码率，比较反复降码率的次数、迟到帧和持续运动画质。在该回归建立后再测独立的 1440 行选项及其按带宽回退。该调研未改变 `dev.37` 的码率策略。
+
+### 公网出口与高清共享
+
+| 编号 | 发现版本 | 问题与验收方式 | 状态 | 修复版本 | 验证结果 |
+| --- | --- | --- | --- | --- | --- |
+| SP-162 | `0.3.0-dev.37` | 区分 SP-160 的公网出口瓶颈、单一观众的线路和传输限速。验证 1440 行的编码、传输和解码能力，并评估现网可用性。 | 已定位当前公网有效出口，1440 行本机链路通过，公网画质待验收 | 待确认 | 两个独立接收端同时拉取官网 EXE 同源的 ZIP，服务器稳态总出网约 5.2 Mbit/s。1440 行已在不受限的本机通信中实际发送和解码。当前正式设置仍为 1080 行。 |
+
+#### SP-162 实测
+
+2026-12-06 对与观战 API 同公网地址的官网用 HTTPS Range 做了三段各约 13 秒的测试。两端均使用 IPv4 直连，服务端读取网卡每秒发送字节数。Windows 单流时稳态平均 5.12 Mbit/s，腾讯云测试机单流为 4.70 Mbit/s，两边并发时总量为 5.22 Mbit/s。两条流并发后分摊出口，未取得各自单流速率。由媒体服务器本机绕开公网访问源站，同一文件的 8 MiB 区间在约 44 ms 内读完。检查到的 nginx 配置没有为下载位置设置限速。观战视频的反复排队也来自服务器下行。实测有效公网出口约 5 Mbit/s，云平台登记的套餐值待确认。 [公网 IP 带宽和监控说明](https://docs.volcengine.com/docs/ElasticIPAddress/viewmonitoringdata?lang=zh)
+
+Windows 本机使用现有 `ratcast-send`、`ratcast-recv` 和 `ratcast-netsim`，同一合成画面、AV1 NVENC、每项约 22 秒，模拟链路单向 20 ms 延迟和 5 Mbit/s 上限。首次代理启动时本地监听地址的端口 0 被解析器拒绝，改为明确的空闲回环端口后完成四项测试。测试中 1728×1080 源实际约 120 FPS，2304×1440 合成源实际约 60 FPS。此处统计解码播放帧率，真实游戏和双设备跨网帧率待验。
+
+| 发送尺寸 | 传输条件 | 目标上限 | 接收帧率 | 迟到帧／可见间断 | 延时 p95 |
+| --- | --- | --- | --- | --- | --- |
+| 1728×1080 | 模拟 5 Mbit/s | 8 Mbit/s | 117.0 FPS | 71／4 | 151.6 ms |
+| 1728×1080 | 模拟 5 Mbit/s | 4 Mbit/s | 119.2 FPS | 0／0 | 59.4 ms |
+| 2304×1440 | 模拟 5 Mbit/s | 12 Mbit/s | 59.2 FPS | 16／2 | 155.6 ms |
+| 2304×1440 | 回环直连 | 12 Mbit/s | 60.1 FPS | 0／0 | 28.7 ms |
+
+Moonlight 把 1080 行与 1440 行做成独立选项，默认码率同时参考像素数量和帧率。WebRTC 单独决定分辨率或帧率回退，画质驱动的升档可以受当前码率约束。LiveKit 给每位观众挑适合的分辨率层，并停发没人观看的层。Spectate 当前单编码加单路房主上传，服务器给每位观众各送一份，约 4 Mbit/s 的视频转发给三位观众需要约 12 Mbit/s 有效视频出流，另有协议余量。现有 `SizeAdapter` 和码率换算 26 项测试通过。下一项验证是在现服双设备上测试 1080 行的 4 Mbit/s 上限，确认文字画质及帧率。1440 行回环实收约 9.93 Mbit/s，应在有余量的实际链路对照游戏场景，并验证选中上限、稳态升档和拥塞回退。 [Moonlight 设置与码率](https://github.com/moonlight-stream/moonlight-qt/blob/master/app/settings/streamingpreferences.cpp) · [WebRTC 分辨率适配](https://webrtc.googlesource.com/src/%2B/4c07605f8d55a8ea96937e3f775226200692e923/video/adaptation/video_stream_adapter.cc) · [LiveKit 分层转发](https://docs.livekit.io/transport/media/advanced/#video-simulcast)
