@@ -156,9 +156,10 @@ void CallController::shareGameWindow(const QString& window) {
         config.window = true;
         config.sound = false;
         config.max_lines = 1080;
-        // Keep the 1080-line stream and its bitrate ceiling stable at high refresh rates.
-        config.adapt_size = false;
+        // Keep 1080 lines on a healthy link even at high refresh rates.
         config.bitrate_by_size = false;
+        config.video.bitrate = 4'000'000;
+        config.size_adaptation_bitrate = 5'000'000;
         // Allow another repair round on a relayed connection before a frame expires.
         config.latency = kSpectateDeliveryWindow;
         config.video.frame_rate_num = display_refresh_rate(hwnd);

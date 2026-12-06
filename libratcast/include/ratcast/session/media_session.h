@@ -173,6 +173,8 @@ struct SessionConfig {
     /// Watch nothing and pass on what senders hand this node: a server, an
     /// SFU (see above). Says so to every peer; plays and keeps no frame.
     bool forwarder = false;
+    /// Total rate-controlled payload budget for all copies sent by this forwarder.
+    uint64_t forwarding_budget_bps = 0;
     /// Seal this node's frames end to end, and take a frame passed on by
     /// another only sealed (see above). False: this node's go as they are.
     bool seal = true;

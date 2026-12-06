@@ -87,6 +87,8 @@ struct SizeAdapterConfig {
     uint32_t frame_rate = 60;
     /// What a size needs, as bitrate_for_size() says.
     uint32_t at_1080p60 = 8'000'000;
+    /// When set, use this 1080-line reference at the current capture frame rate.
+    uint32_t at_1080p = 0;
 };
 
 class SizeAdapter {

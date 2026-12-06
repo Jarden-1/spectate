@@ -35,8 +35,9 @@ Result<std::unique_ptr<Server>> Server::start(ServerConfig config) {
 
 Server::Server(const ServerConfig& config)
     : node_(std::make_unique<librats::Node>(node_config(config))) {
-    media_ = node_->add_subsystem(
-        std::make_unique<MediaService>(SessionHandlers{}, SessionConfig{.forwarder = true}));
+    media_ = node_->add_subsystem(std::make_unique<MediaService>(
+        SessionHandlers{},
+        SessionConfig{.forwarder = true, .forwarding_budget_bps = config.forwarding_budget_bps}));
     librats::Rendezvous::Config meeting;
     meeting.serve = true;
     rendezvous_ = node_->add_subsystem(std::make_unique<librats::Rendezvous>(meeting));

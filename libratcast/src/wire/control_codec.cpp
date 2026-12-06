@@ -152,6 +152,8 @@ void write(Out& out, const RelayedPath& path) {
     if (s.capacity) out.varint(*s.capacity);
     if (s.delivered) out.varint(*s.delivered);
     if (s.carried) out.varint(*s.carried);
+    // Appended after the original fields so older senders still read path telemetry.
+    if (path.forwarding_budget) out.varint(*path.forwarding_budget);
 }
 
 template <typename Out>
@@ -349,6 +351,7 @@ Result<ControlMessage> read_relayed_path(Reader& in) {
     if (flags & kCapacity) s.capacity = in.varint();
     if (flags & kDelivered) s.delivered = in.varint();
     if (flags & kCarried) s.carried = in.varint();
+    if (in.remaining() != 0) path.forwarding_budget = in.varint();
     if (!in.ok()) return fail(in.error());
     return ControlMessage{path};
 }

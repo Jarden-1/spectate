@@ -71,8 +71,9 @@ SizeAdapter::SizeAdapter(SizeAdapterConfig config, Timestamp now)
       watched_since_(now) {}
 
 uint32_t SizeAdapter::needs(uint32_t lines, double aspect) const noexcept {
-    return bitrate_for_size(uint32_t(lines * aspect), lines, config_.frame_rate,
-                            config_.at_1080p60);
+    const uint32_t frame_rate = config_.at_1080p ? 60 : config_.frame_rate;
+    const uint32_t reference = config_.at_1080p ? config_.at_1080p : config_.at_1080p60;
+    return bitrate_for_size(uint32_t(lines * aspect), lines, frame_rate, reference);
 }
 
 std::optional<uint32_t> SizeAdapter::next_up() const noexcept {

@@ -31,9 +31,10 @@
  *                     varint viewers, then each viewer's 32-byte id
  *   RelayedPath       prefix, varint stream, the viewer's 32-byte id,
  *                     u8 flags (bit 0 starting, 1 expired, 2 backpressured,
- *                     3 a capacity follows, 4 a delivered follows),
- *                     varint queue delay (µs), varint round trip (µs),
- *                     [varint capacity (bit/s)], [varint delivered (bit/s)]
+ *                     3 capacity follows, 4 delivered follows, 5 carried follows),
+ *                     varint queue delay, round trip, queue rise (µs),
+ *                     [varint capacity], [varint delivered], [varint carried],
+ *                     [trailing varint forwarder's budget for this copy] (bit/s)
  *   Uplink            prefix, u8 1 + varint capacity (bit/s), or u8 0: not known
  *   CannotReach       prefix, varint stream, the viewer's 32-byte id
  *   Forwarder         prefix
@@ -143,9 +144,11 @@ inline constexpr size_t kMaxForwarded = 64;
 struct RelayedPath {
     StreamId stream = 0;
     PeerId viewer;
-    PathSignal signal;
+    PathSignal signal{};
     /// A frame was held back for the viewer since the last: its queue was full.
     bool backpressured = false;
+    /// The configured forwarder's allocation for this copy, when present.
+    std::optional<uint64_t> forwarding_budget = {};
 };
 
 /// A node's word to every peer: its uplink was found full, carrying

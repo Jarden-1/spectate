@@ -146,7 +146,8 @@ std::optional<uint32_t> RateController::on_overuse(Timestamp now, const PathSign
 }
 
 std::optional<uint32_t> RateController::on_clear(Timestamp now, std::optional<uint64_t> capacity,
-                                                 std::optional<uint64_t> carried) noexcept {
+                                                 std::optional<uint64_t> carried,
+                                                 std::optional<uint64_t> ceiling) noexcept {
     if (!last_raise_) {
         // The first word from a path: the start has yet to prove itself.
         last_raise_ = now;
@@ -173,6 +174,7 @@ std::optional<uint32_t> RateController::on_clear(Timestamp now, std::optional<ui
         }
     }
     if (capacity) next = std::min(next, double(*capacity) * kHeadroom);
+    if (ceiling) next = std::min(next, double(*ceiling));
     if (next < target_ * kMinRaise) return std::nullopt;
     last_raise_ = now;
     return set_target(next);
@@ -182,6 +184,11 @@ std::optional<uint32_t> RateController::limit(uint64_t capacity) noexcept {
     const double most = double(capacity) * kHeadroom;
     if (target_ <= most) return std::nullopt;
     return set_target(most);
+}
+
+std::optional<uint32_t> RateController::limit_target(uint64_t ceiling) noexcept {
+    if (target_ <= ceiling) return std::nullopt;
+    return set_target(double(ceiling));
 }
 
 std::optional<uint32_t> RateController::restart() noexcept {

@@ -101,6 +101,17 @@ TEST(SizeAdapter, KeepsTheScreenWhereThePathCarriesIt) {
     EXPECT_EQ(screen.run(60s, 20'000'000), 0u);
 }
 
+TEST(SizeAdapter, RecoversTheGameResolutionAtHighRefreshWithinTheShareBudget) {
+    Screen screen({.max_lines = 1080, .frame_rate = 144, .at_1080p = 5'000'000}, 1920, 1080);
+    screen.set_rate(144);
+    EXPECT_EQ(screen.run(20s, 4'000'000), 1080u);
+    EXPECT_EQ(screen.run(2s, 1'333'333), 1080u);
+    EXPECT_EQ(screen.run(4s, 1'333'333), 720u);
+    EXPECT_EQ(screen.run(20s, 1'333'333), 720u);
+    EXPECT_EQ(screen.run(6s, 4'000'000), 720u);
+    EXPECT_EQ(screen.run(6s, 4'000'000), 1080u);
+}
+
 TEST(SizeAdapter, StepsDownToWhatANarrowPathKeeps) {
     Screen screen;
     // 4 Mbit/s keeps 1080 lines (2.8 needed) but not 1440 (4.3): straight
