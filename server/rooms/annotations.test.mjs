@@ -209,3 +209,39 @@ test('the shared Qt/Unity fixture survives HTTP transport and the UTF-8 ceiling 
     assert.equal(delivered[0].futureField, 'ignored');
     assert.equal(delivered[1].name, '羽翼符印');
 });
+
+test('room nicknames are shared, owner-scoped, and cleared by the member or by leaving', async () => {
+    const created = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
+    const room = '/rooms/' + created.body.code;
+    const guest = await request(room + '/join', null, 'POST', { clientKey: '2'.repeat(32) });
+    const other = await request(room + '/join', null, 'POST', { clientKey: '3'.repeat(32) });
+    const hostToken = created.body.token, guestToken = guest.body.token, otherToken = other.body.token;
+    const hostPeer = 'a'.repeat(64), guestPeer = 'b'.repeat(64), otherPeer = 'c'.repeat(64);
+    for (const [token, peer] of [[hostToken, hostPeer], [guestToken, guestPeer], [otherToken, otherPeer]])
+        assert.deepEqual((await request(room + '/session', token, 'POST', { peer })).body.nicknames, {});
+
+    const nickname = room + '/members/' + guestPeer + '/nickname';
+    assert.equal((await request(nickname, null, 'POST', { name: '未登录' })).status, 403);
+    assert.equal((await request(nickname, otherToken, 'POST', { name: '对方' })).status, 403);
+    assert.equal((await request(nickname, guestToken, 'POST', { name: '本人' })).status, 400);
+    assert.equal((await request(room + '/members/' + 'd'.repeat(64) + '/nickname',
+        hostToken, 'POST', { name: '离开' })).status, 404);
+    for (const name of ['', 'a'.repeat(33), 'a\nb']) {
+        assert.equal((await request(nickname, hostToken, 'POST', { name })).status, 400);
+    }
+
+    const changed = await request(nickname, hostToken, 'POST', { name: '  房内昵称  ' });
+    assert.equal(changed.status, 200);
+    assert.deepEqual(changed.body.nicknames, { [guestPeer]: '房内昵称' });
+    assert.deepEqual((await request(room + '/session', otherToken, 'POST', { peer: otherPeer })).body.nicknames,
+        changed.body.nicknames);
+    assert.equal((await request(nickname, otherToken, 'POST', { name: null })).status, 403);
+    const reset = await request(nickname, guestToken, 'POST', { name: null });
+    assert.equal(reset.status, 200);
+    assert.deepEqual(reset.body.nicknames, {});
+
+    assert.equal((await request(nickname, hostToken, 'POST', { name: '再次命名' })).status, 200);
+    assert.equal((await request(room + '/session', guestToken, 'DELETE')).status, 200);
+    assert.deepEqual((await request(room + '/session', hostToken, 'POST', { peer: hostPeer })).body.nicknames, {});
+    assert.equal((await request(room, hostToken, 'DELETE')).status, 200);
+});

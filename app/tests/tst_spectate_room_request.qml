@@ -50,6 +50,7 @@ Item {
         function cleanup() {
             operation.cancel()
             session.abandonOpening()
+            session.cancel()
             session.leaveRequest.cancel()
             finished.clear()
             opened.clear()
@@ -97,6 +98,20 @@ Item {
             joining.finish(200, { token: "new", link: "rats://new", limit: 4, count: 2, peers: [] })
             compare(opened.count, 2)
             compare(opened.signalArguments[1][4].token, "new")
+        }
+
+        function test_viewerCanClearOwnNicknameWithoutHostControls() {
+            const peerId = "a".repeat(64)
+            verify(!session.change("DELETE", "/members/" + peerId))
+            verify(session.rename(peerId, null))
+            const rename = session.changeRequest.active
+            compare(rename.method, "POST")
+            compare(rename.headers.Authorization, "Bearer test-token")
+            compare(rename.url, session.endpoint + "/members/" + peerId + "/nickname")
+            compare(rename.body.name, null)
+            verify(!session.rename(peerId, null))
+            rename.finish(200, { limit: 4, count: 2, peers: [peerId], nicknames: {} })
+            verify(!session.changing)
         }
 
         function test_leaveHasDeadlineAndAllowsRetry() {

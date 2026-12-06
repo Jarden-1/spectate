@@ -61,9 +61,18 @@ QtObject {
     }
 
     function change(method, suffix, body) {
-        if (!ownsLease || !token || changing) return
+        return ownsLease && sendChange(method, suffix, body)
+    }
+
+    function rename(peerId, nickname) {
+        return sendChange("POST", "/members/" + peerId + "/nickname", { name: nickname })
+    }
+
+    function sendChange(method, suffix, body) {
+        if (!token || changing) return false
         pollRequest.cancel()
         changeRequest.send(method, endpoint + suffix, token, body)
+        return true
     }
 
     function cancel() {

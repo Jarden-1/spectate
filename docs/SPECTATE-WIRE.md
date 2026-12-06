@@ -35,3 +35,6 @@ Qt 通过 `sharingResolution` 和 `shareResolutions` 传递下一次游戏共享
 转发服务器可在 `RelayedPath` 的原字段之后附带当前副本的有效载荷预算，单位为 bit/s。新版房主仅采用自己当前使用的转发服务器给当前观众的分配，并和各链路的估计一起调节编码。旧服务器省略分配时继续按链路信号调节。旧房主仍可读取原有链路信号，升级房主端后才会应用显式份额。观众无需处理这一字段。
 
 Unity 回退设置通过 state.json 读取 volume、maxGameVolume 和 roomVoiceVolume，分别使用 gameVolume 和 roomVoiceVolume 命令调节本地播放。房间人声增益默认 1.25，有效范围 0 至 2。
+
+
+房间快照的可选 `nicknames` 字段是以媒体 peer ID 为键的房内昵称覆盖。字段存在表示该服务支持改名。房主可以用房间令牌向 `POST /rooms/{code}/members/{peer}/nickname` 提交 `{name: "昵称"}`，目标必须是当前房间已绑定的其他成员。昵称去除首尾空格，最多 32 个 UTF-16 单元。媒体身份和房间认证不变。成员永久修改自己的昵称时沿用客户端个人设置与媒体 Presence，并以自己的令牌发送 `{name: null}` 清除自己的房内覆盖。旧服务仍支持客户端保存自身昵称，旧客户端会忽略新增快照字段。

@@ -70,6 +70,12 @@ ApplicationWindow {
     property int panelCaptureRevision: 0
     property string roomCode: ""
     property string roomToken: ""
+    property var roomNicknames: ({})
+    property bool roomSupportsRenaming: false
+    property string nicknamePeer: ""
+    property bool editingOwnNickname: false
+    property bool nicknamePending: false
+    property string nicknameError: ""
     property bool ownsRoomLease: false
     property int roomLimit: 4
     property int roomCount: 0
@@ -424,7 +430,18 @@ ApplicationWindow {
         roomCount = reply.count
         roomLimit = reply.limit
         roomLeaseAt = Date.now()
+        roomSupportsRenaming = !!reply.nicknames && typeof reply.nicknames === "object"
+        const nicknames = {}
+        if (roomSupportsRenaming) {
+            for (const peer of reply.peers) {
+                const nickname = reply.nicknames[peer]
+                if (typeof nickname === "string" && nickname.length && nickname.length <= 32)
+                    nicknames[peer] = nickname
+            }
+        }
+        roomNicknames = nicknames
         call.setSpectatePeers(reply.peers)
+        if (root.joined) refreshMembers()
     }
 
     SpectateRoomSession {
@@ -443,6 +460,15 @@ ApplicationWindow {
             root.status = root.roomError(request)
         }
         onChangeCompleted: (request, timedOut, valid) => {
+            if (root.nicknamePending) {
+                root.nicknamePending = false
+                if (valid) root.closeSettingsPage()
+                else if (timedOut) root.nicknameError = "改名超时，请重试"
+                else if (request.status === 404) root.nicknameError = "该成员已离开，或房间服务未更新"
+                else if (request.status === 403) root.nicknameError = "当前没有修改该成员昵称的权限"
+                else root.nicknameError = "昵称更新失败，请重试"
+                return
+            }
             if (valid) root.status = ""
             else if (timedOut) root.status = "房间操作超时，请重试"
             else root.status = request.status === 200 ? "房间服务返回了无效数据" : root.roomError(request)
@@ -823,6 +849,10 @@ ApplicationWindow {
     function closeRoom() {
         roomSession.leave()
         roomToken = ""
+        roomNicknames = ({})
+        roomSupportsRenaming = false
+        nicknamePending = false
+        if (settingsPage === "nickname") closeSettingsPage()
         ownsRoomLease = false
         roomCount = 0
         roomCode = ""
@@ -916,6 +946,46 @@ ApplicationWindow {
         Qt.callLater(function() { if (root.settingsOpen) root.requestActivate() })
     }
 
+    function roomDisplayName(peerId, personalName) {
+        return roomNicknames[peerId] || personalName
+    }
+
+    function openNicknameEditor(peerId, name, own) {
+        if (nicknamePending) return
+        nicknamePeer = peerId
+        editingOwnNickname = own
+        nicknameError = ""
+        memberNickname.text = name
+        openAuxiliarySettings("nickname")
+        Qt.callLater(function() {
+            if (root.settingsPage !== "nickname" || !root.settingsOpen) return
+            memberNickname.forceActiveFocus()
+            memberNickname.selectAll()
+        })
+    }
+
+    function commitMemberNickname() {
+        const nickname = memberNickname.text.trim()
+        if (nicknamePending || !memberNickname.acceptableInput || !nickname.length) return
+        if (editingOwnNickname) {
+            saveNickname(nickname)
+            if (!roomNicknames[nicknamePeer]) {
+                closeSettingsPage()
+                return
+            }
+        }
+        if (roomSession.changing) {
+            nicknameError = "房间操作正在进行，请稍后重试"
+            return
+        }
+        nicknameError = ""
+        nicknamePending = true
+        if (!roomSession.rename(nicknamePeer, editingOwnNickname ? null : nickname)) {
+            nicknamePending = false
+            nicknameError = "房间连接已关闭"
+        }
+    }
+
     function queueNickname(value) {
         nicknameSave.draft = value
         nicknameSave.restart()
@@ -960,7 +1030,7 @@ ApplicationWindow {
             if (!person || person.reconnecting)
                 continue
             if (person.speaking)
-                active.push(person.name || person.peer)
+                active.push(roomDisplayName(person.peerId, person.name || person.peer))
             if (person.camera && person.cameraShown)
                 available.push(person)
         }
@@ -974,16 +1044,16 @@ ApplicationWindow {
         if (!previous) {
             cameraSwitch.stop()
             speakerDock.cameraPeer = candidate
-            speakerDock.cameraName = next ? next.name || next.peer : ""
+            speakerDock.cameraName = next ? roomDisplayName(candidate, next.name || next.peer) : ""
         } else if (candidate !== speakerDock.cameraPeer) {
             if (!cameraSwitch.running || cameraSwitch.peer !== candidate) {
                 cameraSwitch.peer = candidate
-                cameraSwitch.name = next.name || next.peer
+                cameraSwitch.name = roomDisplayName(candidate, next.name || next.peer)
                 cameraSwitch.restart()
             }
         } else {
             cameraSwitch.stop()
-            speakerDock.cameraName = previous.name || previous.peer
+            speakerDock.cameraName = roomDisplayName(previous.peerId, previous.name || previous.peer)
         }
     }
 
@@ -1274,6 +1344,7 @@ ApplicationWindow {
                 Layout.fillWidth: true
                 elide: Text.ElideRight
                 text: identity.nickname
+                textFormat: Text.PlainText
                 color: root.settingsInk
                 font.bold: true
                 ToolTip.visible: truncated && nameHover.hovered
@@ -1463,7 +1534,8 @@ ApplicationWindow {
                 font.pixelSize: root.settingsOpen ? 27 : root.hosting || root.watching ? 13 : 17
                 font.bold: true
                 text: root.settingsOpen ? (root.settingsPage === "main" ? "观战设置"
-                    : root.settingsPage.startsWith("uninstall") ? "卸载插件" : "观战更新")
+                    : root.settingsPage.startsWith("uninstall") ? "卸载插件"
+                    : root.settingsPage === "nickname" ? "修改昵称" : "观战更新")
                     : root.hosting && root.joined
                     ? roster.count + " 人观看" +
                         (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
@@ -1505,6 +1577,7 @@ ApplicationWindow {
             }
             SpectateButton {
                 visible: root.settingsOpen && root.settingsPage !== "update" && root.settingsPage !== "uninstall"
+                    && root.settingsPage !== "nickname"
                 text: "返回"
                 onClicked: root.closeSettingsPage()
             }
@@ -1696,19 +1769,29 @@ ApplicationWindow {
                 model: call.members
                 ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
 
-                header: RosterIdentity {
+                header: RowLayout {
                     width: Math.max(0, memberList.width - 12)
                     height: memberList.rowHeight
-                    nickname: call.name || "我"
-                    speaking: call.speaking && !call.muted
-                    detail: (root.hosting ? "你 · 房主" : "你 · 观众") +
-                        (call.muted ? " · 已静音" : speaking ? " · 正在发言" : "")
+                    spacing: 6
+                    RosterIdentity {
+                        Layout.fillWidth: true
+                        nickname: root.roomDisplayName(call.spectatePeerId(), call.name || "我")
+                        speaking: call.speaking && !call.muted
+                        detail: (root.hosting ? "你 · 房主" : "你 · 观众") +
+                            (call.muted ? " · 已静音" : speaking ? " · 正在发言" : "")
+                    }
+                    SpectateButton {
+                        text: "改名"
+                        Accessible.name: "修改自己的昵称"
+                        onClicked: root.openNicknameEditor(call.spectatePeerId(), call.name, true)
+                    }
                 }
                 delegate: RowLayout {
                     id: memberRow
                     required property string name
                     required property string peer
                     required property string peerId
+                    readonly property string displayName: root.roomDisplayName(peerId, name || peer)
                     required property bool speaking
                     required property bool reconnecting
                     required property bool muted
@@ -1720,7 +1803,7 @@ ApplicationWindow {
 
                     RosterIdentity {
                         Layout.fillWidth: true
-                        nickname: memberRow.name || memberRow.peer
+                        nickname: memberRow.displayName
                         speaking: memberRow.speaking && !memberRow.reconnecting
                         detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
                             (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
@@ -1730,19 +1813,25 @@ ApplicationWindow {
                         visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
                         compactIcon: true
                         glyph: "video"
-                        text: "查看 " + (memberRow.name || memberRow.peer) + " 的摄像头"
-                        onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.name || memberRow.peer)
+                        text: "查看 " + (memberRow.displayName) + " 的摄像头"
+                        onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.displayName)
                     }
                     RoomIcon {
                         visible: root.hosting
                         compactIcon: true
                         glyph: "ellipsis"
-                        text: "管理 " + (memberRow.name || memberRow.peer)
+                        text: "管理 " + (memberRow.displayName)
                         onClicked: memberActions.open()
                         Menu {
                             id: memberActions
                             x: parent.width - width
                             y: -height
+                            MenuItem {
+                                text: "修改房内昵称"
+                                visible: root.roomSupportsRenaming
+                                height: visible ? implicitHeight : 0
+                                onTriggered: root.openNicknameEditor(memberRow.peerId, memberRow.displayName, false)
+                            }
                             MenuItem {
                                 text: "移出房间"
                                 onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
@@ -2728,7 +2817,44 @@ ApplicationWindow {
                 ? root.testVersion + " → " + root.offeredVersion + "\n下载后将在退出游戏时安装。"
                 : root.settingsPage === "uninstall"
                   ? "退出游戏后将删除观战插件目录。请先移出保存在该目录里的个人文件。"
-                  : root.updateMessage
+                  : root.settingsPage === "nickname"
+                    ? (root.editingOwnNickname ? "保存后会更新你的个人昵称。" : "此昵称只在当前房间显示。")
+                    : root.updateMessage
+        }
+        ColumnLayout {
+            visible: root.settingsPage === "nickname"
+            Layout.fillWidth: true
+            TextField {
+                id: memberNickname
+                Layout.fillWidth: true
+                Layout.preferredHeight: 40
+                maximumLength: 32
+                enabled: !root.nicknamePending
+                Accessible.name: "昵称"
+                validator: RegularExpressionValidator { regularExpression: /[^\x00-\x1f\x7f-\x9f\u2028\u2029]*/ }
+                onAccepted: root.commitMemberNickname()
+                onTextEdited: root.nicknameError = ""
+            }
+            Label {
+                visible: !!root.nicknameError
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: root.nicknameError
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                SpectateButton {
+                    text: "取消"
+                    enabled: !root.nicknamePending
+                    onClicked: root.closeSettingsPage()
+                }
+                SpectateButton {
+                    text: root.nicknamePending ? "正在保存…" : "保存"
+                    highlighted: true
+                    enabled: !root.nicknamePending && memberNickname.acceptableInput && !!memberNickname.text.trim()
+                    onClicked: root.commitMemberNickname()
+                }
+            }
         }
         CheckBox {
             id: stopUpdateReminder

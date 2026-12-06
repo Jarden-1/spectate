@@ -61,10 +61,13 @@ function cleanup(rooms, now) {
 }
 
 function snapshot(room) {
+    const connected = [room.owner, ...room.members.values()].filter(member => member.peer);
     return {
         limit: room.limit,
         count: room.members.size + 1,
-        peers: [room.owner, ...room.members.values()].map(member => member.peer).filter(Boolean),
+        peers: connected.map(member => member.peer),
+        nicknames: Object.fromEntries(connected.filter(member => member.nickname)
+            .map(member => [member.peer, member.nickname])),
     };
 }
 
@@ -133,7 +136,7 @@ async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint
     if (method === 'POST' && request.url === '/rooms')
         return createRoom(body, response, now, rooms, mediaEndpoint, mediaIpv6Endpoint);
 
-    const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|annotations|members\/[a-f0-9]{64}))?$/.exec(url.pathname);
+    const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|annotations|members\/[a-f0-9]{64}(?:\/nickname)?))?$/.exec(url.pathname);
     const room = path && rooms.get(path[1]);
     if (!room) return reply(response, 404, { error: 'not_found' });
     const action = path[2];
@@ -161,6 +164,23 @@ async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint
         room.members.delete(member.key);
         room.annotations.waiters.get(member.key)?.(403);
         clearAnnotations(room.annotations, member.peer);
+        return reply(response, 200, snapshot(room));
+    }
+    if (method === 'POST' && action?.endsWith('/nickname')) {
+        const peer = action.split('/')[1];
+        if (!owner && peer !== member.peer) return reply(response, 403, { error: 'owner_required' });
+        const target = [room.owner, ...room.members.values()].find(entry => entry.peer === peer);
+        if (!target) return reply(response, 404, { error: 'member_not_found' });
+        if (target === member && body.name === null) {
+            delete target.nickname;
+        } else if (owner && target !== member && typeof body.name === 'string') {
+            const name = body.name.trim();
+            if (!name || name.length > 32 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name))
+                return reply(response, 400, { error: 'invalid_nickname' });
+            target.nickname = name;
+        } else {
+            return reply(response, 400, { error: 'invalid_nickname' });
+        }
         return reply(response, 200, snapshot(room));
     }
     if (!owner) return reply(response, 403, { error: 'owner_required' });
