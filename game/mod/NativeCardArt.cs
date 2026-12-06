@@ -46,6 +46,16 @@ namespace BazaarSpectate
 
         internal static IEnumerator Load(string output, Action<string> warn)
         {
+            // Transfer the installed game's cursor only through this game's local art session.
+            var cursor = Addressables.LoadAssetAsync<UnityEngine.Object>("UI_Cursor_Default");
+            try
+            {
+                yield return cursor;
+                if (cursor.Status == AsyncOperationStatus.Succeeded)
+                    SavePortrait(cursor.Result, Path.Combine(output, "game-cursor.png"), warn);
+            }
+            finally { Addressables.Release(cursor); }
+
             var written = new HashSet<string>();
             var atlases = Resources.FindObjectsOfTypeAll<SpriteAtlas>();
             var spritesByName = new Dictionary<string, Sprite>(StringComparer.OrdinalIgnoreCase);

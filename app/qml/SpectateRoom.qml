@@ -131,12 +131,10 @@ ApplicationWindow {
     readonly property bool videoFrameAvailable: picture.pictureSize.width > 0
     readonly property bool viewerVisible: watching && viewerProtected && gameFocused &&
         (!practiceMode || practiceShown)
-    readonly property bool viewerPointerInside: viewerVisible && pictureHover.hovered &&
-        !laserActive && !pictureMarks.monsterBoardOpen
     readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
         (!hosting || annotationProtected) &&
         (hosting ? call.sharing : viewerVisible && roomMarks.guestsEnabled && viewFrame() > 0)
-    readonly property string toolbarNotice: (!toastProtected && copied ? "房间号已复制" : "")
+    readonly property string roomNotice: (!toastProtected && copied ? "房间号已复制" : "")
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
     readonly property bool roomControlsVisible: hostControlsVisible || viewerVisible
@@ -577,7 +575,7 @@ ApplicationWindow {
         case "fps": preferences.showFps = !preferences.showFps; break
         case "textClarity": preferences.textClarity = request.value === "true"; break
         case "gameVolume": call.shareVolume = Number(request.value); break
-        case "folder": recordingFolder.open(); break
+        case "folder": chooseRecordingDirectory(); break
         case "update": checkUpdate(true); break
         case "uninstall": startUninstall(); break
         case "applyUpdate":
@@ -619,6 +617,13 @@ ApplicationWindow {
         call.recordGameConfigured(preferences.recordingFolder, preferences.recordGameSound,
                                   Number(preferences.recordingResolution), preferences.recordingFileType,
                                   preferences.recordRoomVoice)
+    }
+
+    function chooseRecordingDirectory() {
+        if (recordingFolder.visible) return
+        recordingFolder.currentFolder = preferences.recordingFolder.toString()
+            ? preferences.recordingFolder : StandardPaths.writableLocation(StandardPaths.MoviesLocation)
+        recordingFolder.open()
     }
 
     function openAuxiliarySettings(page) {
@@ -849,6 +854,7 @@ ApplicationWindow {
     onMembersVisibleChanged: positionRoom()
     onSettingsOpenChanged: {
         if (!settingsOpen) shortcutCapture = ""
+        if (!settingsOpen && recordingFolder.visible) recordingFolder.close()
         if (!settingsOpen && nicknameSave.running) saveNickname()
         positionRoom()
     }
@@ -1514,19 +1520,12 @@ ApplicationWindow {
         clip: true
 
         Label {
-            visible: !root.hosting && root.toolbarNotice.length > 0
+            visible: !root.joined && root.roomNotice.length > 0
             Layout.fillWidth: true
             elide: Text.ElideRight
             textFormat: Text.PlainText
-            text: root.toolbarNotice
+            text: root.roomNotice
             color: root.copied || root.arrivalNotice ? "#ffca80" : "#f4dec1"
-        }
-        Label {
-            visible: root.watching && text.length > 0 && !root.copied && !root.arrivalNotice.length
-            Layout.fillWidth: true
-            elide: Text.ElideRight
-            color: "#e7bc7c"
-            text: root.speakerNames.length ? "正在说话　" + root.speakerNames.join("、") : ""
         }
         ColumnLayout {
             visible: !root.practiceMode && call.state === CallController.Idle
@@ -1819,7 +1818,6 @@ ApplicationWindow {
         HoverHandler {
             id: pictureHover
             enabled: root.viewerVisible && !root.laserActive && !pictureMarks.monsterBoardOpen
-            cursorShape: Qt.BlankCursor
         }
         SpectateMarkLayer {
             id: pictureMarks
@@ -1831,7 +1829,6 @@ ApplicationWindow {
             drawing: root.laserActive
             canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible
             canInspectMonster: preferences.inspectCards && root.viewerVisible
-            showViewerPointer: root.viewerPointerInside
             inspectEnchants: root.inspectEnchants
             enchantShortcutLabel: Array.from(root.enchantKeyCodes).map(root.laserKeyName).join(" + ")
             cursor: pictureHover.point.position
@@ -2325,7 +2322,7 @@ ApplicationWindow {
         id: toastWindow
         objectName: "spectateCopyToast"
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-        property string note: root.copied ? "房间号已复制" : root.toolbarNotice
+        property string note: root.copied ? "房间号已复制" : root.roomNotice
         visible: root.roomControlsVisible && root.toastProtected && (note.length > 0 || toast.opacity > 0)
         width: root.copied ? 154 : Math.min(root.gameWidth, Math.max(154, toastText.implicitWidth + 30))
         onWidthChanged: ++root.placementRevision
@@ -2717,6 +2714,9 @@ ApplicationWindow {
     FolderDialog {
         id: recordingFolder
         title: "选择录制保存目录"
+        options: FolderDialog.DontUseNativeDialog
+        acceptLabel: "选择此文件夹"
+        rejectLabel: "取消"
         onAccepted: preferences.recordingFolder = selectedFolder
     }
 
@@ -2857,6 +2857,6 @@ ApplicationWindow {
         }
         onCheckUpdate: root.checkUpdate(true)
         onRequestUninstall: root.openAuxiliarySettings("uninstall")
-        onChooseRecordingFolder: recordingFolder.open()
+        onChooseRecordingFolder: root.chooseRecordingDirectory()
     }
 }

@@ -54,9 +54,11 @@ namespace BazaarSpectate
         private Vector2 settingsScroll;
         private float requestedVolume = -1, volumeSentAt;
         private GUIStyle heading, button, primaryButton, panel, body, inputStyle, textButton, slider, thumb, errorText;
+        private GUIStyle uninstallButton;
         private GUIStyle rowLabel, sectionLabel, deviceButton, pickerOption, selectedPickerOption, videoLabel, headerButton;
         private Font panelFont;
         private Texture2D panelBackground, backdrop, control, hover, primary, primaryHover, field;
+        private Texture2D uninstallPlate, uninstallHover;
         private Texture2D rail, knob, stageBadge, pickerHighlight;
         private GUISkin settingsSkin;
         private Texture2D settingsScrollTrack, settingsScrollThumb;
@@ -647,7 +649,7 @@ namespace BazaarSpectate
                 GUILayout.FlexibleSpace();
                 if (GUILayout.Button("取消", textButton, GUILayout.Width(86), GUILayout.Height(38)))
                     confirmUninstall = false;
-                if (GUILayout.Button("确认卸载", button, GUILayout.Width(108), GUILayout.Height(38)))
+                if (GUILayout.Button("确认卸载", uninstallButton, GUILayout.Width(108), GUILayout.Height(40)))
                 {
                     confirmUninstall = false;
                     Send("uninstall");
@@ -656,11 +658,8 @@ namespace BazaarSpectate
             }
             else
             {
-                GUILayout.BeginHorizontal();
-                GUILayout.FlexibleSpace();
-                if (GUILayout.Button("卸载插件", textButton, GUILayout.Width(108), GUILayout.Height(38)))
+                if (GUILayout.Button("卸载插件", uninstallButton, GUILayout.ExpandWidth(true), GUILayout.Height(44)))
                     confirmUninstall = true;
-                GUILayout.EndHorizontal();
             }
         }
 
@@ -800,6 +799,13 @@ namespace BazaarSpectate
             primaryButton.active.background = primary;
             primaryButton.hover.background = primaryHover;
             primaryButton.focused.background = primaryHover;
+            uninstallPlate = PanelArt.Plate(new Color(.51f, .18f, .18f), new Color(.32f, .11f, .13f), false, 6);
+            uninstallHover = PanelArt.Plate(new Color(.65f, .22f, .20f), new Color(.32f, .11f, .13f), true, 6);
+            uninstallButton = new GUIStyle(button);
+            uninstallButton.normal.background = uninstallPlate;
+            uninstallButton.active.background = uninstallPlate;
+            uninstallButton.hover.background = uninstallHover;
+            uninstallButton.focused.background = uninstallHover;
             body = new GUIStyle(GUI.skin.label) { font = panelFont, fontSize = 16, wordWrap = true };
             body.normal.textColor = new Color(.93f, .85f, .73f);
             errorText = new GUIStyle(body);
@@ -937,7 +943,8 @@ namespace BazaarSpectate
             if (companion == null || companion.HasExited) StopLocal();
             else companion.Dispose();
             menu?.Dispose();
-            foreach (var texture in new[] { panelBackground, backdrop, control, hover, primary, primaryHover, field, pickerHighlight, rail, knob })
+            foreach (var texture in new[] { panelBackground, backdrop, control, hover, primary, primaryHover,
+                uninstallPlate, uninstallHover, field, pickerHighlight, rail, knob })
                 if (texture != null) Destroy(texture);
             if (stageBadge != null) Destroy(stageBadge);
             if (toolbarIcons != null) foreach (var icon in toolbarIcons) Destroy(icon);

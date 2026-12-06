@@ -186,8 +186,10 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
         // MediaSession retries recovery until a keyframe arrives. Leave the encoder's
         // periodic keyframes disabled to avoid the quality dips measured on AMF and NVENC.
         config.video.frame_rate_num = kSpectateGameFrameRate;
-        auto source = wgc::capture_window(
-            hwnd, {.monitors = false, .gpu = true, .max_frame_rate = kSpectateGameFrameRate});
+        auto source = wgc::capture_window(hwnd, {.monitors = false,
+                                                 .cursor = false,
+                                                 .gpu = true,
+                                                 .max_frame_rate = kSpectateGameFrameRate});
         if (source) {
             share_opened(generation_, config, false,
                          ScreenShareSources{.pictures = std::move(*source)});

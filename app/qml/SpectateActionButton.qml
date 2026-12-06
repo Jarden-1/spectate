@@ -24,8 +24,9 @@ Button {
         lit: control.enabled && (control.hovered || control.visualFocus)
         enamel: control.highlighted && !control.destructive
         pressed: control.down
-        warmHover: !enamel && control.enabled && control.hovered && !control.down
-        faceLight: control.destructive ? "#753822" : "#46301e"
-        faceDark: control.down ? "#1c120c" : control.destructive ? "#392017" : "#241710"
+        warmHover: !control.destructive && !enamel && control.enabled && control.hovered && !control.down
+        faceLight: control.destructive ? (lit ? "#a73734" : "#832d2e") : "#46301e"
+        faceDark: control.destructive ? (control.down ? "#481619" : "#521c22")
+                                      : (control.down ? "#1c120c" : "#241710")
     }
 }

@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Shapes
 
 Item {
     id: overlay
@@ -11,7 +10,6 @@ Item {
     required property bool drawing
     property bool canInspect: false
     property bool canInspectMonster: false
-    property bool showViewerPointer: false
     property bool inspectEnchants: false
     property string enchantShortcutLabel: "Ctrl"
     property var cardArt: ({})
@@ -302,22 +300,4 @@ Item {
         enchantShortcutLabel: overlay.enchantShortcutLabel
     }
 
-    Shape {
-        visible: overlay.showViewerPointer && !overlay.drawing
-        x: overlay.cursor.x - 1
-        y: overlay.cursor.y - 1
-        width: 23
-        height: 24
-        preferredRendererType: Shape.CurveRenderer
-        ShapePath {
-            strokeColor: "#321d0a"
-            strokeWidth: 1.8
-            fillGradient: LinearGradient {
-                y2: 22
-                GradientStop { position: 0; color: "#fff8df" }
-                GradientStop { position: 1; color: "#dfab59" }
-            }
-            PathSvg { path: "M 1.5,1.5 L 21,10.5 L 13.5,11.8 L 14.5,19 L 10.4,21 L 8.6,14.1 L 4.2,18.7 Z" }
-        }
-    }
 }

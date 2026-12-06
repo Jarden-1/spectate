@@ -30,6 +30,7 @@ Flickable {
     required property var preferences
     property bool showUninstall: false
     property bool canUninstall: false
+    readonly property real fieldLabelWidth: Math.min(128, settingsContent.width * .41)
     property string diagnosticsMessage: ""
     signal chooseRecordingFolder()
     signal nicknameEdited(string nickname)
@@ -81,7 +82,7 @@ Flickable {
             columns: 2
             columnSpacing: 16
             rowSpacing: settings.rowSpacing
-            SettingsLabel { text: "你的昵称" }
+            FieldLabel { text: "你的昵称" }
             TextField {
                 id: settingsName
                 Layout.fillWidth: true
@@ -106,7 +107,7 @@ Flickable {
                     faceDark: "#ed201b1b"
                 }
             }
-            SettingsLabel { text: "麦克风" }
+            FieldLabel { text: "麦克风" }
             DevicePicker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -114,7 +115,7 @@ Flickable {
                 selected: call.microphoneDevice
                 onChosen: id => call.microphoneDevice = id
             }
-            SettingsLabel { text: "耳机／扬声器" }
+            FieldLabel { text: "耳机／扬声器" }
             DevicePicker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -122,7 +123,7 @@ Flickable {
                 selected: call.speakerDevice
                 onChosen: id => call.speakerDevice = id
             }
-            SettingsLabel { text: "摄像头" }
+            FieldLabel { text: "摄像头" }
             DevicePicker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -181,14 +182,24 @@ Flickable {
                 required property string modelData
                 readonly property bool isLaser: modelData === "laser"
                 readonly property string label: isLaser ? "激光笔快捷键" : "附魔快捷键"
+                readonly property string binding: isLaser ? settings.laserShortcut : settings.enchantShortcut
+                readonly property bool capturing: settings.activeShortcut === modelData
                 Layout.fillWidth: true
-                SettingsLabel { text: shortcutRow.label }
-                Action {
+                spacing: 12
+                SettingsLabel {
                     Layout.fillWidth: true
-                    Accessible.name: shortcutRow.label + " " + text
-                    text: settings.activeShortcut === shortcutRow.modelData
+                    text: shortcutRow.label
+                    wrapMode: Text.Wrap
+                }
+                Action {
+                    Layout.minimumWidth: 74
+                    Layout.maximumWidth: shortcutRow.width * .62
+                    Layout.preferredHeight: 38
+                    highlighted: shortcutRow.capturing
+                    Accessible.name: shortcutRow.label + "，" + text
+                    text: shortcutRow.capturing
                         ? (settings.shortcutError || "按下 1–2 个键，松开保存")
-                        : shortcutRow.isLaser ? settings.laserShortcut : settings.enchantShortcut
+                        : shortcutRow.binding
                     onClicked: {
                         settings.toggleShortcutCapture(shortcutRow.modelData)
                         if (settings.activeShortcut) forceActiveFocus()
@@ -283,7 +294,7 @@ Flickable {
         RowLayout {
             Layout.fillWidth: true
             spacing: 16
-            SettingsLabel { text: "下次共享画质" }
+            FieldLabel { text: "下次共享画质" }
             Picker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -300,7 +311,7 @@ Flickable {
             columns: 2
             columnSpacing: 16
             rowSpacing: settings.rowSpacing
-            SettingsLabel { text: "房主录制分辨率" }
+            FieldLabel { text: "房主录制分辨率" }
             Picker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -311,7 +322,7 @@ Flickable {
                 selected: preferences.recordingResolution
                 onChosen: id => preferences.recordingResolution = id
             }
-            SettingsLabel { text: "录像格式" }
+            FieldLabel { text: "录像格式" }
             Picker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -396,8 +407,10 @@ Flickable {
         Action {
             visible: settings.showUninstall
             enabled: settings.canUninstall
-            Layout.alignment: Qt.AlignRight
-            Layout.topMargin: 12
+            Layout.fillWidth: true
+            Layout.topMargin: 16
+            Layout.preferredHeight: 46
+            destructive: true
             text: "卸载插件"
             onClicked: settings.requestUninstall()
         }
@@ -410,7 +423,7 @@ Flickable {
 
     component SettingsHeading: Label {
         Layout.fillWidth: true
-        Layout.topMargin: 9
+        Layout.topMargin: 13
         font.pixelSize: 17
         font.bold: true
         color: "#ffd2a1"
@@ -420,6 +433,12 @@ Flickable {
         font.pixelSize: 15
         font.weight: Font.DemiBold
         color: settings.settingsAmber
+    }
+
+    component FieldLabel: SettingsLabel {
+        Layout.minimumWidth: settings.fieldLabelWidth
+        Layout.maximumWidth: settings.fieldLabelWidth
+        wrapMode: Text.Wrap
     }
 
     component SettingsCheck: RowLayout {

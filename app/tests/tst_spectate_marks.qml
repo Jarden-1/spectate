@@ -40,7 +40,6 @@ Rectangle {
             layer.drawing = false
             layer.canInspect = false
             layer.canInspectMonster = false
-            layer.showViewerPointer = false
             layer.inspectEnchants = false
             layer.cardArt = ({})
             marks.cardSnapshots = []
@@ -141,7 +140,7 @@ Rectangle {
             compare(layer.laserColor, Qt.color(marks.colors[0]))
         }
 
-        function test_hoverShowsPrivateCardAndPointer() {
+        function test_hoverShowsPrivateCard() {
             const card = { id: "diamond", name: "测试物品", details: "获得10怒火\n增加飞行时间",
                 tier: 3, rect: [.15, .25, .16, .4], size: "小型", types: ["工具"], heroes: ["卡诺克"], heroKeys: ["KAR"], cooldown: "3.9",
                 active: "获得<sprite name=Rage><color=#B46241>20</color> <sprite name=Fusion> <color=#C0C0C0>30</color> <sprite name=Fusion> <color=#FFD700>40</color> <sprite name=Fusion> <color=#00FFFF>50</color>怒火",
@@ -149,10 +148,8 @@ Rectangle {
                 enchantments: [{ name: "寒冰", effect: "冻结一件物品", current: true }] }
             marks.cardSnapshots = [{ frame: 2080, items: [card] }]
             layer.canInspect = true
-            layer.showViewerPointer = true
             layer.cursor = Qt.point(130, 160)
             tryCompare(layer, "inspectedCard", card)
-            tryVerify(() => grabImage(layer).red(135, 166) > 180)
             const note = findChild(layer, "spectateCardNote")
             compare(note.chips.join(" / "), "小型 / 工具")
             compare(note.cooldown, "3.9")
@@ -243,6 +240,13 @@ Rectangle {
             mouseMove(layer, 5, 5)
             layer.cardArt = ({ "item-frame-3-2": Qt.resolvedUrl("../qml/icons/info.svg").toString() })
             tryCompare(itemTile.background, "visible", false)
+            const frame = findChild(itemTile, "monsterTileFrame")
+            const art = findChild(itemTile, "monsterTileArtwork")
+            compare(frame.fillMode, Image.PreserveAspectFit)
+            compare(art.fillMode, Image.PreserveAspectCrop)
+            verify(Math.abs(frame.paintedWidth - frame.paintedHeight) <= 1)
+            verify(art.width < frame.paintedWidth && art.height < frame.paintedHeight)
+            verify(Math.abs(itemTile.width / itemTile.height - 1.5) <= .01)
             const frameBeforeHover = grabImage(itemTile).pixel(Math.floor(itemTile.width / 2), 0)
             mouseMove(itemTile, itemTile.width / 2, itemTile.height / 2)
             tryVerify(() => note.visible && note.card?.name === "测试物品")

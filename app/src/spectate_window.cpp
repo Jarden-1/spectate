@@ -17,6 +17,7 @@
 #include <QFont>
 #include <QGuiApplication>
 #include <QImage>
+#include <QImageReader>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
@@ -171,6 +172,7 @@ public:
     }
 
     void observeGameCursor();
+    void loadLocalCursor(const QString& path);
 
     bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
         if (type != "windows_generic_MSG") return false;
@@ -233,10 +235,9 @@ public:
             }
         }
         if (event.message != WM_SETCURSOR || LOWORD(event.lParam) != HTCLIENT) return false;
-        if ((event.hwnd == overlays_[kAnnotationOverlay].handle &&
-             room->property("laserActive").toBool()) ||
-            (event.hwnd == overlays_[kViewerOverlay].handle &&
-             room->property("viewerPointerInside").toBool())) {
+        if ((event.hwnd == overlays_[kAnnotationOverlay].handle ||
+             event.hwnd == overlays_[kViewerOverlay].handle) &&
+            room->property("laserActive").toBool()) {
             SetCursor(nullptr);
             *result = TRUE;
             return true;
@@ -273,31 +274,57 @@ private:
     HCURSOR game_cursor_ = nullptr;
     HCURSOR invisible_game_cursor_ = nullptr;
     HCURSOR fallback_ = nullptr;
+    QImage local_cursor_;
     qreal fallback_scale_ = 0;
 };
 
+void SpectatePointer::loadLocalCursor(const QString& path) {
+    if (!local_cursor_.isNull()) return;
+    QImageReader reader(path, "png");
+    const QSize size = reader.size();
+    if (!size.isValid() || size.width() > 256 || size.height() > 256) return;
+    local_cursor_ = reader.read();
+    if (!local_cursor_.isNull()) fallback_scale_ = 0;
+}
+
 void SpectatePointer::prepareFallback(qreal scale) {
     if (fallback_ && fallback_scale_ == scale) return;
-    QImage pixels(qRound(28 * scale), qRound(28 * scale), QImage::Format_ARGB32_Premultiplied);
-    pixels.fill(Qt::transparent);
-    QPainter painter(&pixels);
-    painter.scale(scale, scale);
-    painter.setRenderHint(QPainter::Antialiasing);
-    QPainterPath arrow;
-    arrow.moveTo(3, 3);
-    arrow.lineTo(23, 12);
-    arrow.lineTo(15, 13.5);
-    arrow.lineTo(11, 11.5);
-    arrow.lineTo(11, 20);
-    arrow.lineTo(7, 23);
-    arrow.closeSubpath();
-    QLinearGradient ivory(3, 3, 14, 22);
-    ivory.setColorAt(0, QColor("#fffbed"));
-    ivory.setColorAt(1, QColor("#e4c17f"));
-    painter.setBrush(ivory);
-    painter.setPen(QPen(QColor("#a76b27"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
-    painter.drawPath(arrow);
-    painter.end();
+    const int extent = qRound(28 * scale);
+    QImage pixels;
+    QPoint hotspot;
+    if (!local_cursor_.isNull()) {
+        pixels =
+            local_cursor_.scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
+        // The tip is in the upper left; use the first visible pixel from that corner.
+        int distance = pixels.width() + pixels.height();
+        for (int y = 0; y < pixels.height(); ++y)
+            for (int x = 0; x < pixels.width() && x + y < distance; ++x)
+                if (qAlpha(pixels.pixel(x, y)) >= 128) {
+                    hotspot = {x, y};
+                    distance = x + y;
+                }
+    } else {
+        pixels = QImage(extent, extent, QImage::Format_ARGB32_Premultiplied);
+        pixels.fill(Qt::transparent);
+        QPainter painter(&pixels);
+        painter.scale(scale, scale);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QPainterPath arrow;
+        arrow.moveTo(3, 3);
+        arrow.lineTo(23, 12);
+        arrow.lineTo(15, 13.5);
+        arrow.lineTo(11, 11.5);
+        arrow.lineTo(11, 20);
+        arrow.lineTo(7, 23);
+        arrow.closeSubpath();
+        QLinearGradient ivory(3, 3, 14, 22);
+        ivory.setColorAt(0, QColor("#fffbed"));
+        ivory.setColorAt(1, QColor("#e4c17f"));
+        painter.setBrush(ivory);
+        painter.setPen(QPen(QColor("#a76b27"), 1.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        painter.drawPath(arrow);
+        hotspot = {qRound(3 * scale), qRound(3 * scale)};
+    }
     const auto source = pixels.toHICON();
     if (!source) return;
     ICONINFO icon{};
@@ -305,7 +332,8 @@ void SpectatePointer::prepareFallback(qreal scale) {
     DestroyIcon(source);
     if (!copied) return;
     icon.fIcon = FALSE;
-    icon.xHotspot = icon.yHotspot = qRound(3 * scale);
+    icon.xHotspot = hotspot.x();
+    icon.yHotspot = hotspot.y();
     const auto replacement = CreateIconIndirect(&icon);
     if (icon.hbmColor) DeleteObject(icon.hbmColor);
     if (icon.hbmMask) DeleteObject(icon.hbmMask);
@@ -452,6 +480,14 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                                      !room->property("viewerProtected").toBool()))
         return EXIT_FAILURE;
     SpectatePointer pointer(overlays);
+#ifdef SPECTATE_LOCAL_CARD_ART
+    if (!native_art_path.isEmpty()) {
+        const auto path = QDir(native_art_path).filePath(QStringLiteral("game-cursor.png"));
+        pointer.loadLocalCursor(path);
+        QObject::connect(&native_art_watcher, &QFileSystemWatcher::directoryChanged, &native_art_watcher,
+                         [&pointer, path] { pointer.loadLocalCursor(path); });
+    }
+#endif
     qApp->installNativeEventFilter(&pointer);
     BOOL animations = TRUE;
     if (SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &animations, 0))

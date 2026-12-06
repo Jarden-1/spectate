@@ -1,7 +1,6 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import QtQuick.Shapes
 
 Popup {
     id: monsterBoard
@@ -45,13 +44,10 @@ Popup {
         hoveredTile = null
         focusedTile = null
     }
-    background: Rectangle {
-        radius: 11
-        border.color: "#bc8849"
-        gradient: Gradient {
-            GradientStop { position: 0; color: "#fa342415" }
-            GradientStop { position: 1; color: "#fd19120e" }
-        }
+    background: SpectatePlate {
+        corner: 12
+        faceLight: "#302012"
+        faceDark: "#190f0a"
     }
     contentItem: Flickable {
         id: boardScroll
@@ -253,11 +249,12 @@ Popup {
             Flickable {
                 id: itemStrip
                 Layout.fillWidth: true
-                readonly property real cardHeight: Math.max(92,
-                    Math.min(156 * monsterBoard.layoutScale, width * .25, surface.height * .26))
+                readonly property real widthBudget: width - Math.max(0, monsterBoard.items.length - 1) * itemTiles.spacing
+                readonly property real cardHeight: Math.max(92, Math.min(156 * monsterBoard.layoutScale,
+                    surface.height * .26, 2 * widthBudget / Math.max(1, monsterBoard.slots)))
                 Layout.preferredHeight: cardHeight + (interactive ? 7 : 0)
                 visible: monsterBoard.items.length > 0
-                contentWidth: itemTiles.width
+                contentWidth: Math.max(width, itemTiles.width)
                 contentHeight: itemTiles.height
                 interactive: contentWidth > width
                 clip: true
@@ -266,13 +263,12 @@ Popup {
                 ScrollBar.horizontal: ScrollBar { policy: itemStrip.interactive ? ScrollBar.AlwaysOn : ScrollBar.AlwaysOff }
                 Row {
                     id: itemTiles
-                    readonly property real slot: Math.max(42, Math.min(itemStrip.cardHeight / 2,
-                        (itemStrip.width - Math.max(0, monsterBoard.items.length - 1) * spacing) / Math.max(1, monsterBoard.slots)))
+                    x: Math.max(0, (itemStrip.width - width) / 2)
                     spacing: 5
                     Repeater {
                         model: monsterBoard.items
                         delegate: MonsterTile {
-                            width: itemTiles.slot * monsterBoard.cardSpan(modelData)
+                            width: itemStrip.cardHeight * monsterBoard.cardSpan(modelData) / 2
                             height: itemStrip.cardHeight
                         }
                     }
@@ -344,8 +340,13 @@ Popup {
         contentItem: Item {
             Image {
                 id: artwork
-                anchors.fill: parent
-                anchors.margins: tile.skill ? 6 : 5
+                objectName: "monsterTileArtwork"
+                anchors.centerIn: parent
+                // Fit the illustration to the painted opening, even if the frame is letterboxed.
+                readonly property real frameWidth: nativeFrame.status === Image.Ready ? nativeFrame.paintedWidth : parent.width
+                readonly property real frameHeight: nativeFrame.status === Image.Ready ? nativeFrame.paintedHeight : parent.height
+                width: Math.max(0, frameWidth - 2 * (tile.skill ? 6 : Math.max(3, frameHeight * .03)))
+                height: Math.max(0, frameHeight - 2 * (tile.skill ? 6 : Math.max(3, frameHeight * .036)))
                 source: monsterBoard.portrait(tile.modelData?.artId)
                 fillMode: tile.skill ? Image.PreserveAspectFit : Image.PreserveAspectCrop
                 asynchronous: true
@@ -353,9 +354,11 @@ Popup {
             }
             Image {
                 id: nativeFrame
+                objectName: "monsterTileFrame"
                 anchors.fill: parent
                 source: tile.skill || !tile.hasTier ? "" : monsterBoard.cardArt[
                     "item-frame-" + monsterBoard.cardSpan(tile.modelData) + "-" + tile.modelData.tier] || ""
+                fillMode: Image.PreserveAspectFit
                 asynchronous: true
             }
             Rectangle {
