@@ -42,6 +42,7 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"((?:\[(?:stats|quality|session)\] |)"
         R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$)|)"
         R"(\[node\] Peer [0-9a-f]{8} (?:connected|disconnected) \([a-zA-Z ]+\)$|)"
+        R"(\[direct\] Room peer [0-9a-f]{8} path (?:relay|direct(?: IPv[46])?)$|)"
         R"(\[call\] (?:(?:no longer )?sending (?:window|sound|camera) \d+$|)"
         R"((?:stopped )?playing (?:window|sound|camera) \d+ \([A-Za-z0-9 ,x]+\) of [0-9a-f]{8}$)|)"
         R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at |playback queue full; (?:using arriving keyframe|requesting keyframe))"
@@ -106,7 +107,16 @@ void CallController::openSpectateRoom(const QString& link, bool host, bool manag
     // The room's servers first: they are what its invites name on.
     config.servers = url->via;
     if (game_companion_) {
-        if (config.servers.size() != 1) {
+        bool dual_stack = false;
+        if (config.servers.size() == 2) {
+            const auto& v4 = config.servers[0];
+            const auto& v6 = config.servers[1];
+            const auto ip4 = librats::IpAddress::parse(v4.host);
+            const auto ip6 = librats::IpAddress::parse(v6.host);
+            dual_stack =
+                managed && ip4 && ip4->is_v4() && ip6 && ip6->is_v6() && v4.port == v6.port;
+        }
+        if (config.servers.size() != 1 && !dual_stack) {
             set_notice(QStringLiteral("房间缺少唯一的媒体服务器。"));
             return;
         }
@@ -114,6 +124,7 @@ void CallController::openSpectateRoom(const QString& link, bool host, bool manag
         config.built_in_servers.clear();
         config.dht_seed_dir.clear();
         config.screen_direct_first = host;
+        config.room_direct_endpoints = managed;
 #ifdef Q_OS_WIN
         config.playback.picture_queue_frames = kSpectatePictureQueue;
 #endif

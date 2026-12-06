@@ -23,6 +23,7 @@
 #include "librats/subsystems/rendezvous.h"
 #include "librats/util/logger.h"
 #include "librats/util/network_utils.h"
+#include "room_direct.h"
 
 namespace ratcast {
 namespace {
@@ -282,8 +283,14 @@ Call::Call(CallConfig config, CallHandlers handlers)
     if (meets) {
         const std::string key =
             room ? room_key(*room) : discovery_key(dialed ? *dialed : node_.local_id());
-        if (config_.dht) {
+        if (config_.room_direct_endpoints && config_.managed_room) {
+            auto* mapping = node_.add_subsystem(std::make_unique<librats::PortMappingService>(
+                librats::PortMappingConfig{.lease_duration_seconds = 120}));
+            room_direct_ = std::make_unique<RoomDirect>(node_, *mapping);
+        } else if (config_.dht) {
             node_.add_subsystem(std::make_unique<librats::PortMappingService>());
+        }
+        if (config_.dht) {
             librats::DhtDiscovery::Config discovery;
             discovery.discovery_key = key;
             discovery.data_dir = config_.data_dir;
@@ -507,6 +514,7 @@ void Call::set_room_members(std::vector<PeerId> members) {
             ++entry->second;
         }
     }
+    if (room_direct_) room_direct_->update_members(members);
 }
 
 std::vector<PeerId> Call::away() const {

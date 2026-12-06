@@ -29,6 +29,7 @@ add_library(ratcast_client STATIC
     src/preview.cpp
     src/rats_url.cpp
     src/recorder.cpp
+    src/room_direct.cpp
     src/screen_share.cpp
     src/size_adapter.cpp
     src/system_info.cpp

@@ -1,5 +1,6 @@
 import { randomBytes, randomInt } from 'node:crypto';
 import { createServer } from 'node:http';
+import { isIPv4, isIPv6 } from 'node:net';
 import { pathToFileURL } from 'node:url';
 import { annotationState, annotations, clearAnnotations, closeAnnotations } from './annotations.mjs';
 
@@ -71,7 +72,11 @@ function newMember(key, now, color = 0) {
     return { key, token: randomBytes(32).toString('base64url'), expiresAt: now + memberLeaseMs, peer: '', color };
 }
 
-function createRoom(body, response, now, rooms, mediaEndpoint) {
+function invite(room) {
+    return room.dualStackLink ? { link: room.link, dualStackLink: room.dualStackLink } : { link: room.link };
+}
+
+function createRoom(body, response, now, rooms, mediaEndpoint, mediaIpv6Endpoint) {
     if (!validClient(body.clientKey)) return reply(response, 426, { error: 'update' });
     if (!validLimit(body.limit)) return reply(response, 400, { error: 'invalid_limit' });
     if (rooms.size >= maxRooms) return reply(response, 503, { error: 'unavailable' });
@@ -90,8 +95,9 @@ function createRoom(body, response, now, rooms, mediaEndpoint) {
         annotations: annotationState(),
         expiresAt: now + roomLifetimeMs,
     };
+    if (mediaIpv6Endpoint) room.dualStackLink = `${room.link}&via=${mediaIpv6Endpoint}`;
     rooms.set(code, room);
-    return reply(response, 201, { code, link: room.link, token: owner.token, ...snapshot(room) });
+    return reply(response, 201, { code, ...invite(room), token: owner.token, ...snapshot(room) });
 }
 
 function joinRoom(room, body, response, now) {
@@ -105,7 +111,7 @@ function joinRoom(room, body, response, now) {
     const existing = room.members.get(key);
     if (existing) {
         if (!existing.peer && attempt && attempt === existing.joinAttempt)
-            return reply(response, 200, { link: room.link, token: existing.token, ...snapshot(room) });
+            return reply(response, 200, { ...invite(room), token: existing.token, ...snapshot(room) });
         return reply(response, 409, { error: 'already_joined' });
     }
     if (room.members.size + 1 >= room.limit) return reply(response, 409, { error: 'full' });
@@ -113,10 +119,10 @@ function joinRoom(room, body, response, now) {
     const member = newMember(key, now, [1, 2, 3].find(color => !usedColors.has(color)));
     member.joinAttempt = attempt;
     room.members.set(key, member);
-    return reply(response, 200, { link: room.link, token: member.token, ...snapshot(room) });
+    return reply(response, 200, { ...invite(room), token: member.token, ...snapshot(room) });
 }
 
-async function handle(request, response, rooms, mediaEndpoint, clock) {
+async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint, clock) {
     const method = request.method;
     const url = new URL(request.url, 'http://localhost');
     const body = method === 'POST' ? await readBody(request, url.pathname.endsWith('/annotations') ? 64 * 1024 : 4096) : {};
@@ -124,7 +130,8 @@ async function handle(request, response, rooms, mediaEndpoint, clock) {
     const now = clock();
     cleanup(rooms, now);
     if (method === 'GET' && request.url === '/health') return reply(response, 200, { status: 'ok' });
-    if (method === 'POST' && request.url === '/rooms') return createRoom(body, response, now, rooms, mediaEndpoint);
+    if (method === 'POST' && request.url === '/rooms')
+        return createRoom(body, response, now, rooms, mediaEndpoint, mediaIpv6Endpoint);
 
     const path = /^\/rooms\/([23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8})(?:\/(join|session|annotations|members\/[a-f0-9]{64}))?$/.exec(url.pathname);
     const room = path && rooms.get(path[1]);
@@ -182,11 +189,19 @@ async function handle(request, response, rooms, mediaEndpoint, clock) {
 
 export function createRoomServer({
     mediaEndpoint = process.env.SPECTATE_MEDIA_ENDPOINT ?? '127.0.0.1:7700',
+    mediaIpv6Endpoint = process.env.SPECTATE_MEDIA_IPV6_ENDPOINT ?? '',
     clock = Date.now,
 } = {}) {
+    if (mediaIpv6Endpoint) {
+        // Both literals address the same media process and peer identity.
+        const v4 = /^([0-9.]+):([1-9][0-9]{0,4})$/.exec(mediaEndpoint);
+        const v6 = /^\[([a-f0-9:]+)\]:([1-9][0-9]{0,4})$/i.exec(mediaIpv6Endpoint);
+        if (!v4 || !v6 || !isIPv4(v4[1]) || !isIPv6(v6[1]) || Number(v4[2]) > 65535 || v4[2] !== v6[2])
+            throw new Error('Expected two media addresses of the same server and port.');
+    }
     const rooms = new Map();
     return createServer((request, response) => {
-        handle(request, response, rooms, mediaEndpoint, clock).catch(() => {
+        handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint, clock).catch(() => {
             if (!response.headersSent && !response.destroyed)
                 reply(response, 400, { error: 'invalid_request' });
         });

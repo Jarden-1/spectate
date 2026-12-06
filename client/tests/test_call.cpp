@@ -33,6 +33,7 @@
 #include "ratcast/engine/tone_source.h"
 #include "ratcast/engine/virtual_output.h"
 
+#include "../src/room_direct.h"
 #include "udp_path.h"
 
 #include "librats/subsystems/hole_punch.h"
@@ -72,6 +73,59 @@ CallConfig room(std::optional<RatsUrl> dial = std::nullopt) {
     CallConfig config = ::config(std::move(dial));
     config.mesh = true;
     return config;
+}
+
+TEST(RoomDirectTest, AcceptsOnlyBoundedPublicCandidates) {
+    const auto endpoints = decode_room_endpoints(
+        "u 8.8.8.8:7700\nt 8.8.8.8:7701\nu [2606:4700::1111]:7700\n"
+        "u [2606:4700::1111]:7700\n");
+    ASSERT_EQ(endpoints.size(), 3u);
+    EXPECT_TRUE(endpoints[0].address.ip.is_v4());
+    EXPECT_EQ(endpoints[1].transport, librats::TransportKind::Tcp);
+    EXPECT_TRUE(endpoints[2].address.ip.is_v6());
+    for (const auto entry :
+         {"u 192.168.0.1:7700\n", "u 100.64.0.1:7700\n", "u [::ffff:127.0.0.1]:7700\n",
+          "u [fe80::1]:7700\n", "u [::1]:7700\n", "t 8.8.8.8:0\n", "u 8.8.8.8:7700",
+          "u example.com:7700\n", "x 8.8.8.8:7700\n"}) {
+        EXPECT_TRUE(decode_room_endpoints(entry).empty()) << entry;
+    }
+    std::string repeated;
+    for (int i = 0; i < 5; ++i) repeated += "u 8.8.8.8:7700\n";
+    EXPECT_TRUE(decode_room_endpoints(repeated).empty());
+}
+
+TEST(RoomDirectTest, BothFamiliesReachTheSameRoomAndCanRelayAcrossFamilies) {
+    const auto key = RoomSecret::random();
+    librats::NodeConfig server_config;
+    server_config.listen_port = 0;
+    server_config.bind_address = "::";
+    server_config.protocol = config().protocol;
+    librats::Node server(server_config);
+    server.add_subsystem(
+        std::make_unique<librats::Rendezvous>(librats::Rendezvous::Config{.serve = true}));
+    librats::Relay::Config relay;
+    relay.enable_client = false;
+    relay.serve = true;
+    server.add_subsystem(std::make_unique<librats::Relay>(relay));
+    if (!server.start()) GTEST_SKIP() << "Dual-stack listener unavailable";
+    const auto port = server.listen_port();
+    CallConfig v4 = room(RatsUrl{key});
+    v4.dht = false;
+    v4.servers = {{"127.0.0.1", port}, {"::1", port}};
+    CallConfig v6 = v4;
+    v6.bind_address = "::1";
+    auto first = Call::start(v4);
+    auto second = Call::start(v6);
+    ASSERT_TRUE(first);
+    if (!second) GTEST_SKIP() << "IPv6 loopback unavailable";
+    ASSERT_TRUE(wait_for(
+        [&] { return (*first)->path(server.local_id()) && (*second)->path(server.local_id()); }));
+    ASSERT_TRUE(wait_for(
+        [&] { return (*first)->relayed((*second)->id()) && (*second)->relayed((*first)->id()); }));
+    auto third = Call::start(v6);
+    ASSERT_TRUE(third);
+    ASSERT_TRUE(wait_for(
+        [&] { return (*third)->path((*second)->id()) && !(*third)->relayed((*second)->id()); }));
 }
 
 /// Sound that runs out: a few blocks of the tone, then the end.

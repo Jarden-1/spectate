@@ -250,6 +250,8 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[stats] pictures 1728x1080 85 fps 4.03 Mbit/s lost 32 late 32");
     record("[stats] path 123456ab via 192.0.2.1");
     record("[stats] path 123456ab via 2001:db8::1");
+    record("[direct] Room peer 123456ab path direct IPv6");
+    record("[direct] Room peer 123456ab path direct IPv6 2001:db8::1");
     record("[qml] Spectate game-video submission FPS 85 1728 1080");
     record("[qml] Spectate game-video submission FPS 0 1728 1080 hidden");
     record("[qml] Spectate laser hold viewer camera true");
@@ -268,6 +270,7 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     EXPECT_TRUE(result.contains("playing window 1 (AV1, 1728x1080) of <peer>"));
     EXPECT_TRUE(result.contains("first picture 1248 ms after subscribing"));
     EXPECT_TRUE(result.contains("4.03 Mbit/s lost 32 late 32"));
+    EXPECT_TRUE(result.contains("[direct] Room peer <peer> path direct IPv6"));
     EXPECT_TRUE(result.contains("game-video submission FPS 85 1728 1080"));
     EXPECT_TRUE(result.contains("game-video submission FPS 0 1728 1080 hidden"));
     EXPECT_TRUE(result.contains("Spectate laser hold viewer camera true"));

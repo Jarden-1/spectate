@@ -392,13 +392,15 @@ ApplicationWindow {
         }
         hosting = asHost
         status = ""
+        const link = typeof reply.dualStackLink === "string" && reply.dualStackLink.length
+                ? reply.dualStackLink : reply.link
         if (asHost && embedded) {
             hostReady = true
             status = "正在启动游戏共享…"
-            pendingHostLink = reply.link
+            pendingHostLink = link
             return
         }
-        enterRoom(reply.link, asHost)
+        enterRoom(link, asHost)
     }
 
     function roomError(request) {

@@ -23,6 +23,33 @@ async function request(path, token, method = 'GET', body) {
     return { status: response.status, body: await response.json() };
 }
 
+test('IPv6 media address supplements the same legacy link for hosts and viewers', async () => {
+    const dual = createRoomServer({ mediaEndpoint: '127.0.0.1:7700', mediaIpv6Endpoint: '[::1]:7700' });
+    dual.listen(0, '127.0.0.1');
+    await once(dual, 'listening');
+    try {
+        const url = "http://127.0.0.1:" + dual.address().port + "/rooms";
+        const post = async (path, body) => fetch(path, { method: 'POST',
+            headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        const created = await post(url, { clientKey: '1'.repeat(32), limit: 4 });
+        assert.equal(created.status, 201);
+        const host = await created.json();
+        assert.match(host.link, /\?via=127\.0\.0\.1:7700$/);
+        assert.equal(host.dualStackLink, host.link + '&via=[::1]:7700');
+        const joined = await post(url + '/' + host.code + '/join', { clientKey: '2'.repeat(32) });
+        assert.equal(joined.status, 200);
+        const guest = await joined.json();
+        assert.equal(guest.link, host.link);
+        assert.equal(guest.dualStackLink, host.dualStackLink);
+        assert.throws(() => createRoomServer({
+            mediaEndpoint: '127.0.0.1:7700', mediaIpv6Endpoint: '[::1]:7701'
+        }), /same server and port/);
+    } finally {
+        dual.closeAllConnections();
+        await new Promise(resolve => dual.close(resolve));
+    }
+});
+
 test('room markers wake subscribers, authorize data, and clear revoked markers', async () => {
     const owner = await request('/rooms', null, 'POST', { clientKey: '1'.repeat(32), limit: 4 });
     assert.equal(owner.status, 201);

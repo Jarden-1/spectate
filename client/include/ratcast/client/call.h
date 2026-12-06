@@ -225,6 +225,7 @@ struct CallConfig {
     bool screen_via_server = false;    ///< the game window goes through one server forwarder
     bool screen_direct_first = false;  ///< try direct game shares before using the room server
     bool managed_room = false;         ///< Spectate authorizes peers through its room directory
+    bool room_direct_endpoints = false;  ///< private automatic mapping and global IPv6 candidates
     /// A peer whose link stays silent this long is lost (librats' UDP idle
     /// timeout); zero: librats' own, 45 s. A link silent for less is kept,
     /// and plays on when it hears again.
@@ -534,6 +535,7 @@ private:
     librats::Node node_;
     MediaService* media_ = nullptr;              ///< the node's
     librats::Rendezvous* rendezvous_ = nullptr;  ///< the node's, if it meets by peer id
+    std::unique_ptr<class RoomDirect> room_direct_;
     std::vector<Codec> decodes_;                 ///< what this side's presence says it decodes
     std::vector<uint8_t> identity_;              ///< the card its presence carries, encoded
     KnownServers known_servers_;
