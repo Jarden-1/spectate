@@ -42,6 +42,8 @@ constexpr const char* kUsage = R"(usage: ratcast-room [rats://HOST:PORT | rats:/
   rats://...           a member's link: join the room it is in; none: make a room
   --name NAME          who this member says it is (default: member)
   --silent             no voice; by default a tone, stamped as the pattern is
+  --voice-min-delay MS minimum receive buffer for voices (default: existing
+                       adaptive floor; the stream lifetime still caps it)
   --share              share the test pattern as a screen, as the app shares one
   --apart              play the share as soon as it can be, not when the others do
   --no-relay           send every copy of what is shared from here, whatever the
@@ -71,6 +73,7 @@ struct Options {
     std::optional<RatsUrl> room;
     std::string name = "member";
     bool voice = true;
+    Duration voice_min_delay{};
     bool share = false;
     bool together = true;
     bool relays = true;
@@ -99,6 +102,8 @@ std::optional<Options> parse(int argc, char** argv) {
         ok = false;
     }
     o.voice = !args.flag("silent");
+    o.voice_min_delay =
+        std::chrono::milliseconds(args.number("voice-min-delay", 0, 150).value_or(0));
     o.share = args.flag("share");
     o.together = !args.flag("apart");
     o.relays = !args.flag("no-relay");
@@ -328,6 +333,7 @@ int main(int argc, char** argv) {
                 voices.heard(peer, stamped_latency(capture_time, play_time));
             },
         .together = o.together,
+        .voice_min_delay = o.voice_min_delay,
     };
     const CallHandlers handlers{
         .joined = [](const PeerId& peer) { std::printf("joined: %s\n", peer.short_hex().c_str()); },

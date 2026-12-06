@@ -43,6 +43,20 @@ to everyone together. "A room (10.5)" below.
 the viewer dials the proxy, which forwards to the sender. How its paths compare with netem's:
 "netsim, against netem" below.
 
+**Compare room voice buffering on loopback:** run these in three terminals, starting each
+after the previous command prints its address. The sender uses a stamped tone and the listener
+plays to a virtual output. Repeat with fresh processes and use `--voice-min-delay 40` on the
+listener, keeping the proxy settings the same. For a steady path, omit `--changes`.
+
+```text
+ratcast-room --no-dht --port 7741 --duration 18
+ratcast-netsim --listen 127.0.0.1:7742 --to 127.0.0.1:7741 --forward "delay 15ms" --backward "delay 15ms" --changes "2 delay 50ms;2.10 delay 15ms;4 delay 50ms;4.10 delay 15ms;6 delay 50ms;6.10 delay 15ms" --duration 15
+ratcast-room rats://127.0.0.1:7742 --no-dht --silent --port 0 --duration 10 --voice-min-delay 0
+```
+
+Compare the listener's `voice_late`, `voice_concealed_ms` and `voice_latency_p50_ms` summaries.
+Check `forward_delivered` in the proxy summary to confirm the traffic went through it.
+
 **Two hosts:** `ratcast-send --source pattern` on one, `ratcast-recv --connect HOST:7700` on the
 other. With the clocks synchronised (chrony / NTP on a LAN is within a millisecond) the viewer
 prints the latency as on one host; otherwise it prints none.
