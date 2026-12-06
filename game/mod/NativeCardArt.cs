@@ -285,27 +285,18 @@ namespace BazaarSpectate
 
         private static IEnumerator LoadDefaultCarpet(string output, Action<string> warn)
         {
-            const string key = "Carpet_1";
-            if (!Addressables.ResourceLocators.Any(locator => locator.Locate(key, typeof(CarpetAssetDataSO), out _)))
+            // The built-in blue carpet's mainImageReference, using its addressable GUID.
+            const string key = "22ac71d28dc0fa148aaf52e89c0b0672";
+            if (!Addressables.ResourceLocators.Any(locator => locator.Locate(key, typeof(Texture2D), out _)))
                 yield break;
-            var carpet = Addressables.LoadAssetAsync<CarpetAssetDataSO>(key);
-            AsyncOperationHandle<Texture2D> image = default;
+            var image = Addressables.LoadAssetAsync<Texture2D>(key);
             try
             {
-                yield return carpet;
-                if (carpet.Status != AsyncOperationStatus.Succeeded) yield break;
-                var reference = carpet.Result.mainImageReference;
-                if (reference == null || !reference.RuntimeKeyIsValid()) yield break;
-                image = Addressables.LoadAssetAsync<Texture2D>(reference.RuntimeKey);
                 yield return image;
                 if (image.Status == AsyncOperationStatus.Succeeded)
                     SavePortrait(image.Result, Path.Combine(output, "encounter-carpet.png"), warn, maxSize: 1160);
             }
-            finally
-            {
-                if (image.IsValid()) Addressables.Release(image);
-                Addressables.Release(carpet);
-            }
+            finally { Addressables.Release(image); }
         }
 
         private static IEnumerator LoadRewardArt(string output, Action<string> warn)
