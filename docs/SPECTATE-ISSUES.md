@@ -520,7 +520,18 @@
 
 - **SP-159 修复设计**　首轮服务器知道一路视频应转给一位观众，但近 90 秒内转发量显示为 0.0 MB。重新连上后开始转发。房主端日志缺失，原会话触发条件待确认。代码可确认媒体服务器断开观众连接时会清除其转发记录，即使房主与观众间的会话仍在。服务器重连后，已有的观众关键帧请求只会触发重新编码，无法通知服务器恢复观众的转发记录。房主收到已订阅成员的关键帧请求时，限频重发当前转发列表，再沿已有流程请求关键帧。沿用同一媒体消息、配置服务器、单路上传和已有权限。测试模拟服务器连接丢失但观众仍在房，覆盖恢复首帧、恢复后的停重试，以及正常播放的其他观众。真实跨网的原始故障待复核。
 - **SP-160 画质排查**　收到用户询问 2K 和频繁掉帧。先确认 16:10 的 1080 行共享、迟到丢弃和解码耗时。保留 1080 行与现有帧率策略，2K 需要独立评估源尺寸、编码和双端带宽。
+- **SP-160 转发分段复核**　按房主日志中的媒体服务器与订阅者标识核对两轮本机实际转发。上述降码率事件都来自转发服务器到观众的一段。最终包重复出现 76–211 ms 的转发排队，8 Mbit/s 目标降到 3.73–4.37 Mbit/s 后又爬升。可优先检验该段拥塞后的码率恢复节奏和持续运动画质。真实双机复核仍需同次会话两端日志。
 
 按 Spectate Review 复核从 `18ac78b` 开始的变更。媒体复用已有转发与关键帧消息，校验已订阅成员，按服务器限频刷新转发名单。日志出口由共享设置触发，仅复制当前进程近期的白名单日志。开发手册第 4 节更新了恢复与导出规则。Windows 媒体 86 项、Qt 21 项通过，CallController 与诊断测试通过。离屏渲染 6 项跳过。切换到 Windows 前台渲染后，候选与同环境基线都在相同的四项颜色和像素采样测试失败，保留为基线现象。绝对画质和跨设备首帧仍按 SP-159、SP-160 复核。
 
 最终候选源码 `ee80dc3454d7f0e4f4501950c7a253acb023e0db`。Windows CallController、诊断及模型 57 项通过。渲染测试进程使用 `QT_ENABLE_HIGHDPI_SCALING=0` 后 9 项全部通过，首次像素断言失败仅在未设置该环境变量时出现，基线与候选一致。用候选 ZIP 和 EXE 跑隔离安装事务，验证 EXE、ZIP、损坏包拒绝、安装中断恢复、发现更新、关闭后应用及拒绝降级。最终包使用实际游戏窗口的房主和独立观众验证首帧与设置，两次 CUA 操作中被裁切的按钮无法取得点击坐标，采用 QML 组件点击和 C++ 剪贴板回归验证复制。
+
+2026-12-06 `0.3.0-dev.37` 已同步官网首页、下载页和在线测试渠道。公网完整下载的 EXE、ZIP 和清单均与已验证候选一致。原版 `dev.36` 更新器在隔离路径通过 HTTPS 发现 `dev.37`，`dev.37` 更新器确认无需更新。完整 `dev.36` 隔离安装在游戏退出后应用同一清单并成功升级，插件和观战程序哈希均与发版包一致。首次应用在游戏仍运行时被更新器拒绝，退出后复跑通过。
+
+#### SP-160 开源实现对照
+
+- OBS 的 RTMP 动态码率量化待发视频的排队时间，在拥塞时降码率，随后按间隔分步回升。其发送与投递模式和本项目不同，借鉴恢复节奏。 [OBS RTMP 实现](https://raw.githubusercontent.com/obsproject/obs-studio/master/plugins/obs-outputs/rtmp-stream.c)
+- WebRTC GCC 同时看延迟趋势和已确认吞吐量，已估到链路容量时采用加法增长，并限制增幅。Spectate 已有队列、过期、容量和持续吞吐量输入。现有 RateController 16 项测试通过，包括已知瓶颈的探测退避。缺口是实际转发下载段短暂恢复后又反复冲到 8 Mbit/s 的复现和回归。 [WebRTC 延迟估计](https://webrtc.googlesource.com/src.git/%2B/fd0e32a87a4e6a9a6cfeb02fbdcddd6edf4ac9c8/modules/congestion_controller/goog_cc/delay_based_bwe.cc) · [WebRTC AIMD 实现](https://github.com/webrtc-mirror/webrtc/blob/main/modules/remote_bitrate_estimator/aimd_rate_control.cc)
+- Moonlight 分开记录接收、解码和呈现帧率，也分开记连接丢帧、抖动丢帧和呈现队列。Sunshine 把编码码率上限设为独立配置。Spectate 应把房主→服务器和服务器→观众的信号也分开记录，便于核对降码率到底由哪一段触发。 [Moonlight 视频统计](https://github.com/moonlight-stream/moonlight-qt/blob/master/app/streaming/video/ffmpeg.cpp) · [Sunshine 配置](https://docs.lizardbyte.dev/projects/sunshine/latest/md_docs_2configuration.html#max_bitrate)
+
+拟先在相同 1080 行、相同源帧率和素材下复现稳定带宽、短时抖动和持续限速。用发送与转发两段的排队、有效吞吐和过期帧判断何时恢复码率，比较反复降码率的次数、迟到帧和持续运动画质。在该回归建立后再测独立的 1440 行选项及其按带宽回退。该调研未改变 `dev.37` 的码率策略。
