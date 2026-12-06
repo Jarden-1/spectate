@@ -27,6 +27,7 @@ Flickable {
     required property string updateMessage
     required property var call
     required property var preferences
+    property string diagnosticsMessage: ""
     signal chooseRecordingFolder()
     signal nicknameEdited(string nickname)
     signal nicknameCommitted(string nickname)
@@ -39,6 +40,8 @@ Flickable {
     function resetNickname() {
         settingsName.text = call.name
     }
+
+    onVisibleChanged: diagnosticsMessage = ""
 
     anchors.fill: parent
     anchors.margins: 15
@@ -347,6 +350,23 @@ Flickable {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: settings.updateMessage
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.topMargin: 9
+            SettingsHeading { Layout.topMargin: 0; text: "诊断" }
+            Action {
+                text: "复制日志"
+                onClicked: settings.diagnosticsMessage =
+                    settings.call.copySpectateDiagnostics(settings.testVersion, settings.hosting)
+                    ? "日志已复制" : "暂无可复制的日志"
+            }
+        }
+        Label {
+            visible: text.length > 0
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: settings.diagnosticsMessage
         }
         Label {
             visible: settings.hosting

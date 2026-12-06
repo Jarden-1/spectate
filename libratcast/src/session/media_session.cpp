@@ -34,6 +34,9 @@ using namespace std::chrono_literals;
 constexpr int kJoinRoundTrips = 4;
 /// The round trip taken before the path's first sample.
 constexpr Duration kUnknownRtt = 100ms;
+/// A stalled viewer may have reconnected to the fixed forwarder without
+/// reconnecting to the sender. Coalesce route refreshes across its viewers.
+constexpr Duration kForwardRefreshInterval = 2s;
 
 /// The clock of a peer played in step is probed this often, after
 /// kQuickProbes quicker ones, for a first measure soon.
@@ -201,6 +204,7 @@ struct MediaSession::Copy {
     /// its frames to arrive in time (wire::CannotReach).
     std::vector<PeerId> not_through;
     std::optional<Timestamp> retry_forwarder_at;
+    std::optional<Timestamp> forward_list_sent_at;
     /// Its relay's least round trip to it, as the relay last told
     /// (wire::RelayedPath).
     std::optional<Duration> relayed_rtt;
@@ -1891,13 +1895,19 @@ void MediaSession::on_keyframe_request(const PeerId& peer, StreamId stream_id) {
         // Its first keyframe is on its way, and the network will say if it is
         // not: the receiver asks only because it has nothing yet.
         if (subscriber->joining) return;
+        if (subscriber->relay && config_.window_forwarder && s.description.label == "window") {
+            Copy* relay = s.direct_subscriber_of(subscriber->relay->id);
+            if (relay && (!relay->forward_list_sent_at ||
+                          now - *relay->forward_list_sent_at >= kForwardRefreshInterval)) {
+                relay->forward_list_sent_at = now;
+                network_.send_reliable(relay->peer->id, s.forward_message(*relay->peer));
+            }
+        }
         // A request this soon after a keyframe was most likely sent before that
         // keyframe arrived. A receiver still unable to decode asks again after
         // keyframe_retry, by when this window has passed.
-        if (s.last_keyframe_sent && now - *s.last_keyframe_sent < config_.min_keyframe_interval) {
-            return;
-        }
-        ask = ask_keyframe(s, now);
+        if (!s.last_keyframe_sent || now - *s.last_keyframe_sent >= config_.min_keyframe_interval)
+            ask = ask_keyframe(s, now);
     }
     if (ask) notify(handlers_.keyframe_needed, stream_id);
 }
@@ -1971,6 +1981,7 @@ void MediaSession::arrange(OutgoingStream& stream) {
                 }
                 if (!viewers.empty() && !stream.subscriber_of(server->id))
                     stream.fanout.copies.emplace_back(server);
+                if (!viewers.empty()) stream.subscriber_of(server->id)->forward_list_sent_at = now;
                 for (const PeerId& viewer : viewers) {
                     Copy* copy = stream.subscriber_of(viewer);
                     copy->retry_forwarder_at.reset();

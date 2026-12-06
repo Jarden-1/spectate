@@ -2160,6 +2160,51 @@ TEST_F(FixedForwarderTest, RetriesWhenTheViewerReachesTheServerLate) {
     EXPECT_EQ(b.frames, (Frames{0}));
 }
 
+TEST_F(FixedForwarderTest, RestoresAViewerWhoseForwarderConnectionWasLost) {
+    watch({&a, &b});
+    ASSERT_EQ(relaying_to(server), 2u);
+    server.session.on_peer_disconnected(b.id);
+    b.session.on_peer_disconnected(server.id);
+    connect(server, b);
+    hub.deliver_all();
+    ASSERT_EQ(relaying_to(server), 1u);
+
+    ASSERT_TRUE(send(0, true));
+    hub.deliver_all();
+    ASSERT_EQ(a.frames, (Frames{0}));
+    ASSERT_TRUE(b.frames.empty());
+    const int forwards = hub.delivered[wire::MessageKind::Forward];
+
+    // The viewer can still talk to the host, so it asks for a keyframe
+    // without subscribing again.
+    clock.advance(250ms);
+    b.session.tick();
+    hub.deliver_all();
+    EXPECT_EQ(hub.delivered[wire::MessageKind::Forward], forwards);
+    const int requests = sender.keyframes_needed;
+    clock.advance(1750ms);
+    b.session.tick();
+    hub.deliver_all();
+    EXPECT_EQ(hub.delivered[wire::MessageKind::Forward], forwards + 1);
+    EXPECT_EQ(relaying_to(server), 2u);
+    EXPECT_EQ(sender.keyframes_needed, requests + 1);
+
+    clock.advance(250ms);
+    b.session.tick();
+    hub.deliver_all();
+    EXPECT_EQ(hub.delivered[wire::MessageKind::Forward], forwards + 1);
+    ASSERT_TRUE(send(1, true));
+    hub.deliver_all();
+    EXPECT_EQ(b.frames, (Frames{1}));
+    EXPECT_EQ(a.frames, (Frames{0, 1}));
+    EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 2u);
+
+    clock.advance(2s);
+    b.session.tick();
+    hub.deliver_all();
+    EXPECT_EQ(hub.delivered[wire::MessageKind::Forward], forwards + 1);
+}
+
 TEST_F(ForwarderTest, AShortUplinkHandsEveryViewerToTheForwarder) {
     watch({&a, &b, &c});
     fill_uplink();
