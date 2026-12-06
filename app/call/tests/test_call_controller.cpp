@@ -227,6 +227,42 @@ TEST(DataFolderTest, WhatRoomsNodesKeptIsTakenAwayAndThePersonsStays) {
     forget_rooms_nodes(data.path());  // nothing more to take: no harm
 }
 
+TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
+    QTemporaryDir data;
+    ASSERT_TRUE(data.isValid());
+    EXPECT_TRUE(spectate_diagnostic_tail(data.filePath("missing.log")).isEmpty());
+    QFile log(data.filePath("ratcast.log"));
+    ASSERT_TRUE(log.open(QIODevice::WriteOnly));
+    const QByteArray prefix = "[2026-12-06 10:50:24.321] [INFO ] ";
+    const auto record = [&](const QByteArray& message) {
+        const QByteArray line = prefix + message + '\n';
+        EXPECT_EQ(log.write(line), line.size());
+    };
+    record("[call] 123456ab is \"Private nickname\"");
+    record("[qml] chat: Private chat");
+    record("[app] opening room https://example.com/private-invite");
+    record("[client] recording into D:/Private folder/video.mp4");
+    record("[app] opening room");
+    record("[call] playing window 1 (AV1, 1728x1080) of 123456ab");
+    record("[client] stream 1 of 123456ab: first picture 1248 ms after subscribing");
+    record("[stats] pictures 1728x1080 85 fps 4.03 Mbit/s lost 32 late 32");
+    record("[stats] path 123456ab via 192.0.2.1");
+    record("[stats] path 123456ab via 2001:db8::1");
+    record("[qml] Spectate game-video submission FPS 85 1728 1080");
+    ASSERT_GT(log.write(prefix + "[stats] unfinished"), 0);
+    log.close();
+
+    const QString result = spectate_diagnostic_tail(log.fileName());
+    EXPECT_TRUE(result.contains("[app] opening room"));
+    EXPECT_TRUE(result.contains("playing window 1 (AV1, 1728x1080) of <peer>"));
+    EXPECT_TRUE(result.contains("first picture 1248 ms after subscribing"));
+    EXPECT_TRUE(result.contains("4.03 Mbit/s lost 32 late 32"));
+    EXPECT_TRUE(result.contains("game-video submission FPS 85 1728 1080"));
+    for (const QString& private_text :
+         {"Private", "private-invite", "123456ab", "192.0.2.1", "2001:db8::1", "unfinished"})
+        EXPECT_FALSE(result.contains(private_text));
+}
+
 TEST_F(CallControllerTest, OneMakesARoomAndAnotherJoins) {
     const QString invite = make_room();
     EXPECT_TRUE(invite.startsWith("https://ratcast.app/r/#127.0.0.1:")) << invite.toStdString();

@@ -107,6 +107,7 @@ namespace ratcast::app {
 /// in the user's local application data (%LOCALAPPDATA% on Windows,
 /// ~/.local/share on Linux, ~/Library/Application Support on macOS).
 QString data_folder();
+QString spectate_diagnostic_tail(const QString& log_path);
 /// What rooms' nodes kept in the data folder `data` before they were of a
 /// moment — the room made here its identity and DHT tables at the top, one
 /// joined in "guest" — taken away; the person's and the home node's stay.
@@ -434,6 +435,7 @@ public:
     Q_INVOKABLE QString saveFile(const QString& id);
     /// Put `text` on the clipboard: an invite, for the user to send.
     Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE bool copySpectateDiagnostics(const QString& version, bool hosting);
     /// Look at what devices there are now, for the user to choose from.
     Q_INVOKABLE void listDevices();
     /// Record the room from now on: the pictures with the sound (`video`),

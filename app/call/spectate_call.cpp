@@ -1,11 +1,13 @@
 #include "call_controller.h"
 
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QRegularExpression>
 #include <QSaveFile>
 #include <QUuid>
 
@@ -21,6 +23,58 @@
 #endif
 
 namespace ratcast::app {
+
+QString spectate_diagnostic_tail(const QString& log_path) {
+    constexpr qint64 kTailBytes = 256 * 1024;
+    constexpr qsizetype kMaxLines = 120;
+    QFile log(log_path);
+    if (!log.open(QIODevice::ReadOnly)) return {};
+    const qint64 start = std::max(qint64{0}, log.size() - kTailBytes);
+    if (!log.seek(start)) return {};
+    QList<QByteArray> lines = log.read(kTailBytes).split('\n');
+    if (start > 0) lines.removeFirst();        // the first line may be partial
+    if (!lines.isEmpty()) lines.removeLast();  // the writer may still be appending this line
+
+    // Only export known media diagnostics. Other log categories include
+    // free-form device names, room links, local paths, chat and nicknames.
+    static const QRegularExpression diagnostic(QStringLiteral(
+        R"(\A(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[[A-Z]+ *\] ))"
+        R"((?:\[(?:stats|quality|session)\] |)"
+        R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$)|)"
+        R"(\[node\] Peer [0-9a-f]{8} (?:connected|disconnected) \([a-zA-Z ]+\)$|)"
+        R"(\[call\] (?:(?:no longer )?sending (?:window|sound) \d+$|)"
+        R"((?:stopped )?playing (?:window|sound) \d+ \([A-Za-z0-9 ,x]+\) of [0-9a-f]{8}$)|)"
+        R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at ))|)"
+        R"(\[engine\] video (?:encoder|decoder): |\[qml\] Spectate game-video submission FPS ))"));
+    static const QRegularExpression private_data(QStringLiteral(
+        R"((?i)(?::[/\\]|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+\b))"));
+    static const QRegularExpression peer_id(QStringLiteral(R"(\b[0-9a-f]{8,}\b)"));
+    QStringList selected;
+    for (auto line = lines.crbegin(); line != lines.crend() && selected.size() < kMaxLines;
+         ++line) {
+        QString entry = QString::fromUtf8(*line).trimmed();
+        if (entry.size() > 600) continue;
+        const auto match = diagnostic.match(entry);
+        if (!match.hasMatch() || private_data.match(entry, match.capturedEnd(1)).hasMatch())
+            continue;
+        selected.prepend(entry.replace(peer_id, QStringLiteral("<peer>")));
+    }
+    return selected.join(u'\n');
+}
+
+bool CallController::copySpectateDiagnostics(const QString& version, bool hosting) {
+    log_stats();
+    const QString tail =
+        spectate_diagnostic_tail(QDir(data_folder()).filePath(QStringLiteral("ratcast.log")));
+    if (tail.isEmpty()) return false;
+    const QString role = state_ == State::Idle ? QStringLiteral("未在房间")
+                         : hosting             ? QStringLiteral("房主")
+                                               : QStringLiteral("观众");
+    copy(
+        QStringLiteral("Bazaar Spectate %1 · %2\n复制时间 %3\n\n%4")
+            .arg(version, role, QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs), tail));
+    return true;
+}
 
 #ifdef Q_OS_WIN
 namespace {
