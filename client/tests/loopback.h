@@ -10,6 +10,7 @@
  * real time, as the client sees them in the app, without sockets or their timing.
  */
 
+#include <atomic>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -62,6 +63,9 @@ public:
         });
     }
 
+    // Lose a live message without letting the sender detect the loss.
+    void lose_next_live() { lose_next_live_ = true; }
+
 private:
     class Endpoint final : public MediaNetwork {
     public:
@@ -72,8 +76,9 @@ private:
         }
         bool send_live(const PeerId& peer, const Buffer& message, Duration, uint64_t tag,
                        LiveRank) override {
-            loopback_.post([this, peer, message, tag] {
-                loopback_.session(peer).on_message(self_, message.bytes());
+            const bool lost = loopback_.lose_next_live_.exchange(false);
+            loopback_.post([this, peer, message, tag, lost] {
+                if (!lost) loopback_.session(peer).on_message(self_, message.bytes());
                 if (tag != 0) loopback_.session(self_).on_live_outcome(peer, tag, true);
             });
             return true;
@@ -144,6 +149,7 @@ private:
     std::deque<std::function<void()>> work_;
     std::map<PeerId, std::unique_ptr<Party>> parties_;
     bool running_ = true;
+    std::atomic<bool> lose_next_live_{false};
     std::thread thread_;  // last: it runs on everything above
 };
 

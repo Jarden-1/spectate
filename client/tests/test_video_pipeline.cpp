@@ -194,6 +194,8 @@ protected:
     std::unique_ptr<VideoPlayer> player_;
     std::atomic<VideoPlayer*> player_ptr_{nullptr};
     std::atomic<bool> respond_to_keyframe_requests_{true};
+    std::atomic<bool> lose_reference_{false};
+    std::atomic<int> recovery_keyframes_to_lose_{0};
 };
 
 }  // namespace
@@ -258,6 +260,40 @@ TEST_F(VideoPipelineTest, PeriodicKeyframesReachAnAlreadyPlayingViewer) {
     ASSERT_TRUE(eventually([&] { return picture_count() > recovered_at + 24; }));
     EXPECT_GE(publisher_->stats().keyframes, 3u);
     EXPECT_EQ(player_->stats().keyframe_requests, 0u);
+    EXPECT_EQ(player_->stats().decode_errors, 0u);
+}
+
+TEST_F(VideoPipelineTest, RetriesAfterTwoLostRecoveryKeyframesWithoutPeriodicFrames) {
+    VideoPublisherConfig config;
+    config.encoder.keyframe_interval = 0;
+    config.sent = [this](const StreamDescription&, const FrameInfo& info,
+                         std::span<const uint8_t>) {
+        if (!info.keyframe && lose_reference_.exchange(false)) {
+            loopback_.lose_next_live();
+        } else if (info.keyframe && recovery_keyframes_to_lose_ > 0) {
+            loopback_.lose_next_live();
+            --recovery_keyframes_to_lose_;
+        }
+    };
+    publisher_ = std::make_unique<VideoPublisher>(*sender_, config);
+    ASSERT_TRUE(publisher_->start(pattern_));
+    play();
+    ASSERT_TRUE(eventually([&] { return picture_count() >= 12; }));
+    const auto before = receiver_->incoming_stats(sender_id_, config.stream);
+    ASSERT_TRUE(before);
+    const auto sent_before = publisher_->stats().keyframes;
+
+    recovery_keyframes_to_lose_ = 2;
+    lose_reference_ = true;
+    ASSERT_TRUE(eventually([&] { return recovery_keyframes_to_lose_ == 0; }, 2s));
+    const auto stalled_at = picture_count();
+    ASSERT_TRUE(eventually([&] { return picture_count() >= stalled_at + 20; }, 2s));
+
+    const auto received = receiver_->incoming_stats(sender_id_, config.stream);
+    ASSERT_TRUE(received);
+    EXPECT_GT(received->frames.lost, before->frames.lost);
+    EXPECT_GE(received->frames.keyframe_requests - before->frames.keyframe_requests, 3u);
+    EXPECT_GE(publisher_->stats().keyframes - sent_before, 3u);
     EXPECT_EQ(player_->stats().decode_errors, 0u);
 }
 

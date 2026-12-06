@@ -83,21 +83,10 @@ bool CallController::copySpectateDiagnostics(const QString& version, bool hostin
 namespace {
 
 constexpr auto kSpectateDeliveryWindow = std::chrono::milliseconds(300);
+constexpr uint32_t kSpectateGameFrameRate = 60;
+// Older hosts may still send at a high refresh rate.
 // A repaired frame can unblock 72 pictures at 240 Hz within that window.
 constexpr size_t kSpectatePictureQueue = 96;
-
-uint32_t display_refresh_rate(HWND window) {
-    MONITORINFOEXW monitor{};
-    monitor.cbSize = sizeof monitor;
-    DEVMODEW mode{};
-    mode.dmSize = sizeof mode;
-    if (GetMonitorInfoW(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST),
-                        reinterpret_cast<MONITORINFO*>(&monitor)) &&
-        EnumDisplaySettingsW(monitor.szDevice, ENUM_CURRENT_SETTINGS, &mode) &&
-        (mode.dmFields & DM_DISPLAYFREQUENCY) && mode.dmDisplayFrequency > 1)
-        return mode.dmDisplayFrequency;
-    return 60;
-}
 
 }  // namespace
 #endif
@@ -164,17 +153,17 @@ void CallController::shareGameWindow(const QString& window) {
         config.window = true;
         config.sound = false;
         config.max_lines = 1080;
-        // Keep 1080 lines on a healthy link even at high refresh rates.
+        // Spend the available bandwidth on picture detail at 60 FPS.
         config.bitrate_by_size = false;
         config.video.bitrate = 4'000'000;
         config.size_adaptation_bitrate = 5'000'000;
         // Allow another repair round on a relayed connection before a frame expires.
         config.latency = kSpectateDeliveryWindow;
-        config.video.frame_rate_num = display_refresh_rate(hwnd);
-        // Periodic recovery points also cover a lost keyframe request.
-        config.video.keyframe_interval = 2 * std::min(config.video.frame_rate_num, 120u);
-        auto source =
-            wgc::capture_window(hwnd, {.monitors = false, .gpu = true, .max_frame_rate = 0});
+        // MediaSession retries recovery until a keyframe arrives. Leave the encoder's
+        // periodic keyframes disabled to avoid the quality dips measured on AMF and NVENC.
+        config.video.frame_rate_num = kSpectateGameFrameRate;
+        auto source = wgc::capture_window(
+            hwnd, {.monitors = false, .gpu = true, .max_frame_rate = kSpectateGameFrameRate});
         if (source) {
             share_opened(generation_, config, false,
                          ScreenShareSources{.pictures = std::move(*source)});
