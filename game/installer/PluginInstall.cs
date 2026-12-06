@@ -140,6 +140,54 @@ namespace BazaarSpectate.Installer
         private static string RecoveryPath(string target) =>
             Path.Combine(LoaderDirectory(target), "BazzarSpectate.previous");
 
+        internal static void RemoveInstalledPlugin(string loader)
+        {
+            loader = Path.GetFullPath(loader).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+            if (!string.Equals(Path.GetFileName(loader), "BepInEx", StringComparison.OrdinalIgnoreCase) ||
+                !File.Exists(Path.Combine(loader, "core", "BepInEx.dll")))
+                throw new IOException("未找到观战插件所属的 BepInEx 安装。");
+            string plugins = Path.Combine(loader, "plugins");
+            string target = Path.Combine(plugins, "BazzarSpectate");
+            RejectLinkedPath(loader);
+            RejectLinkedPath(plugins);
+            string removed = Path.Combine(loader, "BazzarSpectate.removed");
+            string[] backups = { RecoveryPath(target), FindLegacyBackup(Path.GetDirectoryName(loader), ".sp-"),
+                FindLegacyBackup(loader, ".su-") };
+
+            ValidateRemovalTree(target);
+            ValidateRemovalTree(removed);
+            foreach (string backup in backups) ValidateRemovalTree(backup);
+            if (InUse(target)) throw new IOException("游戏或观战仍在运行，请退出后重试。");
+
+            // Retire the rollback copies first so a later update cannot resurrect this install.
+            foreach (string backup in backups)
+                if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            if (Directory.Exists(removed)) Directory.Delete(removed, true);
+            if (!Directory.Exists(target)) return;
+
+            if (InUse(target)) throw new IOException("游戏已重新启动，插件已保留，请退出后重试。");
+            Directory.Move(target, removed);
+            Directory.Delete(removed, true);
+        }
+
+        private static void ValidateRemovalTree(string path)
+        {
+            RejectLinkedPath(path);
+            if (Directory.Exists(path))
+                foreach (string entry in Directory.EnumerateFileSystemEntries(path)) ValidateRemovalTree(entry);
+        }
+
+        private static void RejectLinkedPath(string path)
+        {
+            if (path == null) return;
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(path); }
+            catch (FileNotFoundException) { return; }
+            catch (DirectoryNotFoundException) { return; }
+            if ((attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("插件目录包含链接，未执行自动卸载。");
+        }
+
         internal static void RecoverInterruptedReplace(string target)
         {
             if (Directory.Exists(target)) return;

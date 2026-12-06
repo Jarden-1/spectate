@@ -199,6 +199,55 @@ internal static class FakeGame
     Invoke-Checked $installer @('--install-game', ('"' + $game + '"')) 1
     Assert-Installed $next
     Write-Output "ZIP and standalone EXE install, damaged EXE rejection, interrupted recovery, update discovery, apply on close, and downgrade rejection passed ($initial → $next)."
+
+    $otherPlugin = Join-Path $loader 'plugins/OtherPlugin.dll'
+    $configuration = Join-Path $loader 'config/BazaarSpectate.cfg'
+    $recording = Join-Path $fixture 'recording.mp4'
+    $backup = Join-Path $loader 'BazzarSpectate.previous'
+    New-Item -ItemType Directory -Path (Split-Path -Parent $configuration), $backup -Force | Out-Null
+    foreach ($kept in @($otherPlugin, $configuration, $recording)) {
+        Set-Content -LiteralPath $kept -Value 'keep'
+    }
+    Copy-Item -LiteralPath "$installed/test-version.txt", "$installed/BazzarSpectate.dll" -Destination $backup
+    $uninstallStop = Join-Path $fixture 'close-game-for-uninstall.txt'
+    $actor = Start-Process -FilePath $gameExe -ArgumentList ('"' + $uninstallStop + '"') -WindowStyle Hidden -PassThru
+    $worker = Start-Process -FilePath $updater -ArgumentList '--uninstall-from-game' -WindowStyle Hidden -PassThru
+    $deadline = [DateTime]::UtcNow.AddSeconds(10)
+    do {
+        Start-Sleep -Milliseconds 100
+        $message = Get-Content -LiteralPath $status -Raw -ErrorAction SilentlyContinue
+        if ($worker.HasExited) { throw "Uninstaller exited before the fixture game: $message" }
+    } until ($message -like '已确认卸载*' -or [DateTime]::UtcNow -ge $deadline)
+    if ($message -notlike '已确认卸载*') { throw "Uninstaller did not wait for game exit: $message" }
+    Assert-Installed $next
+    New-Item -ItemType File -Path $uninstallStop | Out-Null
+    if (!$actor.WaitForExit(8000) -or !$worker.WaitForExit(15000) -or $worker.ExitCode -ne 0) {
+        throw 'Uninstaller did not complete after the fixture game closed'
+    }
+    foreach ($removed in @($installed, $backup, "$loader/BazzarSpectate.removed")) {
+        if (Test-Path -LiteralPath $removed) { throw "Uninstall left a loadable or recoverable copy: $removed" }
+    }
+    foreach ($kept in @($otherPlugin, $configuration, $recording, "$loader/core/BepInEx.dll", $gameExe)) {
+        if (!(Test-Path -LiteralPath $kept)) { throw "Uninstall removed a file outside the plugin: $kept" }
+    }
+    Invoke-Checked $standalone @('--install-game', ('"' + $game + '"'))
+    Assert-Installed $initial
+
+    $linkTarget = (New-Item -ItemType Directory -Path "$fixture/linked-recordings").FullName
+    $linkedRecording = Join-Path $linkTarget 'keep.mp4'
+    Set-Content -LiteralPath $linkedRecording -Value 'keep'
+    $junction = Join-Path $installed 'linked-recordings'
+    New-Item -ItemType Junction -Path $junction -Target $linkTarget | Out-Null
+    try {
+        Invoke-Checked $updater @('--uninstall-from-game') 1
+        if (!(Test-Path -LiteralPath $linkedRecording) -or (Get-Content -LiteralPath $status -Raw) -notlike '卸载失败*') {
+            throw 'Uninstaller did not reject a linked directory with its files intact'
+        }
+        Assert-Installed $initial
+    } finally {
+        [IO.Directory]::Delete($junction)
+    }
+    Write-Output 'Uninstall on game exit, preservation of sibling files, reinstall, and linked directory rejection passed.'
 } finally {
     foreach ($process in @($actor, $worker)) {
         if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id }

@@ -28,6 +28,8 @@ Flickable {
     required property string updateMessage
     required property var call
     required property var preferences
+    property bool showUninstall: false
+    property bool canUninstall: false
     property string diagnosticsMessage: ""
     signal chooseRecordingFolder()
     signal nicknameEdited(string nickname)
@@ -37,6 +39,7 @@ Flickable {
     signal showPractice()
     signal toggleShortcutCapture(string kind)
     signal checkUpdate()
+    signal requestUninstall()
 
     function resetNickname() {
         settingsName.text = call.name
@@ -389,6 +392,14 @@ Flickable {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: "Alt+Shift+S 聚焦共享条，Alt+Shift+D 聚焦通话面板。将指针放在本机面板上按 Alt+Shift+P 可复制面板截图。"
+        }
+        Action {
+            visible: settings.showUninstall
+            enabled: settings.canUninstall
+            Layout.alignment: Qt.AlignRight
+            Layout.topMargin: 12
+            text: "卸载插件"
+            onClicked: settings.requestUninstall()
         }
     }
 

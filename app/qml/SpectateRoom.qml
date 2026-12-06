@@ -89,6 +89,9 @@ ApplicationWindow {
     property string updateMessage: ""
     property real updateCheckAt: 0
     property bool updateChecking: false
+    property bool uninstallPending: false
+    readonly property bool canUninstall: !practiceMode && !uninstallPending &&
+        !updateChecking && !updateCheckAt && !stagedVersion.length
     property string stagedVersion: ""
     property bool autoChecked: false
     property string pendingHostLink: ""
@@ -576,6 +579,7 @@ ApplicationWindow {
         case "gameVolume": call.shareVolume = Number(request.value); break
         case "folder": recordingFolder.open(); break
         case "update": checkUpdate(true); break
+        case "uninstall": startUninstall(); break
         case "applyUpdate":
             if (embedded && !overlayProtected && offeredVersion && offeredVersion !== stagedVersion &&
                     !updateChecking && !updateCheckAt)
@@ -638,6 +642,7 @@ ApplicationWindow {
     }
 
     function checkUpdate(manual) {
+        if (uninstallPending) return
         if (manual) manualUpdateCheck = true
         if (updateChecking) {
             if (manual) updateMessage = "正在检查测试版…"
@@ -653,6 +658,7 @@ ApplicationWindow {
     }
 
     function startOfferedUpdate() {
+        if (uninstallPending) return
         if (stopUpdateReminder.checked) preferences.skippedTestVersion = offeredVersion
         stopUpdateReminder.checked = false
         if (settingsPage === "update") {
@@ -665,6 +671,23 @@ ApplicationWindow {
         } else {
             updateCheckAt = 0
             updateMessage = "更新器无法启动，请稍后重试。"
+        }
+    }
+
+    function startUninstall() {
+        if (!canUninstall) return
+        uninstallPending = true
+        updateCheckAt = Date.now() - 1
+        if (settingsPage === "uninstall") {
+            settingsPage = "uninstall-progress"
+            positionRoom()
+        }
+        if (call.launchSpectateUninstaller()) {
+            updateMessage = "正在准备卸载…"
+        } else {
+            uninstallPending = false
+            updateCheckAt = 0
+            updateMessage = "无法启动卸载程序，请稍后重试。"
         }
     }
 
@@ -711,9 +734,17 @@ ApplicationWindow {
         running: root.updateCheckAt > 0
         onTriggered: {
             const status = call.testUpdateStatus(root.updateCheckAt)
-            if (!status.length) return
+            if (!status.length) {
+                if (root.uninstallPending && Date.now() - root.updateCheckAt > 10000) {
+                    root.updateMessage = "卸载程序未返回状态，请检查安装目录。"
+                    root.uninstallPending = false
+                    root.updateCheckAt = 0
+                }
+                return
+            }
             root.updateMessage = status
             if (status.startsWith("正在")) return
+            if (root.uninstallPending) root.uninstallPending = status.startsWith("已确认卸载")
             const staged = /^(\d+\.\d+\.\d+-dev\.\d+) 已下载/.exec(status)
             if (staged) root.stagedVersion = staged[1]
             root.updateCheckAt = 0
@@ -1419,7 +1450,8 @@ ApplicationWindow {
                 color: root.settingsOpen ? "#ffe2bb" : "#ffda96"
                 font.pixelSize: root.settingsOpen ? 27 : root.hosting || root.watching ? 13 : 17
                 font.bold: true
-                text: root.settingsOpen ? (root.settingsPage === "main" ? "观战设置" : "观战更新")
+                text: root.settingsOpen ? (root.settingsPage === "main" ? "观战设置"
+                    : root.settingsPage.startsWith("uninstall") ? "卸载插件" : "观战更新")
                     : root.hosting && root.joined
                     ? roster.count + " 人观看" +
                         (root.collapsed && call.recording.length ? "\n录制 " + call.recordingTime + " 秒" : "")
@@ -1460,7 +1492,7 @@ ApplicationWindow {
                 onClicked: root.close()
             }
             SpectateButton {
-                visible: root.settingsOpen && root.settingsPage !== "update"
+                visible: root.settingsOpen && root.settingsPage !== "update" && root.settingsPage !== "uninstall"
                 text: "返回"
                 onClicked: root.closeSettingsPage()
             }
@@ -2730,7 +2762,9 @@ ApplicationWindow {
             font.pixelSize: 15
             text: root.settingsPage === "update"
                 ? root.testVersion + " → " + root.offeredVersion + "\n下载后将在退出游戏时安装。"
-                : root.updateMessage
+                : root.settingsPage === "uninstall"
+                  ? "退出游戏后将删除观战插件目录。请先移出保存在该目录里的个人文件。"
+                  : root.updateMessage
         }
         CheckBox {
             id: stopUpdateReminder
@@ -2756,6 +2790,26 @@ ApplicationWindow {
                 font.pixelSize: 15
                 text: "稍后"
                 onClicked: root.closeSettingsPage()
+            }
+        }
+        RowLayout {
+            Layout.alignment: Qt.AlignRight
+            visible: root.settingsPage === "uninstall"
+            spacing: 10
+            SpectateButton {
+                Layout.preferredWidth: 104
+                Layout.preferredHeight: 42
+                font.pixelSize: 15
+                text: "取消"
+                onClicked: root.closeSettingsPage()
+            }
+            SpectateButton {
+                Layout.preferredWidth: 120
+                Layout.preferredHeight: 42
+                font.pixelSize: 15
+                destructive: true
+                text: "确认卸载"
+                onClicked: root.startUninstall()
             }
         }
     }
@@ -2786,7 +2840,9 @@ ApplicationWindow {
         shareResolutions: root.shareResolutions
         recordFormats: root.recordFormats
         testVersion: root.testVersion
-        canCheckUpdate: !root.updateChecking && !root.updateCheckAt
+        canCheckUpdate: !root.updateChecking && !root.updateCheckAt && !root.uninstallPending
+        showUninstall: !root.practiceMode
+        canUninstall: root.canUninstall
         updateMessage: root.updateMessage
         call: root.callController
         preferences: root.spectatePreferences
@@ -2800,6 +2856,7 @@ ApplicationWindow {
             root.shortcutCaptureError = ""
         }
         onCheckUpdate: root.checkUpdate(true)
+        onRequestUninstall: root.openAuxiliarySettings("uninstall")
         onChooseRecordingFolder: recordingFolder.open()
     }
 }

@@ -25,6 +25,7 @@ namespace BazaarSpectate
         private Process companion;
         private string directory;
         private SpectateGameState state = new SpectateGameState();
+        private bool confirmUninstall;
         private string snapshot = "", invite = "", nickname = "", notice = "";
         private string inviteValidation = "";
         private string headerHint = "";
@@ -638,12 +639,36 @@ namespace BazaarSpectate
             }
             GUILayout.EndHorizontal();
             if (state.updateMessage.Length != 0) GUILayout.Label(state.updateMessage, body);
+            GUILayout.Space(12);
+            if (confirmUninstall)
+            {
+                GUILayout.Label("退出游戏后将删除观战插件目录。请先移出保存在该目录里的个人文件。", body);
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("取消", textButton, GUILayout.Width(86), GUILayout.Height(38)))
+                    confirmUninstall = false;
+                if (GUILayout.Button("确认卸载", button, GUILayout.Width(108), GUILayout.Height(38)))
+                {
+                    confirmUninstall = false;
+                    Send("uninstall");
+                }
+                GUILayout.EndHorizontal();
+            }
+            else
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.FlexibleSpace();
+                if (GUILayout.Button("卸载插件", textButton, GUILayout.Width(108), GUILayout.Height(38)))
+                    confirmUninstall = true;
+                GUILayout.EndHorizontal();
+            }
         }
 
         private void CloseSettings()
         {
             Send("name", nickname);
             settings = false;
+            confirmUninstall = false;
             deviceMenu = "";
             if (!state.joined) focusInvite = true;
         }

@@ -359,6 +359,7 @@ public:
     Q_INVOKABLE double annotationClock() const;
     Q_INVOKABLE void checkTestUpdate();
     Q_INVOKABLE bool launchTestUpdater();
+    Q_INVOKABLE bool launchSpectateUninstaller();
     Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
     Q_INVOKABLE QVariantList embeddedMessages() const;

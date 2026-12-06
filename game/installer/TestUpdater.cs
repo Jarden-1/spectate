@@ -28,7 +28,8 @@ namespace BazaarSpectate.Installer
             }
             Application.EnableVisualStyles();
             bool checkOnly = args.Length == 1 && args[0] == "--check-from-game";
-            bool fromGame = checkOnly || (args.Length == 1 && args[0] == "--from-game");
+            bool uninstall = args.Length == 1 && args[0] == "--uninstall-from-game";
+            bool fromGame = checkOnly || uninstall || (args.Length == 1 && args[0] == "--from-game");
             try
             {
                 string loader = AppDomain.CurrentDomain.BaseDirectory;
@@ -44,7 +45,9 @@ namespace BazaarSpectate.Installer
                     {
                         if (!operation.WaitOne(0))
                         {
-                            if (fromGame && !checkOnly)
+                            if (uninstall)
+                                Report("已有安装或更新任务，请完成后再卸载。");
+                            else if (fromGame && !checkOnly)
                                 Report("已有更新任务在运行。下载完成后，退出游戏即可应用。");
                             return;
                         }
@@ -52,6 +55,11 @@ namespace BazaarSpectate.Installer
                     catch (System.Threading.AbandonedMutexException) { }
                     try
                     {
+                        if (uninstall)
+                        {
+                            UninstallAfterExit(target);
+                            return;
+                        }
                         if (!checkOnly) RecoverInterruptedReplace(target);
                         string current = ReadVersion(target);
                         string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
@@ -79,10 +87,30 @@ namespace BazaarSpectate.Installer
             catch (OperationCanceledException) { }
             catch (Exception error)
             {
-                if (fromGame) Report("更新失败：" + error.Message);
+                if (uninstall) Report("卸载失败：" + error.Message);
+                else if (fromGame) Report("更新失败：" + error.Message);
                 else if (args.Length == 0)
                     MessageBox.Show(error.Message, Product, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 Environment.ExitCode = 1;
+            }
+        }
+
+        private static void UninstallAfterExit(string target)
+        {
+            Directory.SetCurrentDirectory(AppDomain.CurrentDomain.BaseDirectory);
+            if (!Report("已确认卸载，退出游戏后自动移除观战插件。"))
+                throw new IOException("无法写入卸载状态，插件已保留。");
+            for (int attempt = 0; ; ++attempt)
+            {
+                while (InUse(target)) System.Threading.Thread.Sleep(250);
+                try { RemoveInstalledPlugin(AppDomain.CurrentDomain.BaseDirectory); }
+                catch (Exception error) when (attempt < 8 && IsTemporarilyLocked(error))
+                {
+                    System.Threading.Thread.Sleep(250);
+                    continue;
+                }
+                Report("观战插件已卸载。");
+                return;
             }
         }
 
@@ -139,7 +167,7 @@ namespace BazaarSpectate.Installer
             }
         }
 
-        private static void Report(string message)
+        private static bool Report(string message)
         {
             string path = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, StatusFile);
             string pending = path + "." + Process.GetCurrentProcess().Id + ".tmp";
@@ -148,9 +176,10 @@ namespace BazaarSpectate.Installer
                 File.WriteAllText(pending, message);
                 if (File.Exists(path)) File.Replace(pending, path, null);
                 else File.Move(pending, path);
+                return true;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
         }
 
         private static Func<string, Stream> OpenSource(string text, int timeout = 20000)

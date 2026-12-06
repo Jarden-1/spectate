@@ -367,6 +367,13 @@ bool CallController::launchTestUpdater() {
                                                          QFileInfo(updater).absolutePath());
 }
 
+bool CallController::launchSpectateUninstaller() {
+    const QString updater = prepareTestUpdater();
+    return !updater.isEmpty() &&
+           QProcess::startDetached(updater, {QStringLiteral("--uninstall-from-game")},
+                                   QFileInfo(updater).absolutePath());
+}
+
 QString CallController::testUpdateStatus(qint64 session_start) const {
     QFile status(QDir(QCoreApplication::applicationDirPath())
                      .filePath("../../../BazzarSpectate.update-status.txt"));
