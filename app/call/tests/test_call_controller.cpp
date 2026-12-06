@@ -251,6 +251,12 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[stats] path 123456ab via 192.0.2.1");
     record("[stats] path 123456ab via 2001:db8::1");
     record("[qml] Spectate game-video submission FPS 85 1728 1080");
+    record("[qml] Spectate game-video submission FPS 0 1728 1080 hidden");
+    record("[qml] Spectate laser hold viewer camera true");
+    record("[qml] Spectate sharing toolbar collapsed false");
+    record("[qml] Spectate laser hold viewer camera true Private");
+    record("[call] sending camera 3");
+    record("[client] stream 1: playback queue full; using arriving keyframe");
     ASSERT_GT(log.write(prefix + "[stats] unfinished"), 0);
     log.close();
 
@@ -260,6 +266,11 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     EXPECT_TRUE(result.contains("first picture 1248 ms after subscribing"));
     EXPECT_TRUE(result.contains("4.03 Mbit/s lost 32 late 32"));
     EXPECT_TRUE(result.contains("game-video submission FPS 85 1728 1080"));
+    EXPECT_TRUE(result.contains("game-video submission FPS 0 1728 1080 hidden"));
+    EXPECT_TRUE(result.contains("Spectate laser hold viewer camera true"));
+    EXPECT_TRUE(result.contains("sharing toolbar collapsed false"));
+    EXPECT_TRUE(result.contains("sending camera 3"));
+    EXPECT_TRUE(result.contains("playback queue full; using arriving keyframe"));
     for (const QString& private_text :
          {"Private", "private-invite", "123456ab", "192.0.2.1", "2001:db8::1", "unfinished"})
         EXPECT_FALSE(result.contains(private_text));

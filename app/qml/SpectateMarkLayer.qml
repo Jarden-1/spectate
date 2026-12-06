@@ -45,6 +45,8 @@ Item {
             flushTrail()
             points = []
             localTrail = []
+            paintTrail.stop()
+            localInk.points = []
             return
         }
         const previous = localTrail[localTrail.length - 1]
@@ -52,6 +54,7 @@ Item {
                 (point.y - previous[1]) * videoRect.height) < 2) return
         const next = [point.x, point.y]
         localTrail = localTrail.concat([next]).slice(-96)
+        if (!paintTrail.running) paintTrail.start()
         points = points.length < 12 ? points.concat([next]) : points.slice(0, -1).concat([next])
     }
 
@@ -63,6 +66,8 @@ Item {
     function finishTrail() {
         if (!dragging) return
         dragging = false
+        paintTrail.stop()
+        localInk.points = localTrail
         if (moved) {
             flushTrail()
             if (points.length > 1) relayTrail.restart()
@@ -78,6 +83,12 @@ Item {
     } else {
         inspectedCard = null
         monsterBoard.close()
+    }
+    // Mouse events can arrive much faster than the scene graph can paint.
+    Timer {
+        id: paintTrail
+        interval: 16
+        onTriggered: localInk.points = overlay.localTrail
     }
     Timer {
         id: relayTrail
@@ -123,9 +134,12 @@ Item {
         SpectateLaserTrace {
             id: localInk
             anchors.fill: parent
-            points: overlay.localTrail
+            points: []
             ink: overlay.laserColor
-            onOpacityChanged: if (opacity === 0) overlay.localTrail = []
+            onOpacityChanged: if (opacity === 0) {
+                overlay.localTrail = []
+                points = []
+            }
             Behavior on opacity {
                 enabled: !overlay.dragging
                 NumberAnimation { duration: overlay.marks.fadeDurationMs; easing.type: Easing.OutQuad }
@@ -216,7 +230,9 @@ Item {
             overlay.dragging = true
             relayTrail.stop()
             fadeTrail.stop()
+            paintTrail.stop()
             localInk.opacity = 1
+            localInk.points = []
             overlay.localTrail = []
             overlay.points = []
             overlay.stroke = Date.now()

@@ -146,10 +146,6 @@ ApplicationWindow {
 
     width: panelWidth
     height: panelHeight
-    Behavior on height {
-        enabled: root.motionEnabled && root.roomControlsVisible && !root.settingsOpen
-        NumberAnimation { duration: 105; easing.type: Easing.OutCubic }
-    }
     minimumWidth: settingsOpen && settingsPage !== "main" ? Math.min(360, gameWidth)
         : hosting || watching ? Math.min(compactWidth, gameWidth) : Math.min(420, gameWidth)
     minimumHeight: hosting || watching ? 40 : 44
@@ -303,8 +299,11 @@ ApplicationWindow {
 
     onLaserAvailableChanged: if (!laserAvailable && laserActive) cancelLaser()
     onLaserActiveChanged: {
+        console.info("Spectate laser", laserActive ? (laserHold ? "hold" : "toggle") : "off",
+                     hosting ? "host" : "viewer", "camera", call.camera)
+        if (!hosting) return
         ++placementRevision
-        if (laserActive && hosting) Qt.callLater(function() {
+        if (laserActive) Qt.callLater(function() {
             if (root.laserActive && annotationSurface.visible) annotationSurface.requestActivate()
         })
     }
@@ -796,7 +795,6 @@ ApplicationWindow {
             panelWidth = 520
             panelHeight = 230
         }
-        ++placementRevision
     }
 
     onChatVisibleChanged: {
@@ -1042,13 +1040,15 @@ ApplicationWindow {
                 root.lastFrame = now
             }
             root.fps = Math.round(1000 * count / Math.max(1, now - root.lastSample))
-            root.stalled = root.hasPicture && now - root.lastFrame > 2000
+            if (!root.viewerVisible) root.lastFrame = now
+            root.stalled = root.viewerVisible && root.hasPicture && now - root.lastFrame > 2000
             root.standalonePictureReady = root.hasPicture && !root.stalled && root.videoFrameAvailable
             root.lastFrames = frames
             root.lastSample = now
             if (++root.fpsSamples % 5 === 0)
                 console.info("Spectate game-video submission FPS", root.fps,
-                             picture.pictureSize.width, picture.pictureSize.height)
+                             picture.pictureSize.width, picture.pictureSize.height,
+                             root.viewerVisible ? "visible" : "hidden")
             if (root.hasPicture && !root.videoFrameAvailable && root.joined)
                 root.status = "等待房主画面…"
             else if (root.videoFrameAvailable)
@@ -1522,6 +1522,7 @@ ApplicationWindow {
             visible: root.joined && (!root.collapsed || opacity > 0)
             enabled: !root.collapsed
             opacity: root.collapsed ? 0 : 1
+            transform: Translate { y: (controlsFlow.opacity - 1) * 3 }
             Layout.fillWidth: true
             implicitHeight: hostCommands.implicitHeight
             clip: true

@@ -465,7 +465,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                         previous_foreground = HWND{},
                         last_focus = std::chrono::steady_clock::time_point{},
                         previous_cursor = POINT{}, laser_state = false, key_held = false,
-                        escape_held = false, pointer_states = std::array<bool, 3>{}]() mutable {
+                        escape_held = false, pointer_states = std::array<bool, 3>{},
+                        visible_layers = std::array<bool, kViewerOverlay + 1>{}]() mutable {
         DWORD owner_pid = 0;
         if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
             if (!std::exchange(closing, true)) {
@@ -636,19 +637,22 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                                  double(game_rect.right - game_rect.left) / capture_width,
                                  double(game_rect.bottom - game_rect.top) / capture_height));
         revision = next;
-        if (annotation && IsWindowVisible(annotation)) {
-            SetWindowPos(annotation, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, captured.left,
-                         captured.top, capture_width, capture_height, SWP_NOACTIVATE);
-            if (on_top)
-                for (size_t index = 0; index < kAnnotationOverlay; ++index)
-                    if (IsWindowVisible(overlays[index].handle))
-                        SetWindowPos(overlays[index].handle, HWND_TOPMOST, 0, 0, 0, 0,
-                                     SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE);
-        }
+        auto visible = visible_layers;
+        for (size_t index = 0; index < visible.size(); ++index)
+            visible[index] = IsWindowVisible(overlays[index].handle);
+        const bool layer_visibility_changed = std::exchange(visible_layers, visible) != visible;
+        const auto fit_surface = [](HWND handle, const RECT& target) {
+            RECT bounds{};
+            if (GetWindowRect(handle, &bounds) && EqualRect(&bounds, &target)) return;
+            SetWindowPos(handle, nullptr, target.left, target.top, target.right - target.left,
+                         target.bottom - target.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        };
+        if (visible[kAnnotationOverlay]) fit_surface(annotation, captured);
         MONITORINFO monitor{sizeof(MONITORINFO)};
         RECT available = game_rect;
         const auto viewer = overlays[kViewerOverlay].handle;
-        const bool viewing = viewer && IsWindowVisible(viewer);
+        const bool viewing = visible[kViewerOverlay];
         if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor)) {
             if (viewing) {
                 available = monitor.rcMonitor;
@@ -671,16 +675,14 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const QSizeF area(pixels / room->devicePixelRatio(), height / room->devicePixelRatio());
         if (room->property("placementArea").toSizeF() != area)
             room->setProperty("placementArea", area);
-        if (viewing) {
-            SetWindowPos(viewer, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, available.left,
-                         available.top, available.right - available.left, height,
-                         SWP_NOACTIVATE | SWP_NOOWNERZORDER);
-            // Keep the shared toolbar and docks above the video without stealing focus.
-            if (on_top)
-                for (size_t index = kAnnotationOverlay; index-- > 0;)
-                    if (IsWindowVisible(overlays[index].handle))
-                        SetWindowPos(overlays[index].handle, HWND_TOPMOST, 0, 0, 0, 0,
-                                     SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE);
+        if (viewing) fit_surface(viewer, available);
+        // A newly shown surface must not cover the input controls. Resizing one
+        // control leaves the other windows' stacking order intact.
+        if (on_top && layer_visibility_changed) {
+            for (size_t index = visible.size(); index-- > 0;)
+                if (visible[index])
+                    SetWindowPos(overlays[index].handle, HWND_TOPMOST, 0, 0, 0, 0,
+                                 SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE);
         }
         const auto place = [&](const SpectateOverlay& surface, const auto& anchor) {
             RECT bounds{};

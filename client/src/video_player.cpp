@@ -69,28 +69,31 @@ void VideoPlayer::stop() {
 
 void VideoPlayer::push(EncodedFrame frame) {
     const Timestamp now = SteadyClock::instance().now();
-    bool overflow = false;
     size_t dropped = 0;
+    bool need_keyframe = false;
     {
         std::lock_guard lock(mutex_);
         if (!running_) return;
         if (queue_.size() >= config_.max_queued_frames) {
-            // The decoder cannot keep up: start again from a keyframe rather
-            // than lag further behind.
-            dropped = queue_.size() + 1;
+            // Skip the backlog, but keep a keyframe already available to decode.
+            dropped = queue_.size();
             queue_.clear();
             awaiting_keyframe_ = true;
-            overflow = true;
-        } else {
-            queue_.push_back({std::move(frame), now});
+            need_keyframe = !frame.info.keyframe;
+            if (need_keyframe) ++dropped;
         }
+        if (!need_keyframe) queue_.push_back({std::move(frame), now});
     }
     {
         std::lock_guard lock(stats_mutex_);
         ++stats_.frames;
         stats_.dropped += dropped;
     }
-    if (overflow) {
+    if (dropped)
+        LOG_INFO("client",
+                 "stream " << stream_ << ": playback queue full; "
+                           << (need_keyframe ? "requesting keyframe" : "using arriving keyframe"));
+    if (need_keyframe) {
         request_keyframe();
     } else {
         wake_.notify_one();

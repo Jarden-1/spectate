@@ -47,6 +47,20 @@ Rectangle {
             marks.visibleMarks = []
         }
 
+        function test_releasingShortcutFinishesAnActiveStroke() {
+            layer.drawing = true
+            mousePress(layer, 100, 120, Qt.LeftButton)
+            verify(layer.dragging)
+            mouseMove(layer, 220, 190)
+            verify(layer.hasLocalTrail)
+            layer.drawing = false
+            verify(!layer.dragging)
+            compare(layer.localTrail[layer.localTrail.length - 1][0], 0.36)
+            verify(layer.hasLocalTrail)
+            mouseRelease(layer, 220, 190, Qt.LeftButton)
+            verify(!layer.dragging)
+        }
+
         function test_pollTimeoutRecoversAndIgnoresPreviousRoom() {
             marks.pollTimeoutMs = 80
             marks.pollRetryMs = 5

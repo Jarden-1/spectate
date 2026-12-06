@@ -42,10 +42,12 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"((?:\[(?:stats|quality|session)\] |)"
         R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$)|)"
         R"(\[node\] Peer [0-9a-f]{8} (?:connected|disconnected) \([a-zA-Z ]+\)$|)"
-        R"(\[call\] (?:(?:no longer )?sending (?:window|sound) \d+$|)"
-        R"((?:stopped )?playing (?:window|sound) \d+ \([A-Za-z0-9 ,x]+\) of [0-9a-f]{8}$)|)"
-        R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at ))|)"
-        R"(\[engine\] video (?:encoder|decoder): |\[qml\] Spectate game-video submission FPS ))"));
+        R"(\[call\] (?:(?:no longer )?sending (?:window|sound|camera) \d+$|)"
+        R"((?:stopped )?playing (?:window|sound|camera) \d+ \([A-Za-z0-9 ,x]+\) of [0-9a-f]{8}$)|)"
+        R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at |playback queue full; (?:using arriving keyframe|requesting keyframe)$))|)"
+        R"(\[engine\] video (?:encoder|decoder): |\[qml\] Spectate (?:game-video submission FPS |)"
+        R"(laser (?:hold|toggle|off) (?:host|viewer) camera (?:true|false)$|)"
+        R"(sharing toolbar collapsed (?:true|false)$)))"));
     static const QRegularExpression private_data(QStringLiteral(
         R"((?i)(?::[/\\]|\b(?:\d{1,3}\.){3}\d{1,3}\b|\b(?:[0-9a-f]{0,4}:){2,}[0-9a-f:]+\b))"));
     static const QRegularExpression peer_id(QStringLiteral(R"(\b[0-9a-f]{8,}\b)"));

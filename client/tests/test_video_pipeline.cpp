@@ -9,6 +9,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <functional>
+#include <future>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -424,6 +425,65 @@ TEST_F(VideoPipelineTest, ADamagedFrameAsksForAKeyframe) {
 
     const size_t before = picture_count();
     EXPECT_TRUE(eventually([&] { return picture_count() > before + 5; }));  // and it goes on
+}
+
+TEST_F(VideoPipelineTest, KeepsAKeyframeThatArrivesAtAFullPlaybackQueue) {
+    ASSERT_TRUE(publisher_->start(source_));
+    source_.show(picture(0));
+    ASSERT_TRUE(eventually([&] {
+        std::lock_guard lock(mutex_);
+        return !announced_.empty();
+    }));
+    const auto description = [&] {
+        std::lock_guard lock(mutex_);
+        return announced_.back();
+    }();
+    auto encoder = open_video_encoder({.width = 320, .height = 240});
+    ASSERT_TRUE(encoder);
+    const auto encode = [&](uint64_t index, bool keyframe) {
+        std::vector<EncodedFrame> result;
+        const auto frame =
+            draw_pattern({(*encoder)->info().input_format, 320, 240}, index, stamp(index));
+        EXPECT_TRUE((*encoder)->encode(frame, keyframe, [&](EncodedVideo&& video) {
+            result.push_back({video.info, Buffer::copy_of(video.payload.bytes())});
+        }));
+        return result;
+    };
+    auto first = encode(1, true);
+    auto obsolete = encode(2, false);
+    auto recovery = encode(3, true);
+    ASSERT_EQ(first.size(), 1u);
+    ASSERT_EQ(obsolete.size(), 1u);
+    ASSERT_EQ(recovery.size(), 1u);
+    ASSERT_FALSE(obsolete.front().info.keyframe);
+    ASSERT_TRUE(recovery.front().info.keyframe);
+
+    std::promise<void> entered_sink;
+    std::promise<void> release_sink;
+    auto entered = entered_sink.get_future();
+    auto released = release_sink.get_future();
+    std::atomic<size_t> shown = 0;
+    VideoPlayer player(*receiver_, sender_id_, description,
+                       [&](VideoFrame) {
+                           if (shown.fetch_add(1) == 0) {
+                               entered_sink.set_value();
+                               released.wait();
+                           }
+                       },
+                       {.max_queued_frames = 1});
+    ASSERT_TRUE(player.start());
+    player.push(std::move(first.front()));
+    const auto sink_was_entered = entered.wait_for(2s);
+    if (sink_was_entered == std::future_status::ready) {
+        player.push(std::move(obsolete.front()));
+        player.push(std::move(recovery.front()));
+    }
+    release_sink.set_value();
+    ASSERT_EQ(sink_was_entered, std::future_status::ready);
+    EXPECT_TRUE(eventually([&] { return shown.load() == 2; }, 1s));
+    player.stop();
+    EXPECT_EQ(player.stats().dropped, 1u);
+    EXPECT_EQ(player.stats().keyframe_requests, 0u);
 }
 
 TEST_F(VideoPipelineTest, PlaysEvenlyPastFramesThatCameLate) {
