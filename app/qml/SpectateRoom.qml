@@ -1841,9 +1841,9 @@ ApplicationWindow {
                 }
             }
             Label {
-                visible: roster.count === 0
+                visible: !root.hosting && roster.count === 0
                 color: "#d4b696"
-                text: root.hosting ? "等待观众加入" : "正在连接房主"
+                text: "正在连接房主"
             }
         }
     }
