@@ -60,7 +60,9 @@ $env:SPECTATE_ROOM_API = 'https://api.zhanghaoyang.cn/spectate'
 
 服务单元和 Nginx 片段位于 [server/deploy](server/deploy)。服务器源码在 `/opt/spectate/source`，构建目录在 `/opt/spectate/build`，房间服务配置在 `/etc/spectate/rooms.env`。房间 API 只监听回环地址，由现有 HTTPS 站点代理 `/spectate/`，媒体使用独立的 7700 TCP/UDP 端口。
 
-房号服务把房间号映射到 ratcast 媒体邀请，聊天和成员事件复用 ratcast 会话。新版观战房主的游戏视频只发到一个匹配的服务器转发节点。服务器断开时观战视频停止发送，等待服务器路径恢复。模拟双观众转发测试已通过，火山云上的实际帧率、跨网延迟和服务端发布权限仍需验证。
+房号服务把房间号映射到 ratcast 媒体邀请，聊天和成员事件复用 ratcast 会话。房主优先把游戏画面直传给可达的观众。连接需要中继时，游戏画面由该房间指定的媒体服务器转发。
+
+启用双栈时，将 `SPECTATE_MEDIA_ENDPOINT` 设为媒体服务器的 IPv4 地址与端口，再在 `SPECTATE_MEDIA_IPV6_ENDPOINT` 配置同一进程的 IPv6 地址与同一个端口（例如 `[2001:db8::10]:7700`，部署时替换成真实地址）。媒体进程用双栈监听（`--bind ::`），两个地址均须可从外网通过 TCP 和 UDP 到达。IPv6 用户还须能访问房间 API 的 HTTPS 域名。房间服务继续为旧客户端提供原邀请，新版可以使用双栈邀请。发布前按 [开发手册](docs/SPECTATE-DEVELOPMENT-STANDARDS.md#5-最小验证矩阵) 完成分场景验证。
 
 ## 一台 Windows 调试房主和观众
 
