@@ -1062,6 +1062,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | [index.html](../website/spectate/index.html) | Bazaar Spectate 独立下载页、样式和发布版本标签 |
+| [media/](../website/spectate/media) | 下载页的压缩演示视频和封面，按各自 SHA-256 前 16 位命名 |
 
 ### `website/src/`
 

@@ -7,10 +7,6 @@
   <meta name="description" content="下载 Bazaar Spectate，在《The Bazaar》里创建房间，邀请朋友实时观战和聊天。">
   <title>Bazaar Spectate 下载</title>
   <style>
-    /* Hallmark · shape: photographic split · genre: editorial · theme: custom amber editorial · job: download · hero: custom · nav: wordmark and install guide · footer: source link · signature: the tabletop under a single amber lamp */
-    /* critique: remove decorative room-code poster; keep download above the fold on desktop and narrow screens. */
-    /* Hallmark · waive 59 · one download hero and one install guide divided by a rule · visitors should see the install guide without scrolling past a blank band */
-    /* Hallmark · waive 77 · the download and three real installation steps are the entire scope · a second section here would repeat the Windows installation instructions */
     :root {
       --paper: #171311;
       --ink: #f5e9db;
@@ -77,12 +73,35 @@
     }
     .downloads { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .75rem; font-size: .85rem; color: var(--dim); }
     .version { font-variant-numeric: tabular-nums; }
-    .art {
-      margin: 0;
-      border: 1px solid var(--line);
-      background: var(--on-accent);
+    .feedback {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto;
+      align-items: center;
+      gap: .45rem 1rem;
+      max-width: 32rem;
+      margin-top: 1.65rem;
+      padding: .9rem 1rem;
+      border: 1px solid #6b95a0;
+      border-radius: .48rem;
+      background: #202c30;
+      text-decoration: none;
     }
-    .art img { display: block; width: 100%; height: auto; aspect-ratio: 3 / 2; object-fit: cover; }
+    .feedback:hover { border-color: #b4edfa; background: #273a40; }
+    .feedback-name { display: block; color: #dcf4f8; }
+    .feedback-number { display: block; color: #b9d4db; font-size: .86rem; font-variant-numeric: tabular-nums; }
+    .feedback-id { white-space: nowrap; }
+    .feedback-action { color: #b4edfa; font-weight: 700; white-space: nowrap; }
+    .demo { min-width: 0; margin: 0; }
+    .demo video {
+      display: block;
+      width: 100%;
+      height: auto;
+      aspect-ratio: 864 / 490;
+      border: 1px solid var(--line);
+      border-radius: .5rem;
+      background: #100e0c;
+    }
+    .demo figcaption { margin-top: .6rem; color: var(--dim); font-size: .85rem; }
     .guide {
       display: grid;
       grid-template-columns: minmax(0, .75fr) minmax(0, 1.35fr);
@@ -125,9 +144,18 @@
         <p class="lede">在《The Bazaar》里开房，分享房间号，朋友就能实时观战和聊天。</p>
         <a class="download" href="/files/Bazaar-Spectate-Setup-x64.exe" type="application/octet-stream" download>下载 Windows 安装器</a>
         <p class="downloads"><span>Windows x64</span><span class="version">测试版</span><a class="quiet" href="/files/Bazaar-spectate-Windows-x64.zip" download>ZIP 备用下载</a></p>
+        <a class="feedback" href="https://qm.qq.com/q/c8m37bCGT6">
+          <span>
+            <strong class="feedback-name">大巴扎观战插件群</strong>
+            <span class="feedback-number">问题反馈 · <span class="feedback-id">QQ 群号 1131062750</span></span>
+          </span>
+          <span class="feedback-action">加入 QQ 群 <span aria-hidden="true">↗</span></span>
+        </a>
       </div>
-      <figure class="art">
-        <img src="card-table.webp" width="1536" height="1024" alt="">
+      <figure class="demo">
+        <video aria-labelledby="demo-caption" width="864" height="490" muted loop playsinline controls preload="none"
+               poster="/media/spectate-demo-68983f56dfaff925.webp" src="/media/spectate-demo-2ebb767f64c85e63.mp4"></video>
+        <figcaption id="demo-caption">观战插件实录</figcaption>
       </figure>
     </section>
     <section class="guide" id="install" aria-labelledby="install-title">
@@ -152,5 +180,21 @@
     <span>Bazaar Spectate</span>
     <a class="quiet" href="https://github.com/Jarden-1/spectate">GitHub 源码</a>
   </footer>
+  <script>
+    const demo = document.querySelector(".demo video");
+    if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) {
+      const play = () => demo.play().catch(() => {});
+      if ("IntersectionObserver" in window) {
+        const observer = new IntersectionObserver(([entry]) => {
+          if (entry.intersectionRatio < .25) return;
+          observer.disconnect();
+          play();
+        }, { threshold: .25 });
+        observer.observe(demo);
+      } else {
+        play();
+      }
+    }
+  </script>
 </body>
 </html>
