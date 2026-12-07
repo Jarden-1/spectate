@@ -24,12 +24,11 @@
     *, *::before, *::after { box-sizing: border-box; }
     body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.65 var(--font); }
     a { color: inherit; text-underline-offset: .2em; }
-    a:focus-visible, button:focus-visible, video:focus-visible {
+    a:focus-visible, video:focus-visible {
       outline: 2px solid var(--accent-hover);
       outline-offset: 3px;
     }
-    button { font: inherit; cursor: pointer; }
-    h1, h2, h3, p, figure { margin: 0; }
+    h1, h2, h3, p { margin: 0; }
     h1, h2, h3 { line-height: 1.24; }
     h2 { font-size: clamp(1.55rem, 2.8vw, 2.15rem); }
     h3 { font-size: 1.125rem; }
@@ -112,26 +111,6 @@
       border-radius: .55rem;
       background: var(--surface);
     }
-    .demo-meta {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: .25rem .9rem;
-      margin-top: .5rem;
-    }
-    .demo figcaption { color: var(--muted); font-size: .88rem; }
-    .sound {
-      min-height: 2.75rem;
-      padding-inline: .82rem;
-      border: 1px solid var(--line);
-      border-radius: .4rem;
-      background: var(--surface);
-      color: var(--accent);
-      font-size: .88rem;
-    }
-    .sound:hover { background: var(--raised); border-color: var(--accent); }
-
     .band { padding-block: clamp(1.7rem, 3.5vw, 2.95rem); border-top: 1px solid var(--line); }
     .viewer h2 { margin-bottom: 1.25rem; }
     .viewer > .split { align-items: stretch; }
@@ -191,14 +170,10 @@
           <span class="feedback-action">加入 QQ 群 <span aria-hidden="true">↗</span></span>
         </a>
       </div>
-      <figure class="demo">
-        <video aria-labelledby="demo-caption" width="960" height="544" muted loop playsinline controls preload="none"
+      <div class="demo">
+        <video aria-label="观战演示" width="960" height="544" muted loop playsinline controls preload="none"
                poster="/media/spectate-demo-d1f2b5b4b704af57.webp" src="/media/spectate-demo-535e6c3e8ad15543.mp4"></video>
-        <figcaption class="demo-meta">
-          <span id="demo-caption">双机观战实录</span>
-          <button class="sound" type="button" hidden>开启声音</button>
-        </figcaption>
-      </figure>
+      </div>
     </section>
 
     <section class="band viewer" id="viewer" aria-labelledby="viewer-title">
@@ -263,22 +238,8 @@
 
   <script>
     const demo = document.querySelector(".demo video");
-    const sound = document.querySelector(".sound");
     const hasSound = () => !demo.muted && demo.volume > 0;
-    const syncSound = () => {
-      sound.textContent = hasSound() ? "关闭声音" : "开启声音";
-      demo.loop = !hasSound();
-    };
-    sound.hidden = false;
-    demo.addEventListener("volumechange", syncSound);
-    sound.addEventListener("click", () => {
-      demo.muted = hasSound();
-      if (!demo.muted) {
-        if (demo.volume === 0) demo.volume = 1;
-        demo.play().catch(() => {});
-      }
-      syncSound();
-    });
+    demo.addEventListener("volumechange", () => { demo.loop = !hasSound(); });
 
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) {
       const play = () => demo.play().catch(() => {});
