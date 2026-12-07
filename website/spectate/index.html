@@ -4,191 +4,289 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <meta name="description" content="下载 Bazaar Spectate，在《The Bazaar》里创建房间，邀请朋友实时观战和聊天。">
-  <title>Bazaar Spectate 下载</title>
+  <meta name="description" content="下载大巴扎观战插件。观众可以悬停查物品、右键看怪物，并使用激光笔、语音、摄像头和本地录制。">
+  <title>大巴扎观战插件 · Bazaar Spectate</title>
   <style>
     :root {
-      --paper: #171311;
-      --ink: #f5e9db;
-      --dim: #c0afa0;
-      --line: #59483b;
-      --accent: #f3b578;
-      --accent-hover: #ffd1a1;
-      --on-accent: #21150e;
-      --focus: #ffde9a;
-      --body: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
-      --display: Georgia, "Noto Serif CJK SC", "Songti SC", SimSun, serif;
-      --frame: 74rem;
+      --bg: #161310;
+      --surface: #241d17;
+      --raised: #2f251c;
+      --text: #f5ecdf;
+      --muted: #c9b9a6;
+      --line: #5f4c39;
+      --accent: #f3bb7f;
+      --accent-hover: #ffd5aa;
+      --accent-text: #281a10;
+      --font: "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+      --gutter: clamp(1rem, 4vw, 3rem);
+      --gap: clamp(1.5rem, 4.2vw, 3.75rem);
     }
     *, *::before, *::after { box-sizing: border-box; }
-    html, body { overflow-x: clip; }
-    body { margin: 0; background: var(--paper); color: var(--ink); font: 1rem/1.65 var(--body); }
-    a { color: inherit; text-underline-offset: .24em; }
-    a:focus-visible { outline: 2px solid var(--focus); outline-offset: 5px; }
-    .frame { width: min(calc(100% - 4rem), var(--frame)); margin-inline: auto; }
-    .masthead, .footer { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem 2rem; }
-    .masthead { padding-block: 1.45rem; border-bottom: 1px solid var(--line); }
-    .wordmark { color: var(--ink); font: 700 1.28rem/1.2 var(--display); }
-    .navlink, .quiet { color: var(--dim); }
-    .navlink:hover, .quiet:hover { color: var(--ink); }
-    .hero {
-      display: grid;
-      grid-template-columns: minmax(0, .92fr) minmax(0, 1.2fr);
+    body { margin: 0; background: var(--bg); color: var(--text); font: 1rem/1.65 var(--font); }
+    a { color: inherit; text-underline-offset: .2em; }
+    a:focus-visible, button:focus-visible, video:focus-visible {
+      outline: 2px solid var(--accent-hover);
+      outline-offset: 3px;
+    }
+    button { font: inherit; cursor: pointer; }
+    h1, h2, h3, p, figure { margin: 0; }
+    h1, h2, h3 { line-height: 1.24; }
+    h2 { font-size: clamp(1.55rem, 2.8vw, 2.15rem); }
+    h3 { font-size: 1.125rem; }
+
+    .frame { width: min(74rem, calc(100% - 2 * var(--gutter))); margin-inline: auto; }
+    .masthead, .footer {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
       align-items: center;
-      gap: clamp(2rem, 5vw, 5rem);
-      padding-block: clamp(3rem, 6vw, 5rem);
+      gap: .25rem 1rem;
     }
-    h1, h2, h3, p { margin: 0; }
-    h1, h2 { min-width: 0; overflow-wrap: break-word; text-wrap: balance; }
-    h1 {
-      font: 400 clamp(3.25rem, 6.8vw, 6.1rem)/1.08 var(--display);
-      letter-spacing: -.055em;
+    .masthead { border-bottom: 1px solid var(--line); padding-block: .55rem; }
+    .wordmark { font: 700 1.22rem/1.35 Georgia, serif; }
+    .nav { display: flex; flex-wrap: wrap; gap: .5rem 1.1rem; font-size: .88rem; }
+    .nav a, .footer a, .download-meta a {
+      display: inline-flex;
+      align-items: center;
+      min-height: 2.75rem;
+      color: var(--muted);
     }
-    h1 span { display: block; }
-    .lede { max-width: 23em; margin-top: 1.4rem; color: var(--dim); font-size: 1.08rem; }
+    .nav a:hover, .footer a:hover, .download-meta a:hover { color: var(--text); }
+
+    .split {
+      display: grid;
+      grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr);
+      align-items: start;
+      gap: var(--gap);
+    }
+    .hero { padding-block: clamp(2rem, 4.7vw, 4.2rem) clamp(2.3rem, 4.4vw, 3.8rem); }
+    h1 { font-size: clamp(2rem, 4vw, 3.55rem); font-weight: 750; text-wrap: balance; }
+    .intro { max-width: 26em; margin-block: .95rem 1.35rem; color: var(--muted); font-size: 1.06rem; }
     .download {
       display: inline-flex;
       align-items: center;
-      gap: .7rem;
-      max-width: 100%;
-      margin-top: 1.8rem;
-      padding: .79rem 1.25rem;
-      border: 1px solid var(--accent);
-      border-radius: .48rem;
+      gap: .55rem;
+      min-height: 3rem;
+      padding: .55rem 1rem;
+      border-radius: .45rem;
       background: var(--accent);
-      color: var(--on-accent);
+      color: var(--accent-text);
       font-weight: 700;
       text-decoration: none;
-      transition: background-color .16s ease, transform .16s ease;
     }
-    .download:hover { background: var(--accent-hover); transform: translateY(-2px); }
-    .download:active { transform: translateY(0); }
-    .download::before {
-      display: block;
-      content: "";
-      flex: 0 0 .9rem;
-      height: .95rem;
-      background: currentColor;
-      clip-path: polygon(43% 0, 57% 0, 57% 50%, 76% 32%, 85% 42%, 50% 77%, 15% 42%, 24% 32%, 43% 50%, 43% 0, 0 0, 0 100%, 100% 100%, 100% 87%, 0 87%, 0 0);
+    .download:hover { background: var(--accent-hover); }
+    .download-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 0 .8rem;
+      color: var(--muted);
+      font-size: .86rem;
     }
-    .downloads { display: flex; flex-wrap: wrap; gap: .25rem 1rem; margin-top: .75rem; font-size: .85rem; color: var(--dim); }
     .version { font-variant-numeric: tabular-nums; }
     .feedback {
-      display: grid;
-      grid-template-columns: minmax(0, 1fr) auto;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
       align-items: center;
-      gap: .45rem 1rem;
-      max-width: 32rem;
-      margin-top: 1.65rem;
-      padding: .9rem 1rem;
-      border: 1px solid #6b95a0;
-      border-radius: .48rem;
-      background: #202c30;
+      gap: .35rem .85rem;
+      margin-top: .55rem;
+      padding: .75rem .9rem;
+      border: 1px solid var(--line);
+      border-radius: .45rem;
+      background: var(--surface);
       text-decoration: none;
     }
-    .feedback:hover { border-color: #b4edfa; background: #273a40; }
-    .feedback-name { display: block; color: #dcf4f8; }
-    .feedback-number { display: block; color: #b9d4db; font-size: .86rem; font-variant-numeric: tabular-nums; }
-    .feedback-id { white-space: nowrap; }
-    .feedback-action { color: #b4edfa; font-weight: 700; white-space: nowrap; }
-    .demo { min-width: 0; margin: 0; }
+    .feedback:hover { background: var(--raised); border-color: var(--accent); }
+    .feedback-name { display: block; font-weight: 700; }
+    .feedback-number { display: block; color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
+    .feedback-action { color: var(--accent); font-size: .88rem; font-weight: 700; }
+
+    .demo { min-width: 0; }
     .demo video {
       display: block;
       width: 100%;
       height: auto;
-      aspect-ratio: 864 / 490;
+      aspect-ratio: 30 / 17;
       border: 1px solid var(--line);
-      border-radius: .5rem;
-      background: #100e0c;
+      border-radius: .55rem;
+      background: var(--surface);
     }
-    .demo figcaption { margin-top: .6rem; color: var(--dim); font-size: .85rem; }
-    .guide {
+    .demo-meta {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: .25rem .9rem;
+      margin-top: .5rem;
+    }
+    .demo figcaption { color: var(--muted); font-size: .88rem; }
+    .sound {
+      min-height: 2.75rem;
+      padding-inline: .82rem;
+      border: 1px solid var(--line);
+      border-radius: .4rem;
+      background: var(--surface);
+      color: var(--accent);
+      font-size: .88rem;
+    }
+    .sound:hover { background: var(--raised); border-color: var(--accent); }
+
+    .band { padding-block: clamp(1.7rem, 3.5vw, 2.95rem); border-top: 1px solid var(--line); }
+    .viewer h2 { margin-bottom: 1.25rem; }
+    .viewer > .split { align-items: stretch; }
+    .viewer-action {
+      padding: .9rem 1rem;
+      border-inline-start: 2px solid var(--accent);
+      background: var(--surface);
+    }
+    .viewer-action h3, .features h3, .steps h3 { color: var(--accent); }
+    .viewer-action p, .features p, .steps p { margin-top: .32rem; color: var(--muted); }
+    .features, .steps {
+      margin: 1.2rem 0 0;
+      padding: 0;
+      list-style: none;
+    }
+    .features { row-gap: 1.2rem; }
+    .features li { padding-top: .65rem; border-top: 1px solid var(--line); }
+    .steps {
       display: grid;
-      grid-template-columns: minmax(0, .75fr) minmax(0, 1.35fr);
-      gap: 1.5rem clamp(2rem, 5vw, 5rem);
-      padding-block: 2.65rem 3rem;
-      border-top: 1px solid var(--line);
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 1.1rem 1.75rem;
     }
-    h2 { font: 400 clamp(1.8rem, 4vw, 2.65rem)/1.2 var(--display); }
-    .steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1.5rem 1.6rem; }
-    .steps h3 { margin-bottom: .45rem; font-size: 1rem; color: var(--accent); }
-    .steps p { color: var(--dim); }
-    .footer { flex-wrap: wrap; padding-block: 1.25rem 1.75rem; border-top: 1px solid var(--line); font-size: .9rem; color: var(--dim); }
-    @media (max-width: 48rem) {
-      .frame { width: calc(100% - 2.5rem); }
-      .hero, .guide { grid-template-columns: minmax(0, 1fr); }
-      .hero { gap: 2rem; padding-block: 2.4rem; }
-      h1 { font-size: clamp(3rem, 11.8vw, 5.4rem); }
-      .lede { margin-top: 1rem; }
-      .download { margin-top: 1.25rem; }
+    .steps li { overflow-wrap: anywhere; }
+    .footer { border-top: 1px solid var(--line); color: var(--muted); font-size: .88rem; padding-block: .5rem; }
+
+    @media (max-width: 49rem) {
+      .hero { grid-template-columns: minmax(0, 1fr); }
+      .intro { margin-bottom: 1.15rem; }
     }
-    @media (max-width: 35rem) {
-      .steps { grid-template-columns: minmax(0, 1fr); }
-      .masthead { padding-block: 1rem; }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .download { transition: none; }
-      .download:hover { transform: none; }
+    @media (max-width: 36rem) {
+      .viewer .split, .features, .steps { grid-template-columns: minmax(0, 1fr); gap: .9rem; }
     }
   </style>
 </head>
 <body>
   <header class="masthead frame">
-    <span class="wordmark">Bazaar Spectate</span>
-    <a class="navlink" href="#install">安装说明</a>
+    <span class="wordmark" lang="en">Bazaar Spectate</span>
+    <nav class="nav" aria-label="下载页导航">
+      <a href="#viewer">观众功能</a>
+      <a href="#install">安装说明</a>
+    </nav>
   </header>
   <main class="frame">
-    <section class="hero" aria-labelledby="title">
+    <section class="hero split" aria-labelledby="title">
       <div>
-        <h1 id="title"><span>Bazaar</span><span>Spectate</span></h1>
-        <p class="lede">在《The Bazaar》里开房，分享房间号，朋友就能实时观战和聊天。</p>
-        <a class="download" href="/files/Bazaar-Spectate-Setup-x64.exe" type="application/octet-stream" download>下载 Windows 安装器</a>
-        <p class="downloads"><span>Windows x64</span><span class="version">测试版</span><a class="quiet" href="/files/Bazaar-spectate-Windows-x64.zip" download>ZIP 备用下载</a></p>
+        <h1 id="title">大巴扎观战插件</h1>
+        <p class="intro">朋友开房，你输入房间号就能看。观众也能悬停查物品、右键看怪物，在画面上标记并和房主聊天。</p>
+        <a class="download" href="/files/Bazaar-Spectate-Setup-x64.exe" type="application/octet-stream" download>
+          <span aria-hidden="true">↓</span> 下载 Windows 安装器
+        </a>
+        <p class="download-meta"><span>Windows x64</span><span class="version">测试版</span><a href="/files/Bazaar-spectate-Windows-x64.zip" download>ZIP 备用下载</a></p>
         <a class="feedback" href="https://qm.qq.com/q/c8m37bCGT6">
           <span>
             <strong class="feedback-name">大巴扎观战插件群</strong>
-            <span class="feedback-number">问题反馈 · <span class="feedback-id">QQ 群号 1131062750</span></span>
+            <span class="feedback-number">问题反馈 · QQ 群号 1131062750</span>
           </span>
           <span class="feedback-action">加入 QQ 群 <span aria-hidden="true">↗</span></span>
         </a>
       </div>
       <figure class="demo">
-        <video aria-labelledby="demo-caption" width="864" height="490" muted loop playsinline controls preload="none"
-               poster="/media/spectate-demo-68983f56dfaff925.webp" src="/media/spectate-demo-2ebb767f64c85e63.mp4"></video>
-        <figcaption id="demo-caption">观战插件实录</figcaption>
+        <video aria-labelledby="demo-caption" width="960" height="544" muted loop playsinline controls preload="none"
+               poster="/media/spectate-demo-d1f2b5b4b704af57.webp" src="/media/spectate-demo-535e6c3e8ad15543.mp4"></video>
+        <figcaption class="demo-meta">
+          <span id="demo-caption">双机观战实录</span>
+          <button class="sound" type="button" hidden>开启声音</button>
+        </figcaption>
       </figure>
     </section>
-    <section class="guide" id="install" aria-labelledby="install-title">
-      <h2 id="install-title">装好就能观战</h2>
-      <div class="steps">
-        <div>
-          <h3>安装插件</h3>
-          <p>先关闭游戏，再双击下载的 EXE。使用 ZIP 时，完整解压后运行 <span lang="en">Install Bazaar Spectate.exe</span>。</p>
+
+    <section class="band viewer" id="viewer" aria-labelledby="viewer-title">
+      <h2 id="viewer-title">观众也能查卡、看阵容</h2>
+      <div class="split">
+        <div class="viewer-action">
+          <h3>悬停看物品</h3>
+          <p>鼠标移到观战画面的物品上，即可查看效果、数值和冷却时间。</p>
         </div>
-        <div>
-          <h3>进游戏开房或加入</h3>
-          <p>启动游戏，从「菜单 → 观战」进入，创建房间或输入朋友的房间号。</p>
-        </div>
-        <div>
-          <h3>检查更新</h3>
-          <p>以后可在「观战 → 设置」检查新版。</p>
+        <div class="viewer-action">
+          <h3>右键看怪物</h3>
+          <p>右键点观战画面的怪物，即可查看阵容、技能、生命值和奖励。</p>
         </div>
       </div>
     </section>
+
+    <section class="band" id="room-features" aria-labelledby="room-title">
+      <h2 id="room-title">房间功能</h2>
+      <ul class="features split">
+        <li>
+          <h3>激光笔标记</h3>
+          <p>房主和观众都可以在共享画面上划线，比如圈出想讨论的物品。</p>
+        </li>
+        <li>
+          <h3>摄像头小窗</h3>
+          <p>房主和观众都能打开摄像头，也可以切换查看房间成员的画面。</p>
+        </li>
+        <li>
+          <h3>房间语音</h3>
+          <p>双方都能开麦聊天。游戏声和人声音量可以在设置里分别调节。</p>
+        </li>
+        <li>
+          <h3>本地录像</h3>
+          <p>房主和观众都能录制，支持 MP4 和 MKV。游戏声和房间语音可以分别选择是否录入。</p>
+        </li>
+      </ul>
+    </section>
+
+    <section class="band" id="install" aria-labelledby="install-title">
+      <h2 id="install-title">安装与更新</h2>
+      <ol class="steps">
+        <li>
+          <h3>安装插件</h3>
+          <p>先关闭游戏，再双击下载的 EXE。使用 ZIP 时，完整解压后运行 <span lang="en">Install Bazaar Spectate.exe</span>。</p>
+        </li>
+        <li>
+          <h3>开房或加入</h3>
+          <p>启动游戏，从「菜单 → 观战」进入，创建房间或输入朋友分享的房间号。</p>
+        </li>
+        <li>
+          <h3>检查更新</h3>
+          <p>在「观战 → 设置」里检查新版。</p>
+        </li>
+      </ol>
+    </section>
   </main>
+
   <footer class="footer frame">
-    <span>Bazaar Spectate</span>
-    <a class="quiet" href="https://github.com/Jarden-1/spectate">GitHub 源码</a>
+    <span lang="en">Bazaar Spectate</span>
+    <a href="https://github.com/Jarden-1/spectate">GitHub 源码</a>
   </footer>
+
   <script>
     const demo = document.querySelector(".demo video");
+    const sound = document.querySelector(".sound");
+    const hasSound = () => !demo.muted && demo.volume > 0;
+    const syncSound = () => {
+      sound.textContent = hasSound() ? "关闭声音" : "开启声音";
+      demo.loop = !hasSound();
+    };
+    sound.hidden = false;
+    demo.addEventListener("volumechange", syncSound);
+    sound.addEventListener("click", () => {
+      demo.muted = hasSound();
+      if (!demo.muted) {
+        if (demo.volume === 0) demo.volume = 1;
+        demo.play().catch(() => {});
+      }
+      syncSound();
+    });
+
     if (!matchMedia("(prefers-reduced-motion: reduce)").matches && !navigator.connection?.saveData) {
       const play = () => demo.play().catch(() => {});
       if ("IntersectionObserver" in window) {
         const observer = new IntersectionObserver(([entry]) => {
           if (entry.intersectionRatio < .25) return;
           observer.disconnect();
-          play();
+          if (!hasSound() && demo.paused) play();
         }, { threshold: .25 });
         observer.observe(demo);
       } else {
