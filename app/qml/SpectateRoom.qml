@@ -186,7 +186,8 @@ ApplicationWindow {
         property bool textClarity: true
         property bool leaveSound: false
         property bool mirrorSelf: true
-        property real roomVoiceVolume: 1.25
+        property real roomVoiceVolume: 1.0
+        property bool roomVoiceDefaultMigrated: false
         property bool recordGameSound: true
         property bool recordRoomVoice: true
         property string skippedTestVersion
@@ -203,6 +204,12 @@ ApplicationWindow {
         property bool practiceNamed: false
         property bool showRoomMarks: true
         property bool inspectCards: true
+
+        Component.onCompleted: {
+            if (roomVoiceDefaultMigrated) return
+            if (roomVoiceVolume === 1.25) roomVoiceVolume = 1.0
+            roomVoiceDefaultMigrated = true
+        }
     }
 
     Binding { target: call; property: "roomVoiceVolume"; value: preferences.roomVoiceVolume }

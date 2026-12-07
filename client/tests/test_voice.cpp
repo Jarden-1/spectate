@@ -193,11 +193,14 @@ TEST(VoiceChannel, SpeakingAndHearingHoldAMoment) {
     EXPECT_FALSE(voice.hearing());
 }
 
-TEST(VoiceChannel, TheSystemsSoundIsTheEchoInTheSpeakersPlace) {
-    // A film another application plays comes back to the microphone, half
-    // as loud, 10 ms after it went to the device; the call's speaker plays
-    // something else meanwhile. Eight seconds in virtual time, the last two
-    // judged.
+enum class Reference { SystemSound, SilentSystem, StalledSystem };
+
+class VoiceEchoReference : public ::testing::TestWithParam<Reference> {};
+
+TEST_P(VoiceEchoReference, CancelsEchoWithTheReferenceThatIsAvailable) {
+    // The microphone picks up half the signal played one block earlier.
+    // A healthy system capture hears a film. If it is silent or stalls,
+    // the call's own playback is the sound to cancel, even after late blocks arrive.
     ManualClock clock{Timestamp{100s}};
     VoiceChannel voice({.processing = {.noise_suppression = false, .gain_control = false}}, clock);
     if (!voice.processed()) GTEST_SKIP() << "built without WebRTC AudioProcessing";
@@ -214,11 +217,17 @@ TEST(VoiceChannel, TheSystemsSoundIsTheEchoInTheSpeakersPlace) {
     constexpr size_t kChunk = 480;
     const std::vector<float> film = noise(8 * 48'000, 0.3f, 1);
     const std::vector<float> other = noise(film.size() * 2, 0.3f, 2);
+    const bool use_system = GetParam() == Reference::SystemSound;
+    const bool stalls = GetParam() == Reference::StalledSystem;
     size_t other_at = 0;
     ASSERT_TRUE(output->start(
         [&](std::span<float> out, Timestamp) {
-            std::ranges::copy(std::span(other).subspan(other_at, out.size()), out.begin());
-            other_at += out.size();
+            if (use_system) {
+                std::ranges::copy(std::span(other).subspan(other_at, out.size()), out.begin());
+                other_at += out.size();
+                return;
+            }
+            for (size_t i = 0; i < out.size(); i += 2) out[i] = out[i + 1] = film[other_at++];
         },
         {}));
     std::vector<float> in;
@@ -237,10 +246,14 @@ TEST(VoiceChannel, TheSystemsSoundIsTheEchoInTheSpeakersPlace) {
     for (size_t k = 0; k < film.size() / kChunk; ++k) {
         const Timestamp now = start + Duration(10ms) * int64_t(k);
         clock.set(now);
-        speaker.play(now + 20ms);
-        for (size_t i = 0; i < kChunk; ++i)
-            stereo[2 * i] = stereo[2 * i + 1] = film[k * kChunk + i];
-        system.give(stereo, now);
+        speaker.play(use_system ? now + 20ms : now);
+        for (size_t i = 0; i < kChunk; ++i) {
+            const size_t sample = k * kChunk + i;
+            stereo[2 * i] = stereo[2 * i + 1] = use_system ? film[sample]
+                                                : stalls   ? other[sample]
+                                                           : 0;
+        }
+        if (!stalls || k < 10 || k >= 400) system.give(stereo, now);
         if (k < 2) continue;
         for (size_t i = 0; i < kChunk; ++i) heard[i] = 0.5f * film[(k - 2) * kChunk + i];
         in.insert(in.end(), heard.begin(), heard.end());
@@ -249,11 +262,15 @@ TEST(VoiceChannel, TheSystemsSoundIsTheEchoInTheSpeakersPlace) {
     const size_t tail = 2 * 48'000;
     ASSERT_GE(out.size(), tail);
     EXPECT_LT(energy(std::span(out).last(tail)) / energy(std::span(in).last(tail)), 0.01)
-        << "at least 20 dB of the film taken out";
+        << "at least 20 dB of the echo taken out";
 
     microphone->stop();
     EXPECT_FALSE(system.started()) << "with the microphone";
 }
+
+INSTANTIATE_TEST_SUITE_P(BothAudioSources, VoiceEchoReference,
+                         ::testing::Values(Reference::SystemSound, Reference::SilentSystem,
+                                           Reference::StalledSystem));
 
 /// One side: its voice, a speaker that plays to nobody, its call.
 struct Side {

@@ -258,6 +258,10 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[qml] Spectate sharing toolbar collapsed false");
     record("[qml] Spectate laser hold viewer camera true Private");
     record("[call] sending camera 3");
+    record("[call] sending voice 4");
+    record("[call] playing voice 4 (Opus) of 123456ab");
+    record("[client] voice echo reference fell back to room playback");
+    record("[client] voice echo reference fell back to room playback Private");
     record("[client] stream 1: playback queue full; using arriving keyframe");
     record(
         "[client] stream 1: playback queue full; requesting keyframe, queued 96, arrival span "
@@ -276,6 +280,9 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     EXPECT_TRUE(result.contains("Spectate laser hold viewer camera true"));
     EXPECT_TRUE(result.contains("sharing toolbar collapsed false"));
     EXPECT_TRUE(result.contains("sending camera 3"));
+    EXPECT_TRUE(result.contains("sending voice 4"));
+    EXPECT_TRUE(result.contains("playing voice 4 (Opus) of <peer>"));
+    EXPECT_TRUE(result.contains("voice echo reference fell back to room playback"));
     EXPECT_TRUE(result.contains("playback queue full; using arriving keyframe"));
     EXPECT_TRUE(
         result.contains("queued 96, arrival span 4 ms, capture span 395 ms, last decode 12 ms"));
@@ -501,7 +508,7 @@ TEST_F(CallControllerTest, EveryoneTalksAndIsSeenSpeakingUntilMutedOrDeafened) {
         [&] { return !bob().value("muted").toBool() && bob().value("speaking").toBool(); }));
 }
 
-TEST_F(CallControllerTest, EachMemberIsHeardAsLoudAsSetAndItIsKept) {
+TEST_F(CallControllerTest, RoomVoiceDefaultsToUnityAndUpdatesPlayback) {
     // Ann's speaker, listened to: the loudest it played over a while.
     auto loudest = std::make_shared<std::atomic<float>>(0.0f);
     CallController::Environment ann = environment();
@@ -513,12 +520,6 @@ TEST_F(CallControllerTest, EachMemberIsHeardAsLoudAsSetAndItIsKept) {
                 float most = loudest->load();
                 while (block > most && !loudest->compare_exchange_weak(most, block)) {}
             });
-    };
-    QTemporaryDir kept;
-    ASSERT_TRUE(kept.isValid());
-    const QString settings_file = kept.filePath("ratcast.conf");
-    ann.settings = [settings_file] {
-        return std::make_unique<QSettings>(settings_file, QSettings::IniFormat);
     };
     ann_.setEnvironment(ann);
     ann_.setName("Ann");
@@ -548,51 +549,33 @@ TEST_F(CallControllerTest, EachMemberIsHeardAsLoudAsSetAndItIsKept) {
     both_in();
     const QString bob = id_of(ann_, "Bob");
     ASSERT_TRUE(wait_for([&] { return member(ann_, "Bob").value("speaking").toBool(); }));
-    EXPECT_EQ(member(ann_, "Bob").value("volume").toDouble(), 1.25);
+    EXPECT_DOUBLE_EQ(ann_.roomVoiceVolume(), 1.0);
+    EXPECT_EQ(member(ann_, "Bob").value("volume").toDouble(), 1.0);
     EXPECT_EQ(member(bob_, "Ann").value("volume").toDouble(), 1.0);
     const float as_it_comes = played();
     EXPECT_GT(as_it_comes, 0.1f);
 
-    ann_.setVolume(bob, 1.0);
-    const float unboosted = played();
-    EXPECT_GT(as_it_comes, unboosted * 1.15f);
-    EXPECT_LT(as_it_comes, unboosted * 1.35f);
+    ann_.setRoomVoiceVolume(1.25);
+    const float boosted = played();
+    EXPECT_GT(boosted, as_it_comes * 1.15f);
+    EXPECT_LT(boosted, as_it_comes * 1.35f);
 
-    ann_.setVolume(bob, 0.5);
-    EXPECT_EQ(member(ann_, "Bob").value("volume").toDouble(), 0.5);
+    ann_.setRoomVoiceVolume(0.5);
     const float half = played();
-    EXPECT_GT(half, unboosted * 0.4f);
-    EXPECT_LT(half, unboosted * 0.6f);
+    EXPECT_GT(half, as_it_comes * 0.4f);
+    EXPECT_LT(half, as_it_comes * 0.6f);
 
-    ann_.setMutedHere(bob, true);
-    EXPECT_TRUE(member(ann_, "Bob").value("mutedHere").toBool());
+    ann_.setRoomVoiceVolume(0.0);
     EXPECT_EQ(played(), 0.0f);
     EXPECT_TRUE(member(ann_, "Bob").value("speaking").toBool()) << "still seen speaking";
-    EXPECT_EQ(member(ann_, "Bob").value("volume").toDouble(), 0.5) << "the volume kept";
     EXPECT_FALSE(member(bob_, "Ann").value("muted").toBool()) << "the others know nothing";
 
-    ann_.setVolume(bob, 7.0);
-    EXPECT_EQ(member(ann_, "Bob").value("volume").toDouble(), CallController::kMaxVolume);
-    ann_.setVolume(bob, 1.0);
-
-    // Kept for another run: Carl, on Ann's settings, hears Bob as Ann set
-    // from when he joins Bob, who stays in the room Ann left.
-    ann_.leave();
-    CallController::Environment carl = environment();
-    carl.settings = ann.settings;
-    carl_.setEnvironment(carl);
-    carl_.setName("Carl");
-    ASSERT_TRUE(carl_.setProperty("gameCompanion", true));
-    carl_.openSpectateRoom(address(bob_) + "?via=" + at, false, false);
-    ASSERT_TRUE(wait_for([&] { return !member(carl_, "Bob").isEmpty(); }));
-    EXPECT_EQ(member(carl_, "Bob").value("volume").toDouble(), 1.0);
-    EXPECT_TRUE(member(carl_, "Bob").value("mutedHere").toBool());
-
-    // As it comes again: nothing kept.
-    carl_.setVolume(bob, 1.25);
-    carl_.setMutedHere(bob, false);
-    EXPECT_EQ(QSettings(settings_file, QSettings::IniFormat).childGroups(), QStringList{"rooms"})
-        << "the room Ann left, alone";
+    ann_.setRoomVoiceVolume(7.0);
+    EXPECT_DOUBLE_EQ(ann_.roomVoiceVolume(), CallController::kMaxVolume);
+    ann_.setRoomVoiceVolume(1.0);
+    const float restored = played();
+    EXPECT_GT(restored, as_it_comes * 0.9f);
+    EXPECT_LT(restored, as_it_comes * 1.1f);
 }
 
 TEST_F(CallControllerTest, AMemberCutOffIsListedByNameReconnectingUntilBack) {

@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <mutex>
+#include <optional>
 #include <utility>
 
 #include "audible.h"
@@ -15,6 +16,8 @@ namespace {
 
 /// How long speaking() and hearing() hold after the sound stops.
 constexpr Duration kHold = std::chrono::milliseconds(300);
+// Give the endpoint time to play queued sound before treating silence as a failed reference.
+constexpr Duration kEchoReferenceTimeout = std::chrono::milliseconds(400);
 
 }  // namespace
 
@@ -44,20 +47,50 @@ struct VoiceChannel::State {
     /// What can come back to the microphone, from the speaker or from the
     /// whole system's sound, whichever is the echo now: the processor hears
     /// one side of the switch at a time.
-    void played(bool from_system, std::span<const float> samples, Timestamp play_time) {
+    void system_played(std::span<const float> samples, Timestamp play_time) {
         std::lock_guard lock(echo_mutex);
-        if (from_system == echo_from_system) processor->played(samples, play_time);
+        if (!echo_from_system) return;
+        system_block = clock.now();
+        if (audible(samples)) system_audio = system_block;
+        processor->played(samples, play_time);
     }
+
+    void speaker_played(std::span<const float> samples, Timestamp play_time, bool has_audio) {
+        std::lock_guard lock(echo_mutex);
+        if (echo_from_system && has_audio) {
+            const Timestamp now = clock.now();
+            if (!speaker_audio || now - *speaker_audio > kHold) speaker_started = now;
+            speaker_audio = now;
+            const Timestamp last_reference_audio =
+                std::max(*speaker_started, system_audio.value_or(*speaker_started));
+            if (now - *system_block >= kEchoReferenceTimeout ||
+                now - last_reference_audio >= kEchoReferenceTimeout) {
+                // Keep one reference until the microphone reopens, even if a late block arrives.
+                echo_from_system = false;
+                LOG_WARN("client", "voice echo reference fell back to room playback");
+            }
+        }
+        if (!echo_from_system) processor->played(samples, play_time);
+    }
+
     void take_echo_from_system(bool yes) {
         std::lock_guard lock(echo_mutex);
         echo_from_system = yes;
+        system_block = yes ? std::optional(clock.now()) : std::nullopt;
+        system_audio.reset();
+        speaker_started.reset();
+        speaker_audio.reset();
     }
 
     const VoiceConfig config;
     Clock& clock;
     std::unique_ptr<AudioProcessor> processor;  ///< null: none
-    std::mutex echo_mutex;                      ///< held by each played()
+    std::mutex echo_mutex;                      ///< guards the reference and its timing
     bool echo_from_system = false;              ///< rather than the speaker's
+    std::optional<Timestamp> system_block;
+    std::optional<Timestamp> system_audio;
+    std::optional<Timestamp> speaker_started;
+    std::optional<Timestamp> speaker_audio;
     std::atomic<bool> muted{false};
     std::atomic<bool> deafened{false};
     std::atomic<int64_t> spoke_us{0};  ///< when a voice was last on the microphone
@@ -133,7 +166,7 @@ private:
             // Taken as it goes to the device: heard a device's latency
             // later, which the canceller finds for itself.
             [state = state_.get()](AudioFrame block) {
-                state->played(true, block.samples(), block.capture_time());
+                state->system_played(block.samples(), block.capture_time());
             },
             [state = state_.get()](Result<void>) { state->take_echo_from_system(false); });
         if (!started) {
@@ -175,8 +208,9 @@ public:
             [this, pull = std::move(pull)](std::span<float> out, Timestamp play_time) {
                 pull(out, play_time);
                 if (state_->deafened.load(std::memory_order_relaxed)) std::ranges::fill(out, 0.0f);
-                if (processes_) state_->played(false, out, play_time);
-                if (audible(out)) state_->mark(state_->heard_us);
+                const bool has_audio = audible(out);
+                if (processes_) state_->speaker_played(out, play_time, has_audio);
+                if (has_audio) state_->mark(state_->heard_us);
             },
             std::move(ended));
     }

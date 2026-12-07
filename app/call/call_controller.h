@@ -726,7 +726,7 @@ private:
     bool muted_ = false;
     bool deafened_ = false;
     double share_volume_ = 1.0;
-    double room_voice_volume_ = 1.25;
+    double room_voice_volume_ = 1.0;
     bool speaking_ = false;
     float microphone_level_ = 0.0f;
     bool heard_ = false;  ///< the microphone allowed in this room
