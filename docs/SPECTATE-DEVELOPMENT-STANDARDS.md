@@ -85,6 +85,10 @@ Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色�
 
 桌面共享的选屏、切换、预览和画质设置使用通话控制器的原接口。实现集中后仍由同一个控制器管理共享请求的代次和取消，观战捕获通过原入口接入。[桌面共享实现](../app/call/call_sharing.cpp)
 
+观众播放器为通话控制器提供视频输出，内部管理提交帧率、停滞检测和视频内容矩形。观众批注沿用同一个提交时间，房主批注仍由房间取共享时钟。房间决定可见条件、离房和虚拟观众返回，并转发图像资源请求。Windows 通过 `spectateViewerSurface` 找到这个窗口。[观众播放器](../app/qml/SpectateViewerWindow.qml) · [房间入口](../app/qml/SpectateRoom.qml)
+
+主窗口管理导航、托盘、房间连接和窗口布局。首页自己管理房间码与昵称输入。共享目标选择器接收待选项并回传索引。质量面板渲染控制器的统计读数。三个顶端提示由一个组件统一管理叠放与超时，通过信号请求托盘提醒或入房。移动桌面 QML 字符串时保留 `Main` 翻译上下文。[首页](../app/qml/DesktopStartPage.qml) · [共享目标选择器](../app/qml/DesktopScreenChooser.qml) · [质量面板](../app/qml/DesktopQualityPane.qml) · [通知](../app/qml/DesktopNotices.qml)
+
 ### 各层的编码要求
 
 | 层 | 开发要求 | 评审关注 |

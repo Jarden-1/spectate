@@ -206,13 +206,19 @@
 | [ImageViewer.qml](../app/qml/ImageViewer.qml) | 聊天图片的预览界面 |
 | [Main.qml](../app/qml/Main.qml) | 通用桌面客户端的窗口和功能布局 |
 | [DesktopChatPane.qml](../app/qml/DesktopChatPane.qml) | 桌面聊天侧栏、附件草稿、已读状态和输入键盘交互 |
+| [DesktopStartPage.qml](../app/qml/DesktopStartPage.qml) | 桌面首页的个人名称、房间码、近期房间与版本提示 |
+| [DesktopScreenChooser.qml](../app/qml/DesktopScreenChooser.qml) | 桌面共享的屏幕预览、窗口选择和取消回执 |
+| [DesktopQualityPane.qml](../app/qml/DesktopQualityPane.qml) | 通话质量、诊断数据和打开日志入口 |
+| [DesktopNotices.qml](../app/qml/DesktopNotices.qml) | 共用顶部堆叠位置的共享、好友和录制提示 |
+| [DesktopGlyph.qml](../app/qml/DesktopGlyph.qml) · [DesktopStatusDot.qml](../app/qml/DesktopStatusDot.qml) | 桌面区域共用的图标与状态圆点 |
 | [MessageView.qml](../app/qml/MessageView.qml) | 聊天消息表现和列表交互 |
 | [PeoplePanel.qml](../app/qml/PeoplePanel.qml) | 人员、联系人和相关入口面板 |
 | [RatLogo.qml](../app/qml/RatLogo.qml) | 应用标志的 QML 绘制 |
 | [SettingsDialog.qml](../app/qml/SettingsDialog.qml) | 上游通用客户端设置对话框 |
 | [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 视频坐标上的激光绘制、怪物阵容与悬停说明 |
 | [SpectateMarks.qml](../app/qml/SpectateMarks.qml) | 互动标记请求、长轮询、过期过滤和可见卡快照 |
-| [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天状态协调、设置和播放器的 QML 主入口 |
+| [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、设置和观众窗口的装配入口 |
+| [SpectateViewerWindow.qml](../app/qml/SpectateViewerWindow.qml) | 观众视频、媒体帧时钟、观众批注与关闭委托 |
 | [SpectateChatWindow.qml](../app/qml/SpectateChatWindow.qml) | 游戏内完整聊天窗、关闭行为和消息定位入口 |
 | [SpectateQuickChat.qml](../app/qml/SpectateQuickChat.qml) | 游戏内快捷聊天浮窗、消息预览、拖动和收起行为 |
 | [SpectateSpeakerDock.qml](../app/qml/SpectateSpeakerDock.qml) | 通话浮层、发言者列表、摄像头显示与选中状态 |
