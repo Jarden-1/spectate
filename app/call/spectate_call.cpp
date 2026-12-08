@@ -19,6 +19,7 @@
 #include "librats/util/logger.h"
 #ifdef Q_OS_WIN
 #include <tlhelp32.h>
+#include "../../engine/src/windows/desktop_duplication.h"
 #include "../../engine/src/windows/graphics_capture.h"
 #endif
 
@@ -40,7 +41,9 @@ QString spectate_diagnostic_tail(const QString& log_path) {
     static const QRegularExpression diagnostic(QStringLiteral(
         R"(\A(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[[A-Z]+ *\] ))"
         R"((?:\[(?:stats|quality|session)\] |)"
-        R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$)|)"
+        R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$|)"
+        R"(game window capture using (?:WGC|guarded DXGI viewport)$|)"
+        R"(game window (?:WGC|DXGI) unavailable: [A-Za-z ]+$)|)"
         R"(\[node\] Peer [0-9a-f]{8} (?:connected|disconnected) \([a-zA-Z ]+\)$|)"
         R"(\[direct\] Room peer [0-9a-f]{8} path (?:relay|direct(?: IPv[46])?)$|)"
         R"(\[call\] (?:(?:no longer )?sending (?:window|sound|camera|voice) \d+$|)"
@@ -48,7 +51,8 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"(\[client\] voice echo reference fell back to room playback$|)"
         R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at |playback queue full; (?:using arriving keyframe|requesting keyframe))"
         R"((?:, queued \d+, arrival span \d+ ms, capture span \d+ ms, last decode (?:\d+|-1) ms)?$))|)"
-        R"(\[engine\] video (?:encoder|decoder): |\[qml\] Spectate (?:game-video submission FPS |)"
+        R"(\[engine\] (?:video (?:encoder|decoder): |game window duplication (?:paused|resumed)$)|)"
+        R"(\[qml\] Spectate (?:game-video submission FPS |)"
         R"(laser (?:hold|toggle|off) (?:host|viewer) camera (?:true|false)$|)"
         R"(sharing toolbar collapsed (?:true|false)$)))"));
     static const QRegularExpression private_data(QStringLiteral(
@@ -155,6 +159,7 @@ void CallController::setSpectatePeers(const QStringList& peers) {
 
 void CallController::shareGameWindow(const QString& window, int preferredLines) {
     if (state_ != State::InRoom || sharing_ || choosing_) return;
+    game_capture_cropped_ = false;
 #ifdef Q_OS_WIN
     bool valid = false;
     const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
@@ -162,22 +167,35 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
     if (valid && GetWindowThreadProcessId(hwnd, &process)) {
         const ScreenShareConfig config =
             spectate_game_share_config(preferredLines, spectate_share_frame_rate_);
-        auto source = wgc::capture_window(hwnd, {.monitors = false,
-                                                 .cursor = false,
-                                                 .gpu = true,
-                                                 .max_frame_rate = config.video.frame_rate_num});
-        if (source) {
-            share_opened(generation_, config, false,
-                         ScreenShareSources{.pictures = std::move(*source)});
-            if (sharing_) {
-                active_spectate_frame_rate_ = int(config.video.frame_rate_num);
-                spectate_quality_hint_ = {};
-                game_process_ = process;
-                game_record_window_ = quintptr(hwnd);
-                setGameSound(true);
+        const ScreenCaptureOptions capture{.monitors = false,
+                                           .cursor = false,
+                                           .gpu = true,
+                                           .max_frame_rate = config.video.frame_rate_num};
+        auto source = wgc::capture_window(hwnd, capture);
+        if (!source) {
+            LOG_WARN("app", "game window WGC unavailable: " << to_string(source.error()));
+            source = dxgi::duplicate_game_window(hwnd, capture);
+            if (!source) {
+                LOG_WARN("app", "game window DXGI unavailable: " << to_string(source.error()));
+                set_notice(QStringLiteral(
+                    "兼容采集无法启动。请让游戏完整显示在一个横向屏幕内，保持在前台且无遮挡。"));
+                return;
             }
-            return;
+            game_capture_cropped_ = true;
+            LOG_INFO("app", "game window capture using guarded DXGI viewport");
+        } else {
+            LOG_INFO("app", "game window capture using WGC");
         }
+        share_opened(generation_, config, false,
+                     ScreenShareSources{.pictures = std::move(*source)});
+        if (sharing_) {
+            active_spectate_frame_rate_ = int(config.video.frame_rate_num);
+            spectate_quality_hint_ = {};
+            game_process_ = process;
+            game_record_window_ = quintptr(hwnd);
+            setGameSound(true);
+        }
+        return;
     }
 #endif
     set_notice(QStringLiteral("无法采集游戏窗口。"));

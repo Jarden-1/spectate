@@ -1,9 +1,11 @@
 #include "windows/desktop_duplication.h"
 
 #include <d3d11_4.h>
+#include <dwmapi.h>
 #include <dxgi1_6.h>
 #include <windows.h>
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <mutex>
@@ -11,6 +13,7 @@
 #include <string>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #include "capture/frame_pacer.h"
 #include "windows/com.h"
@@ -95,14 +98,96 @@ int64_t hundreds_of_ns(int64_t ticks) {
            ticks % frequency.QuadPart * 10'000'000 / frequency.QuadPart;
 }
 
+struct GameWindow {
+    HWND handle;
+    DWORD process;
+    HMONITOR monitor;
+};
+
+struct GameRegion {
+    RECT crop{};
+    std::vector<RECT> local_controls;
+
+    bool operator==(const GameRegion& other) const {
+        return EqualRect(&crop, &other.crop) &&
+               std::ranges::equal(local_controls, other.local_controls,
+                                  [](const RECT& a, const RECT& b) { return EqualRect(&a, &b); });
+    }
+};
+
+bool cloaked(HWND window) {
+    DWORD value = 0;
+    return SUCCEEDED(DwmGetWindowAttribute(window, DWMWA_CLOAKED, &value, sizeof(value))) &&
+           value != 0;
+}
+
+bool companion_control(HWND window, HWND game) {
+    DWORD process = 0;
+    GetWindowThreadProcessId(window, &process);
+    return process == GetCurrentProcessId() && GetAncestor(window, GA_ROOTOWNER) == game;
+}
+
+bool same_game_window(const GameWindow& game) {
+    DWORD process = 0;
+    return GetWindowThreadProcessId(game.handle, &process) != 0 && process == game.process;
+}
+
+std::optional<GameRegion> game_region(const GameWindow& game) {
+    const HWND hwnd = game.handle;
+    if (!same_game_window(game) || !IsWindowVisible(hwnd) || IsIconic(hwnd) || cloaked(hwnd) ||
+        MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) != game.monitor)
+        return std::nullopt;
+    const HWND foreground = GetForegroundWindow();
+    if (foreground != hwnd && !companion_control(foreground, hwnd)) return std::nullopt;
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    RECT client{};
+    POINT origin{};
+    if (!GetMonitorInfoW(game.monitor, &monitor) || !GetClientRect(hwnd, &client) ||
+        !ClientToScreen(hwnd, &origin) || IsRectEmpty(&client))
+        return std::nullopt;
+    OffsetRect(&client, origin.x, origin.y);
+    const auto screen = monitor.rcMonitor;
+    if (client.left < screen.left || client.top < screen.top || client.right > screen.right ||
+        client.bottom > screen.bottom)
+        return std::nullopt;
+
+    struct Scan {
+        HWND game;
+        RECT client;
+        std::vector<RECT> controls;
+        bool reached_game = false;
+    } scan{hwnd, client, {}};
+    EnumWindows(
+        [](HWND above, LPARAM data) -> BOOL {
+            auto& scan = *reinterpret_cast<Scan*>(data);
+            if (above == scan.game) {
+                scan.reached_game = true;
+                return FALSE;
+            }
+            if (!IsWindowVisible(above) || IsIconic(above) || cloaked(above)) return TRUE;
+            RECT bounds{}, used{};
+            if (!GetWindowRect(above, &bounds)) return FALSE;
+            if (!IntersectRect(&used, &bounds, &scan.client)) return TRUE;
+            if (!companion_control(above, scan.game)) return FALSE;
+            OffsetRect(&used, -scan.client.left, -scan.client.top);
+            scan.controls.push_back(used);
+            return TRUE;
+        },
+        reinterpret_cast<LPARAM>(&scan));
+    if (!scan.reached_game) return std::nullopt;
+    OffsetRect(&client, -screen.left, -screen.top);
+    return GameRegion{client, std::move(scan.controls)};
+}
+
 class Duplication final : public ScreenCapture {
 public:
     Duplication(std::wstring device_name, std::string token, const ScreenCaptureOptions& options,
-                Clock& clock)
+                Clock& clock, std::optional<GameWindow> game = std::nullopt)
         : device_name_(std::move(device_name)),
           token_(std::move(token)),
           options_(options),
-          clock_(clock) {}
+          clock_(clock),
+          game_(game) {}
     ~Duplication() override { stop(); }
 
     Result<void> start(Sink sink, EndHandler ended) override {
@@ -135,6 +220,8 @@ private:
         std::optional<d3d11::TextureReader> reader;
         ComPtr<IDXGIOutputDuplication> duplication;
         DXGI_OUTDUPL_DESC desc{};
+        ComPtr<ID3D11Texture2D> viewport;
+        ComPtr<ID3D11RenderTargetView> viewport_target;
         ComPtr<ID3D11Texture2D> held;  ///< a change the frame rate held back
         Timestamp held_at{};
     };
@@ -152,6 +239,8 @@ private:
                           adapter.AdapterLuid.LowPart == session.adapter.LowPart &&
                           adapter.AdapterLuid.HighPart == session.adapter.HighPart;
         if (!same) {
+            session.viewport_target.Reset();
+            session.viewport.Reset();
             session.reader.reset();
             Result<std::shared_ptr<d3d11::Device>> device =
                 d3d11::Device::create(session.output->adapter.Get());
@@ -174,9 +263,14 @@ private:
         FramePacer pacer(options_.max_frame_rate);
         HRESULT last_failure = S_OK;
         std::optional<std::chrono::steady_clock::time_point> missing_since;
+        bool game_paused = false;
         while (!stop.stop_requested()) {
+            if (game_ && !same_game_window(*game_)) {
+                if (ended) ended(Result<void>{});
+                return;
+            }
             if (!session.duplication) {
-                desktop.follow();
+                if (!game_) desktop.follow();
                 const HRESULT opened = open(session);
                 if (opened == DXGI_ERROR_NOT_FOUND) {
                     // The screen unplugged, or gone a moment in a mode change:
@@ -207,6 +301,14 @@ private:
             DXGI_OUTDUPL_FRAME_INFO info{};
             ComPtr<IDXGIResource> resource;
             // While a change is held back, only until its time may come.
+            const auto before =
+                game_ && desktop.home_takes_input() ? game_region(*game_) : std::nullopt;
+            if (game_ && !before && !game_paused) {
+                LOG_INFO("engine", "game window duplication paused");
+                game_paused = true;
+            }
+            LARGE_INTEGER sampled{};
+            if (before) QueryPerformanceCounter(&sampled);
             const HRESULT acquired =
                 session.duplication->AcquireNextFrame(session.held ? 4 : kWaitMs, &info, &resource);
             if (acquired != DXGI_ERROR_WAIT_TIMEOUT) {
@@ -223,7 +325,20 @@ private:
                     const Timestamp captured =
                         std::min(win::at_qpc(hundreds_of_ns(info.LastPresentTime.QuadPart), clock_),
                                  clock_.now());
-                    if (texture && pacer.admit(clock_.now())) {
+                    if (game_) {
+                        // Never reuse a held desktop frame. A frame already queued before
+                        // observing the game may contain an earlier window or position.
+                        if (texture && before &&
+                            info.LastPresentTime.QuadPart >= sampled.QuadPart &&
+                            game_region(*game_) == before && pacer.admit(clock_.now())) {
+                            if (give_game(session, *texture.Get(), *before, captured, desktop,
+                                          sink) &&
+                                game_paused) {
+                                LOG_INFO("engine", "game window duplication resumed");
+                                game_paused = false;
+                            }
+                        }
+                    } else if (texture && pacer.admit(clock_.now())) {
                         session.held.Reset();
                         give(session, *texture.Get(), captured, sink);
                     } else if (texture) {
@@ -242,6 +357,66 @@ private:
                 session.held.Reset();
             }
         }
+    }
+
+    bool give_game(Session& session, ID3D11Texture2D& texture, const GameRegion& region,
+                   Timestamp captured, const win::InputDesktop& desktop, const Sink& sink) {
+        D3D11_TEXTURE2D_DESC source{};
+        texture.GetDesc(&source);
+        const auto& crop = region.crop;
+        if (session.desc.Rotation != DXGI_MODE_ROTATION_IDENTITY || crop.left < 0 || crop.top < 0 ||
+            crop.right > LONG(source.Width) || crop.bottom > LONG(source.Height))
+            return false;
+        const auto width = UINT(crop.right - crop.left);
+        const auto height = UINT(crop.bottom - crop.top);
+        D3D11_TEXTURE2D_DESC desc{};
+        if (session.viewport) session.viewport->GetDesc(&desc);
+        auto& device = *session.reader->device();
+        if (desc.Width != width || desc.Height != height || desc.Format != source.Format) {
+            session.viewport_target.Reset();
+            session.viewport.Reset();
+            desc = source;
+            desc.Width = width;
+            desc.Height = height;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            desc.CPUAccessFlags = 0;
+            desc.MiscFlags = 0;
+            if (FAILED(device.get()->CreateTexture2D(&desc, nullptr, &session.viewport)))
+                return false;
+        }
+        {
+            const d3d11::Lock lock(device);
+            ComPtr<ID3D11DeviceContext1> context;
+            if (!region.local_controls.empty()) {
+                if (FAILED(device.context()->QueryInterface(IID_PPV_ARGS(&context)))) return false;
+                if (!session.viewport_target &&
+                    FAILED(device.get()->CreateRenderTargetView(session.viewport.Get(), nullptr,
+                                                                &session.viewport_target)))
+                    return false;
+            }
+            const D3D11_BOX box{UINT(crop.left),  UINT(crop.top),    0,
+                                UINT(crop.right), UINT(crop.bottom), 1};
+            device.context()->CopySubresourceRegion(session.viewport.Get(), 0, 0, 0, 0, &texture, 0,
+                                                    &box);
+            if (context) {
+                const FLOAT black[] = {0, 0, 0, 1};
+                context->ClearView(session.viewport_target.Get(), black,
+                                   region.local_controls.data(),
+                                   UINT(region.local_controls.size()));
+            }
+        }
+        Result<std::optional<VideoFrame>> picture =
+            session.reader->read(*session.viewport.Get(), width, height, captured,
+                                 lines_.load(std::memory_order_relaxed));
+        if (!picture) {
+            session.duplication.Reset();
+            session.reader.reset();
+        } else if (*picture && desktop.home_takes_input() && game_region(*game_) == region) {
+            sink(std::move(**picture));
+            return true;
+        }
+        return false;
     }
 
     /// The screen as it is in `texture`, to the sink.
@@ -286,6 +461,7 @@ private:
     const std::string token_;
     const ScreenCaptureOptions options_;
     Clock& clock_;
+    const std::optional<GameWindow> game_;
     std::atomic<uint32_t> lines_{0};  ///< limit_size()'s
     std::mutex mutex_;                ///< serialises start() and stop()
     std::jthread thread_;
@@ -313,6 +489,32 @@ Result<std::unique_ptr<ScreenCapture>> duplicate_monitor(std::string_view token,
     }
     return std::unique_ptr<ScreenCapture>(
         std::make_unique<Duplication>(std::move(name), std::string(token), options, clock));
+}
+
+Result<std::unique_ptr<ScreenCapture>> duplicate_game_window(HWND game,
+                                                             const ScreenCaptureOptions& options,
+                                                             Clock& clock) {
+    DWORD process = 0;
+    if (!GetWindowThreadProcessId(game, &process)) return fail(Errc::InvalidArgument);
+    const auto monitor = MonitorFromWindow(game, MONITOR_DEFAULTTONULL);
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (!monitor || !GetMonitorInfoW(monitor, &info)) return fail(Errc::Unavailable);
+    GameWindow target{game, process, monitor};
+    if (!win::InputDesktop{}.home_takes_input() || !game_region(target))
+        return fail(Errc::Unavailable);
+    const auto output = find_output(info.szDevice);
+    if (!output) return fail(Errc::Unavailable);
+    auto device = d3d11::Device::create(output->adapter.Get());
+    if (!device) return fail(device.error());
+    ComPtr<IDXGIOutputDuplication> probe;
+    if (FAILED(duplicate(*output->output.Get(), *(*device)->get(), probe)))
+        return fail(Errc::Unavailable);
+    DXGI_OUTDUPL_DESC desc{};
+    probe->GetDesc(&desc);
+    if (desc.Rotation != DXGI_MODE_ROTATION_IDENTITY) return fail(Errc::Unavailable);
+    return std::unique_ptr<ScreenCapture>(
+        std::make_unique<Duplication>(info.szDevice, "", options, clock, target));
 }
 
 }  // namespace ratcast::dxgi

@@ -199,6 +199,7 @@ class CallController : public QObject {
     /// This side sharing a screen or a window, or the desktop's dialog open
     /// to choose one.
     Q_PROPERTY(bool sharing READ sharing NOTIFY sharingChanged)
+    Q_PROPERTY(bool gameCaptureCropped READ gameCaptureCropped NOTIFY sharingChanged)
     Q_PROPERTY(bool choosing READ choosing NOTIFY choosingChanged)
     /// While choosing, where the desktop has no dialog of its own (X11): the
     /// screens or the windows to choose among, a map each — name (a window's
@@ -496,6 +497,7 @@ public:
     void setCamera(bool on);
     bool cameraMirrored() const { return camera_mirrored_; }
     bool sharing() const { return sharing_; }
+    bool gameCaptureCropped() const { return sharing_ && game_capture_cropped_; }
     bool choosing() const { return choosing_; }
     QVariantList screenChoices() const { return screen_choices_; }
     QString shareSize() const { return share_size_; }
@@ -742,6 +744,7 @@ private:
     bool game_companion_ = false;
     unsigned long game_process_ = 0;
     quintptr game_record_window_ = 0;
+    bool game_capture_cropped_ = false;
     bool gameSound() const { return game_sound_; }
     bool game_sound_ = false;
     bool camera_ = false;

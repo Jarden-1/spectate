@@ -165,6 +165,7 @@ ApplicationWindow {
     readonly property alias callController: call
     readonly property alias spectatePreferences: preferences
     property var nativeWindowFocus: null
+    readonly property bool gameCaptureCropped: call.gameCaptureCropped
 
     function focusSurface(surface) {
         if (nativeWindowFocus) nativeWindowFocus.activate(surface)
@@ -498,6 +499,10 @@ ApplicationWindow {
                 collapsed = false
                 positionRoom()
                 copyRoomCode()
+                if (call.gameCaptureCropped) {
+                    arrivalNotice = "已切换到兼容采集，游戏被遮挡时会暂停"
+                    noticeTimer.restart()
+                }
                 updateToolbar(1000)
             }
         } else {
