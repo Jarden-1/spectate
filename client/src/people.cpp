@@ -2,7 +2,6 @@
 
 #include <algorithm>
 #include <chrono>
-#include <condition_variable>
 #include <filesystem>
 #include <iterator>
 #include <map>
@@ -15,6 +14,7 @@
 #include "book.h"
 #include "bytes.h"
 #include "people_protocol.h"
+#include "people_state.h"
 #include "ratcast/client/known_servers.h"
 
 #include "librats/node/node.h"
@@ -44,987 +44,613 @@ constexpr auto kRingGrace = std::chrono::seconds(5);
 
 // ── People ──────────────────────────────────────────────────────────────────
 
-struct People::State {
-    /// A device link made here.
-    struct Pairing {
-        Secret secret{};
-        Steady::time_point until{};
-        std::optional<PeerId> asking;  ///< the device that proved it, waiting for an answer
-        /// The device given the person, until it is met as the person: asked
-        /// again (the Grant lost with a link that lost a race), it is given
-        /// again; nobody else is.
-        std::optional<PeerId> granted;
-    };
-    /// What is known of a peer met: whose node it is, by its Hello.
-    struct Met {
-        PersonId person;
-        std::string name;
-    };
+People::State::State(PeopleConfig config_, PeopleHandlers handlers_, PersonKey key_, Book book_)
+    : config(std::move(config_)),
+      handlers(std::move(handlers_)),
+      key(std::move(key_)),
+      book(std::move(book_)),
+      node(node_config(config)) {}
 
-    State(PeopleConfig config_, PeopleHandlers handlers_, PersonKey key_, Book book_)
-        : config(std::move(config_)),
-          handlers(std::move(handlers_)),
-          key(std::move(key_)),
-          book(std::move(book_)),
-          node(node_config(config)) {}
+std::string People::State::home_dir(const PeopleConfig& config) {
+    return config.data_dir.empty() ? std::string()
+                                   : (std::filesystem::path(config.data_dir) / kHomeDir).string();
+}
 
-    static std::string home_dir(const PeopleConfig& config) {
-        return config.data_dir.empty()
-                   ? std::string()
-                   : (std::filesystem::path(config.data_dir) / kHomeDir).string();
+librats::NodeConfig People::State::node_config(const PeopleConfig& config) {
+    librats::NodeConfig node;
+    node.listen_port = config.port;
+    node.bind_address = config.bind_address;
+    node.data_dir = home_dir(config);
+    node.protocol = config.protocol;
+    node.enable_network_monitor = config.watch_network;
+    return node;
+}
+
+std::filesystem::path People::State::file(std::string_view name) const {
+    return std::filesystem::path(config.data_dir) / name;
+}
+
+void People::State::save() {
+    if (config.data_dir.empty()) return;
+    if (!save_book(file(kBookFile), book)) LOG_WARN("people", "what is known of people not kept");
+}
+
+void People::State::save_key() {
+    if (config.data_dir.empty()) return;
+    if (!key.save(file(kKeyFile))) LOG_WARN("people", "the person's key not kept");
+}
+
+std::vector<std::string> People::State::keys() const {
+    // The person's own first: a server keeping fewer keeps those.
+    std::vector<std::string> keys = {meeting_key(key.id(), book.link),
+                                     meeting_key(key.id(), book.card_secret), devices_key(key)};
+    if (pairing && Steady::now() < pairing->until)
+        keys.push_back(meeting_key(key.id(), pairing->secret));
+    if (joining) keys.push_back(meeting_key(joining->person, joining->secret));
+    for (const auto& [person, request] : book.requests) {
+        if (!request.incoming && !request.declined && !request.gone)
+            keys.push_back(meeting_key(person, request.secret));
     }
-
-    static librats::NodeConfig node_config(const PeopleConfig& config) {
-        librats::NodeConfig node;
-        node.listen_port = config.port;
-        node.bind_address = config.bind_address;
-        node.data_dir = home_dir(config);
-        node.protocol = config.protocol;
-        node.enable_network_monitor = config.watch_network;
-        return node;
+    for (const auto& [group, entry] : book.groups) {
+        if (meets(group, entry)) keys.push_back(group_key(group, entry.secret));
+        // Met by those who have only the secret before its reset.
+        if (!entry.left && entry.previous) keys.push_back(group_key(group, *entry.previous));
     }
+    return keys;
+}
 
-    std::filesystem::path file(std::string_view name) const {
-        return std::filesystem::path(config.data_dir) / name;
+std::vector<std::string> People::State::server_keys() const {
+    std::vector<std::string> all = keys();
+    for (const auto& [group, entry] : book.groups)
+        if (!entry.left && entry.previous) all.push_back(reset_key(group, *entry.previous));
+    const Secret own = presence_secret(key);
+    all.push_back(presence_key(key.id(), own));
+    all.push_back(ring_key(key.id(), own));
+    if (in_room) all.push_back(in_room_key(key.id(), own));
+    // While ringing a friend: where their devices are.
+    if (ringing) {
+        const auto it = book.friends.find(ringing->ring.person);
+        if (it != book.friends.end() && !is_zero(it->second.presence))
+            all.push_back(ring_key(ringing->ring.person, it->second.presence));
     }
+    return all;
+}
 
-    // ── Under the lock ───────────────────────────────────────────────────────
-
-    void save() {
-        if (config.data_dir.empty()) return;
-        if (!save_book(file(kBookFile), book))
-            LOG_WARN("people", "what is known of people not kept");
+std::vector<std::string> People::State::watched() const {
+    std::vector<std::string> out;
+    for (const auto& [person, entry] : book.friends) {
+        if (entry.removed || is_zero(entry.presence)) continue;
+        out.push_back(presence_key(person, entry.presence));
+        out.push_back(in_room_key(person, entry.presence));
     }
-
-    void save_key() {
-        if (config.data_dir.empty()) return;
-        if (!key.save(file(kKeyFile))) LOG_WARN("people", "the person's key not kept");
+    for (const auto& [group, entry] : book.groups) {
+        if (entry.left) continue;
+        out.push_back(room_key(channel(entry.link(group))));
+        out.push_back(reset_key(group, entry.secret));
     }
+    return out;
+}
 
-    /// The keys met under: registered at servers, and in the DHT each both
-    /// announced and searched, at both ends — the person's own and those of
-    /// others alike. Two behind NATs get through only by dialing each other at
-    /// once (each one's dial opening the way for the other's: L21), so each
-    /// must find the other, not only the one that asks find the one asked.
-    std::vector<std::string> keys() const {
-        // The person's own first: a server keeping fewer keeps those.
-        std::vector<std::string> keys = {meeting_key(key.id(), book.link),
-                                         meeting_key(key.id(), book.card_secret), devices_key(key)};
-        if (pairing && Steady::now() < pairing->until)
-            keys.push_back(meeting_key(key.id(), pairing->secret));
-        if (joining) keys.push_back(meeting_key(joining->person, joining->secret));
-        for (const auto& [person, request] : book.requests) {
-            if (!request.incoming && !request.declined && !request.gone)
-                keys.push_back(meeting_key(person, request.secret));
+Out People::State::grant() const {
+    Out out(Kind::Grant);
+    out.bytes(key.seed());
+    out.text32(to_json(book));
+    return out;
+}
+
+void People::State::update_keys() {
+    if (pairing && Steady::now() >= pairing->until && !pairing->asking) pairing.reset();
+    if (rendezvous) {
+        rendezvous->set_keys(server_keys());
+        rendezvous->set_watched(watched());
+    }
+    if (dht) dht->set_keys(keys());
+}
+
+void People::State::send_presence(const PeerId& peer) {
+    Out out(Kind::Presence);
+    out.bytes(presence_secret(key));
+    send(peer, out);
+}
+
+void People::State::send_ring(const PeerId& peer, const Ring& ring) {
+    Out out(Kind::Ring);
+    out.bytes(ring.id);
+    out.u16(ring.room.size());
+    out.bytes(bytes_of(ring.room));
+    if (!ring.group.empty()) out.text8(ring.group);
+    send(peer, out);
+}
+
+void People::State::send_unring(const PeerId& peer, const RingId& id, Why why) {
+    Out out(Kind::Unring);
+    out.bytes(id);
+    out.u8(uint8_t(why));
+    send(peer, out);
+}
+
+void People::State::end_ringing(Why why, const std::optional<PeerId>& except) {
+    if (!ringing) return;
+    for (const PeerId& peer : met_of(ringing->ring.person))
+        if (peer != except) send_unring(peer, ringing->ring.id, why);
+    ringing.reset();
+    update_keys();
+}
+
+bool People::State::online(const PersonId& person, const FriendEntry& entry) const {
+    if (!met_of(person).empty()) return true;
+    return rendezvous && !is_zero(entry.presence) &&
+           rendezvous->registered(presence_key(person, entry.presence)) > 0;
+}
+
+void People::State::send(const PeerId& peer, const Out& out) {
+    node.send(peer, kChannel, librats::ByteView(out.bytes().data(), out.bytes().size()));
+}
+
+Out People::State::hello() const {
+    Out out(Kind::Hello);
+    const std::vector<uint8_t> card = encode(card_for(node.local_id()));
+    out.u16(card.size());
+    out.bytes(card);
+    out.text8(book.name);
+    return out;
+}
+
+IdentityCard People::State::card_for(const PeerId& device) const {
+    return IdentityCard{.certificate = certify(key, device), .request_secret = book.card_secret};
+}
+
+Out People::State::sync() const {
+    Out out(Kind::Sync);
+    out.text32(to_json(book));
+    return out;
+}
+
+std::vector<PeerId> People::State::met_of(const PersonId& person) const {
+    std::vector<PeerId> peers;
+    for (const auto& [peer, who] : met)
+        if (who.person == person) peers.push_back(peer);
+    return peers;
+}
+
+void People::State::tell_own() {
+    const Out out = sync();
+    for (const PeerId& peer : met_of(key.id())) send(peer, out);
+}
+
+void People::State::tell_all_hello() {
+    const Out out = hello();
+    for (const auto& [peer, who] : met) send(peer, out);
+}
+
+void People::State::send_request(const PeerId& peer, const PersonId& person) {
+    const auto it = book.requests.find(person);
+    if (it == book.requests.end()) return;
+    Out out(Kind::Request);
+    out.u8(uint8_t(it->second.via));
+    out.bytes(proof(it->second.secret, "ratcast request", node.local_id(), peer));
+    send(peer, out);
+}
+
+void People::State::send_answer(const PeerId& peer, const PersonId& person) {
+    Out out(Kind::Answer);
+    const auto it = book.friends.find(person);
+    const bool accepted = it != book.friends.end() && !it->second.removed;
+    out.u8(accepted ? 1 : 0);
+    if (accepted) out.bytes(it->second.shared);
+    send(peer, out);
+    if (accepted) send_presence(peer);
+}
+
+void People::State::befriend(const PersonId& person, const std::string& name,
+                             const Shared& shared) {
+    const uint64_t now = seconds_now();
+    FriendEntry& entry = book.friends[person];
+    entry.name = name.empty() ? entry.name : name;
+    entry.shared = shared;
+    entry.since = entry.removed || entry.since == 0 ? now : entry.since;
+    entry.removed = false;
+    entry.at = std::max(now, entry.at + 1);
+    const auto request = book.requests.find(person);
+    if (request != book.requests.end()) {
+        request->second.gone = true;
+        request->second.at = std::max(now, request->second.at + 1);
+    }
+}
+
+bool People::State::friends_with(const PersonId& person) const {
+    const auto it = book.friends.find(person);
+    return it != book.friends.end() && !it->second.removed;
+}
+
+void People::State::expire(Steady::time_point now, After& after) {
+    if (ringing && ringing->until <= now) {
+        after.ended.emplace_back(ringing->ring, RingEnd::Missed);
+        LOG_INFO("people", ringing->ring.person.tag() << " did not answer");
+        end_ringing(Why::Missed);
+    }
+    for (auto it = incoming.begin(); it != incoming.end();) {
+        if (it->second.until > now) {
+            ++it;
+            continue;
         }
-        for (const auto& [group, entry] : book.groups) {
-            if (meets(group, entry)) keys.push_back(group_key(group, entry.secret));
-            // Met by those who have only the secret before its reset.
-            if (!entry.left && entry.previous) keys.push_back(group_key(group, *entry.previous));
+        after.ended.emplace_back(it->second.ring, RingEnd::Missed);
+        it = incoming.erase(it);
+    }
+}
+
+std::optional<Steady::time_point> People::State::next_expiry() const {
+    std::optional<Steady::time_point> next;
+    if (ringing) next = ringing->until;
+    for (const auto& [id, ring] : incoming)
+        if (!next || ring.until < *next) next = ring.until;
+    return next;
+}
+
+void People::State::keep_time() {
+    std::unique_lock lock(mutex);
+    while (!stopping) {
+        After after;
+        expire(Steady::now(), after);
+        if (!after.ended.empty()) {
+            lock.unlock();
+            run(after);
+            lock.lock();
+            continue;
         }
-        return keys;
-    }
-
-    /// What is registered at servers: those, and the person's presence key —
-    /// their room key too while in a room — last: a server that keeps fewer
-    /// keys is an older one, which nobody watches at. Not in the DHT: it has
-    /// nothing to watch with (L26), and a friend not met there is not seen.
-    std::vector<std::string> server_keys() const {
-        std::vector<std::string> all = keys();
-        for (const auto& [group, entry] : book.groups)
-            if (!entry.left && entry.previous) all.push_back(reset_key(group, *entry.previous));
-        const Secret own = presence_secret(key);
-        all.push_back(presence_key(key.id(), own));
-        all.push_back(ring_key(key.id(), own));
-        if (in_room) all.push_back(in_room_key(key.id(), own));
-        // While ringing a friend: where their devices are.
-        if (ringing) {
-            const auto it = book.friends.find(ringing->ring.person);
-            if (it != book.friends.end() && !is_zero(it->second.presence))
-                all.push_back(ring_key(ringing->ring.person, it->second.presence));
-        }
-        return all;
-    }
-
-    /// What is watched at servers: each friend's presence and room keys,
-    /// each group's room, and whether its link was reset (reset_key()).
-    std::vector<std::string> watched() const {
-        std::vector<std::string> out;
-        for (const auto& [person, entry] : book.friends) {
-            if (entry.removed || is_zero(entry.presence)) continue;
-            out.push_back(presence_key(person, entry.presence));
-            out.push_back(in_room_key(person, entry.presence));
-        }
-        for (const auto& [group, entry] : book.groups) {
-            if (entry.left) continue;
-            out.push_back(room_key(channel(entry.link(group))));
-            out.push_back(reset_key(group, entry.secret));
-        }
-        return out;
-    }
-
-    // ── Groups ───────────────────────────────────────────────────────────────
-
-    /// How many are in `group`'s room, as the servers tell.
-    size_t present(const GroupId& group, const GroupEntry& entry) const {
-        return rendezvous ? rendezvous->registered(room_key(channel(entry.link(group)))) : 0;
-    }
-
-    /// Whether someone with the group's next secret is registered under
-    /// this one's reset key: its link was reset.
-    bool was_reset(const GroupId& group, const GroupEntry& entry) const {
-        return rendezvous && rendezvous->registered(reset_key(group, entry.secret)) > 0;
-    }
-
-    /// Whether this device meets `group`'s members now: while in its room,
-    /// knowing nothing of it yet (joined by its link, nobody met), while
-    /// someone is there, to be told who, or while its link is seen reset, to
-    /// be given the new one.
-    bool meets(const GroupId& group, const GroupEntry& entry) const {
-        return !entry.left && (room_group == group || entry.log.empty() ||
-                               present(group, entry) > 0 || was_reset(group, entry));
-    }
-
-    /// Who is in `group`'s room as told here: each person once, by name.
-    std::vector<Group::Here> here_in(const GroupId& group) const {
-        std::vector<Group::Here> out;
-        const auto told = here.find(group);
-        if (told == here.end()) return out;
-        for (const auto& [peer, shares] : told->second) {
-            const auto who = met.find(peer);
-            if (who == met.end()) continue;
-            const auto it = std::ranges::find(out, who->second.person, &Group::Here::person);
-            if (it != out.end()) {
-                it->sharing = it->sharing || shares;
-                continue;
-            }
-            out.push_back(Group::Here{
-                .person = who->second.person, .name = who->second.name, .sharing = shares});
-        }
-        std::ranges::sort(out, [](const Group::Here& a, const Group::Here& b) {
-            return std::tie(a.name, a.person) < std::tie(b.name, b.person);
-        });
-        return out;
-    }
-
-    Group group_of(const GroupId& id, const GroupEntry& entry) const {
-        const GroupLink link = entry.link(id);
-        return Group{.id = id,
-                     .name = told_name(entry.log.name()),
-                     .link = to_web_link(link),
-                     .room = channel(link),
-                     .made = entry.key.has_value(),
-                     .since = entry.since,
-                     .present = present(id, entry),
-                     .here = here_in(id)};
-    }
-
-    /// The proof of the group's secret to `peer`, and the log if `with_log`
-    /// (else theirs asked for).
-    void send_group(const PeerId& peer, const GroupId& group, bool with_log) {
-        const GroupEntry& entry = book.groups.at(group);
-        Out out(Kind::Group);
-        out.bytes(proof(entry.secret, "ratcast group", node.local_id(), peer));
-        if (with_log) {
-            const std::vector<uint8_t> log = encode(entry.log);
-            out.u32(log.size());
-            out.bytes(log);
+        if (const auto next = next_expiry()) {
+            wake.wait_until(lock, *next);
         } else {
-            out.u32(0);
-        }
-        // Who else is a member, for a reset to keep them wherever it is made.
-        const size_t count = std::min(entry.members.size(), kMostMembersTold);
-        out.u16(count);
-        size_t written = 0;
-        for (const PersonId& member : entry.members) {
-            if (written++ == count) break;
-            out.bytes(member.key);
-        }
-        send(peer, out);
-    }
-
-    /// The group's secret now and its log, to `peer`, one with the secret
-    /// before its reset that the reset keeps.
-    void send_rekey(const PeerId& peer, const GroupId& group) {
-        const GroupEntry& entry = book.groups.at(group);
-        if (!entry.previous) return;
-        Out out(Kind::Rekey);
-        out.bytes(proof(*entry.previous, "ratcast rekey", node.local_id(), peer));
-        out.bytes(entry.secret);
-        const std::vector<uint8_t> log = encode(entry.log);
-        out.u32(log.size());
-        out.bytes(log);
-        send(peer, out);
-    }
-
-    /// Who proved `group`'s secret, and who is in its room, forgotten: the
-    /// secret is another.
-    void forget_proofs(const GroupId& group) {
-        for (auto& [peer, groups] : members_met) groups.erase(group);
-        here.erase(group);
-    }
-
-    /// The group's log told to each of its members met: what changed here.
-    void tell_members(const GroupId& group) {
-        for (const auto& [peer, groups] : members_met)
-            if (groups.contains(group)) send_group(peer, group, true);
-    }
-
-    /// Whether this device is in `group`'s room, and sharing there, to `peer`.
-    void send_here(const PeerId& peer, const GroupId& group) {
-        const Where where = room_group != group ? Where::Out : sharing ? Where::Sharing : Where::In;
-        Out out(Kind::Here);
-        out.bytes(group.key);
-        out.u8(uint8_t(where));
-        send(peer, out);
-    }
-
-    /// The same to each of the group's members met: it changed.
-    void tell_here(const GroupId& group) {
-        for (const auto& [peer, groups] : members_met)
-            if (groups.contains(group)) send_here(peer, group);
-    }
-
-    /// The person handed to a device allowed: their key and all they know.
-    Out grant() const {
-        Out out(Kind::Grant);
-        out.bytes(key.seed());
-        out.text32(to_json(book));
-        return out;
-    }
-
-    void update_keys() {
-        if (pairing && Steady::now() >= pairing->until && !pairing->asking) pairing.reset();
-        if (rendezvous) {
-            rendezvous->set_keys(server_keys());
-            rendezvous->set_watched(watched());
-        }
-        if (dht) dht->set_keys(keys());
-    }
-
-    void send_presence(const PeerId& peer) {
-        Out out(Kind::Presence);
-        out.bytes(presence_secret(key));
-        send(peer, out);
-    }
-
-    void send_ring(const PeerId& peer, const Ring& ring) {
-        Out out(Kind::Ring);
-        out.bytes(ring.id);
-        out.u16(ring.room.size());
-        out.bytes(bytes_of(ring.room));
-        if (!ring.group.empty()) out.text8(ring.group);
-        send(peer, out);
-    }
-
-    void send_unring(const PeerId& peer, const RingId& id, Why why) {
-        Out out(Kind::Unring);
-        out.bytes(id);
-        out.u8(uint8_t(why));
-        send(peer, out);
-    }
-
-    /// The ring made here ended: its friend's devices met told to stop (but
-    /// `except`), the key it rang under no longer registered.
-    void end_ringing(Why why, const std::optional<PeerId>& except = std::nullopt) {
-        if (!ringing) return;
-        for (const PeerId& peer : met_of(ringing->ring.person))
-            if (peer != except) send_unring(peer, ringing->ring.id, why);
-        ringing.reset();
-        update_keys();
-    }
-
-    /// Whether `person`, a friend, is online: seen at a server, or met.
-    bool online(const PersonId& person, const FriendEntry& entry) const {
-        if (!met_of(person).empty()) return true;
-        return rendezvous && !is_zero(entry.presence) &&
-               rendezvous->registered(presence_key(person, entry.presence)) > 0;
-    }
-
-    void send(const PeerId& peer, const Out& out) {
-        node.send(peer, kChannel, librats::ByteView(out.bytes().data(), out.bytes().size()));
-    }
-
-    Out hello() const {
-        Out out(Kind::Hello);
-        const std::vector<uint8_t> card = encode(card_for(node.local_id()));
-        out.u16(card.size());
-        out.bytes(card);
-        out.text8(book.name);
-        return out;
-    }
-
-    IdentityCard card_for(const PeerId& device) const {
-        return IdentityCard{.certificate = certify(key, device),
-                            .request_secret = book.card_secret};
-    }
-
-    Out sync() const {
-        Out out(Kind::Sync);
-        out.text32(to_json(book));
-        return out;
-    }
-
-    std::vector<PeerId> met_of(const PersonId& person) const {
-        std::vector<PeerId> peers;
-        for (const auto& [peer, who] : met)
-            if (who.person == person) peers.push_back(peer);
-        return peers;
-    }
-
-    /// Tell the person's other devices what is known now.
-    void tell_own() {
-        const Out out = sync();
-        for (const PeerId& peer : met_of(key.id())) send(peer, out);
-    }
-
-    void tell_all_hello() {
-        const Out out = hello();
-        for (const auto& [peer, who] : met) send(peer, out);
-    }
-
-    void send_request(const PeerId& peer, const PersonId& person) {
-        const auto it = book.requests.find(person);
-        if (it == book.requests.end()) return;
-        Out out(Kind::Request);
-        out.u8(uint8_t(it->second.via));
-        out.bytes(proof(it->second.secret, "ratcast request", node.local_id(), peer));
-        send(peer, out);
-    }
-
-    void send_answer(const PeerId& peer, const PersonId& person) {
-        Out out(Kind::Answer);
-        const auto it = book.friends.find(person);
-        const bool accepted = it != book.friends.end() && !it->second.removed;
-        out.u8(accepted ? 1 : 0);
-        if (accepted) out.bytes(it->second.shared);
-        send(peer, out);
-        if (accepted) send_presence(peer);
-    }
-
-    void befriend(const PersonId& person, const std::string& name, const Shared& shared) {
-        const uint64_t now = seconds_now();
-        FriendEntry& entry = book.friends[person];
-        entry.name = name.empty() ? entry.name : name;
-        entry.shared = shared;
-        entry.since = entry.removed || entry.since == 0 ? now : entry.since;
-        entry.removed = false;
-        entry.at = std::max(now, entry.at + 1);
-        const auto request = book.requests.find(person);
-        if (request != book.requests.end()) {
-            request->second.gone = true;
-            request->second.at = std::max(now, request->second.at + 1);
+            wake.wait(lock);
         }
     }
+}
 
-    bool friends_with(const PersonId& person) const {
-        const auto it = book.friends.find(person);
-        return it != book.friends.end() && !it->second.removed;
-    }
+void People::State::delivered(const PersonId& person, After& after) {
+    const auto it = book.requests.find(person);
+    if (it == book.requests.end() || it->second.delivered) return;
+    it->second.delivered = true;
+    it->second.at = std::max(seconds_now(), it->second.at + 1);
+    save();
+    tell_own();
+    after.changed = true;
+}
 
-    // ── What comes ───────────────────────────────────────────────────────────
-
-    /// What a message asks of the user or the app, run after the lock.
-    struct After {
-        bool changed = false;
-        std::optional<std::string> device_asks;
-        std::optional<bool> joined;
-        std::vector<Ring> rung;
-        std::vector<std::pair<Ring, RingEnd>> ended;
-        std::vector<std::pair<Group, Group::Here>> shares;
-        std::vector<std::tuple<PersonId, std::string, FriendNews>> friend_news;
-    };
-
-    /// Rings past their time: missed. Under the lock.
-    void expire(Steady::time_point now, After& after) {
-        if (ringing && ringing->until <= now) {
-            after.ended.emplace_back(ringing->ring, RingEnd::Missed);
-            LOG_INFO("people", ringing->ring.person.tag() << " did not answer");
-            end_ringing(Why::Missed);
-        }
-        for (auto it = incoming.begin(); it != incoming.end();) {
-            if (it->second.until > now) {
-                ++it;
-                continue;
-            }
-            after.ended.emplace_back(it->second.ring, RingEnd::Missed);
-            it = incoming.erase(it);
-        }
-    }
-
-    /// When the next ring is past its time; none if none rings.
-    std::optional<Steady::time_point> next_expiry() const {
-        std::optional<Steady::time_point> next;
-        if (ringing) next = ringing->until;
-        for (const auto& [id, ring] : incoming)
-            if (!next || ring.until < *next) next = ring.until;
-        return next;
-    }
-
-    /// The timer's thread: rings missed as their time comes.
-    void keep_time() {
-        std::unique_lock lock(mutex);
-        while (!stopping) {
-            After after;
-            expire(Steady::now(), after);
-            if (!after.ended.empty()) {
-                lock.unlock();
-                run(after);
-                lock.lock();
-                continue;
-            }
-            if (const auto next = next_expiry()) {
-                wake.wait_until(lock, *next);
-            } else {
-                wake.wait(lock);
-            }
-        }
-    }
-
-    /// An outgoing request told to a device of theirs (on a link, which
-    /// carries it or is lost: then it is told again at the next Hello).
-    void delivered(const PersonId& person, After& after) {
-        const auto it = book.requests.find(person);
-        if (it == book.requests.end() || it->second.delivered) return;
-        it->second.delivered = true;
-        it->second.at = std::max(seconds_now(), it->second.at + 1);
-        save();
-        tell_own();
-        after.changed = true;
-    }
-
-    void on_message(const PeerId& peer, std::span<const uint8_t> bytes, After& after) {
-        In in(bytes);
-        if (in.u8() != kVersion) return;
-        const auto kind = Kind(in.u8());
+void People::State::on_message(const PeerId& peer, std::span<const uint8_t> bytes, After& after) {
+    In in(bytes);
+    if (in.u8() != kVersion) return;
+    const auto kind = Kind(in.u8());
+    if (!in.ok()) return;
+    if (kind == Kind::Hello) {
+        const size_t size = in.u16();
+        const std::span<const uint8_t> card_bytes = in.bytes(size);
+        const std::string name = told_name(in.text(in.u8()));
         if (!in.ok()) return;
-        if (kind == Kind::Hello) {
-            const size_t size = in.u16();
-            const std::span<const uint8_t> card_bytes = in.bytes(size);
-            const std::string name = told_name(in.text(in.u8()));
+        const std::optional<IdentityCard> card = identity_of(card_bytes, peer);
+        if (!card) return;
+        on_hello(peer, card->certificate.person, name, after);
+        return;
+    }
+    const auto who = met.find(peer);
+    if (who == met.end()) return;  // nothing before its Hello
+    const PersonId person = who->second.person;
+    switch (kind) {
+        case Kind::Request: {
+            const auto via = Via(in.u8());
+            const auto got = in.array<32>();
             if (!in.ok()) return;
-            const std::optional<IdentityCard> card = identity_of(card_bytes, peer);
-            if (!card) return;
-            on_hello(peer, card->certificate.person, name, after);
+            on_request(peer, person, via, got, after);
             return;
         }
-        const auto who = met.find(peer);
-        if (who == met.end()) return;  // nothing before its Hello
-        const PersonId person = who->second.person;
-        switch (kind) {
-            case Kind::Request: {
-                const auto via = Via(in.u8());
-                const auto got = in.array<32>();
-                if (!in.ok()) return;
-                on_request(peer, person, via, got, after);
-                return;
-            }
-            case Kind::Answer: {
-                const bool accepted = in.u8() == 1;
-                const Shared shared = accepted ? in.array<32>() : Shared{};
-                if (!in.ok()) return;
-                on_answer(peer, person, who->second.name, accepted, shared, after);
-                return;
-            }
-            case Kind::Presence: {
-                const Secret got = in.array<16>();
-                if (!in.ok() || person == key.id() || is_zero(got)) return;
-                const auto it = book.friends.find(person);
-                if (it == book.friends.end() || it->second.removed || it->second.presence == got)
-                    return;
-                it->second.presence = got;
-                it->second.at = std::max(seconds_now(), it->second.at + 1);
-                save();
-                update_keys();
-                tell_own();
-                after.changed = true;
-                return;
-            }
-            case Kind::Ring: {
-                const RingId id = in.array<16>();
-                const size_t size = in.u16();
-                if (!in.ok() || size == 0 || size > kMostRoomLink) return;
-                const std::string room = in.text(size);
-                // A group's, after it (none from a version before).
-                const std::string group = in.done() ? std::string() : told_name(in.text(in.u8()));
-                if (!in.ok() || person == key.id() || !friends_with(person) ||
-                    incoming.contains(id))
-                    return;
-                const Ring ring{.id = id,
-                                .person = person,
-                                .name = book.friends[person].name,
-                                .room = room,
-                                .group = group,
-                                .incoming = true};
-                incoming[id] = Incoming{.ring = ring,
-                                        .from = peer,
-                                        .until = Steady::now() + config.ring_for + kRingGrace};
-                wake.notify_all();
-                LOG_INFO("people", person.tag() << " rings");
-                after.rung.push_back(ring);
-                return;
-            }
-            case Kind::Rung: {
-                const RingId id = in.array<16>();
-                const bool accepted = in.u8() == 1;
-                if (!in.ok()) return;
-                if (person == key.id()) {
-                    // Answered on another device of this person's.
-                    const auto it = incoming.find(id);
-                    if (it == incoming.end()) return;
-                    after.ended.emplace_back(it->second.ring, RingEnd::AnsweredElsewhere);
-                    incoming.erase(it);
-                    return;
-                }
-                if (!ringing || ringing->ring.id != id || ringing->ring.person != person) return;
-                after.ended.emplace_back(ringing->ring,
-                                         accepted ? RingEnd::Accepted : RingEnd::Declined);
-                LOG_INFO("people", person.tag() << (accepted ? " answered" : " declined"));
-                end_ringing(Why::AnsweredElsewhere, peer);
-                return;
-            }
-            case Kind::Unring: {
-                const RingId id = in.array<16>();
-                const auto why = Why(in.u8());
-                if (!in.ok()) return;
-                const auto it = incoming.find(id);
-                if (it == incoming.end() || it->second.ring.person != person) return;
-                after.ended.emplace_back(it->second.ring, why == Why::Missed ? RingEnd::Missed
-                                                          : why == Why::AnsweredElsewhere
-                                                              ? RingEnd::AnsweredElsewhere
-                                                              : RingEnd::Cancelled);
-                incoming.erase(it);
-                return;
-            }
-            case Kind::Group: {
-                const auto got = in.array<32>();
-                const size_t size = in.u32();
-                if (!in.ok() || size > kMostBook) return;
-                const std::span<const uint8_t> log = in.bytes(size);
-                // The members it knows, after (none from a version before).
-                std::vector<PersonId> members;
-                if (in.ok() && !in.done()) {
-                    const size_t count = in.u16();
-                    if (count > kMostMembersTold) return;
-                    for (size_t i = 0; i < count && in.ok(); ++i)
-                        members.push_back(PersonId{in.array<32>()});
-                }
-                if (!in.ok()) return;
-                on_group(peer, person, got, log, members, after);
-                return;
-            }
-            case Kind::Rekey: {
-                const auto got = in.array<32>();
-                const Secret secret = in.array<16>();
-                const size_t size = in.u32();
-                if (!in.ok() || size > kMostBook) return;
-                const std::span<const uint8_t> log = in.bytes(size);
-                if (!in.ok()) return;
-                on_rekey(peer, person, got, secret, log, after);
-                return;
-            }
-            case Kind::Here: {
-                const GroupId group{in.array<32>()};
-                const auto where = Where(in.u8());
-                if (!in.ok()) return;
-                on_here(peer, person, group, where, after);
-                return;
-            }
-            case Kind::Pair: {
-                const auto got = in.array<32>();
-                const std::string name = told_name(in.text(in.u8()));
-                if (!in.ok()) return;
-                if (!pairing || Steady::now() >= pairing->until || pairing->asking) return;
-                if (!same_secret(got,
-                                 proof(pairing->secret, "ratcast pair", peer, node.local_id())))
-                    return;
-                if (pairing->granted) {
-                    if (pairing->granted == peer) send(peer, grant());
-                    return;
-                }
-                pairing->asking = peer;
-                LOG_INFO("people", "device " << peer.short_hex() << " asks to be this person");
-                after.device_asks = name.empty() ? who->second.name : name;
-                return;
-            }
-            case Kind::Grant: {
-                const auto seed = in.array<32>();
-                const size_t size = in.u32();
-                if (!in.ok() || size > kMostBook) return;
-                const std::string text = in.text(size);
-                if (!in.ok() || !joining || person != joining->person) return;
-                PersonKey granted = PersonKey::from_seed(seed);
-                const std::optional<Book> theirs = book_from(text);
-                if (granted.id() != joining->person || !theirs) return;
-                key = std::move(granted);
-                book = *theirs;
-                joining.reset();
-                save_key();
-                save();
-                update_keys();
-                LOG_INFO("people", "this device is " << key.id().tag() << " now");
-                tell_all_hello();
-                after.joined = true;
-                after.changed = true;
-                return;
-            }
-            case Kind::Refuse:
-                if (joining && person == joining->person) {
-                    joining.reset();
-                    after.joined = false;
-                }
-                return;
-            case Kind::Sync: {
-                const size_t size = in.u32();
-                if (!in.ok() || size > kMostBook || person != key.id()) return;
-                const std::string text = in.text(size);
-                if (!in.ok()) return;
-                const std::optional<Book> theirs = book_from(text);
-                if (theirs && merge(book, *theirs)) {
-                    save();
-                    update_keys();  // friends, their presence, requests made there
-                    after.changed = true;
-                }
-                return;
-            }
-            default: return;
-        }
-    }
-
-    void on_group(const PeerId& peer, const PersonId& person, const std::array<uint8_t, 32>& got,
-                  std::span<const uint8_t> bytes, const std::vector<PersonId>& members,
-                  After& after) {
-        if (person == key.id()) return;  // the person's own devices are told the book
-        for (auto& [group, entry] : book.groups) {
-            if (entry.left) continue;
-            // One with the secret before the link's reset: given this one if
-            // the reset keeps them, told nothing if not (the old link alone).
-            if (entry.previous &&
-                same_secret(got, proof(*entry.previous, "ratcast group", peer, node.local_id()))) {
-                const std::optional<GroupReset> reset = entry.log.reset();
-                if (reset && std::ranges::find(reset->kept, person) != reset->kept.end()) {
-                    LOG_INFO("people",
-                             "group " << group.tag() << "'s new link given to " << person.tag());
-                    send_rekey(peer, group);
-                }
-                return;
-            }
-            if (!same_secret(got, proof(entry.secret, "ratcast group", peer, node.local_id())))
-                continue;
-            bool known = false;  // anything new kept
-            if (!bytes.empty()) {
-                const std::optional<GroupLog> theirs = decode_group_log(group, bytes);
-                if (theirs && entry.log.merge(group, *theirs)) {
-                    LOG_INFO("people", "group " << group.tag() << " caught up by " << person.tag());
-                    known = true;
-                }
-            }
-            // A member, as are those they know of.
-            known = entry.members.insert(person).second || known;
-            for (const PersonId& member : members)
-                known = entry.members.insert(member).second || known;
-            if (known) {
-                save();
-                update_keys();  // known now: met for it only in its room
-                tell_own();
-                after.changed = true;
-            }
-            // What is known here, once to each member met, and whether this
-            // device is in its room.
-            bool& told = members_met[peer][group];
-            if (!told) {
-                told = true;
-                send_group(peer, group, true);
-                send_here(peer, group);
-            }
+        case Kind::Answer: {
+            const bool accepted = in.u8() == 1;
+            const Shared shared = accepted ? in.array<32>() : Shared{};
+            if (!in.ok()) return;
+            on_answer(peer, person, who->second.name, accepted, shared, after);
             return;
         }
-    }
-
-    /// A member with the group's secret now gives it, this device having the
-    /// one before the reset: kept if the log says it is the group's.
-    void on_rekey(const PeerId& peer, const PersonId& person, const std::array<uint8_t, 32>& got,
-                  const Secret& secret, std::span<const uint8_t> bytes, After& after) {
-        if (person == key.id()) return;
-        for (auto& [group, entry] : book.groups) {
-            if (entry.left ||
-                !same_secret(got, proof(entry.secret, "ratcast rekey", peer, node.local_id())))
-                continue;
-            const std::optional<GroupLog> theirs = decode_group_log(group, bytes);
-            if (!theirs || secret == entry.secret) return;
-            GroupLog log = entry.log;
-            log.merge(group, *theirs);
-            // Only one the maker's last reset marks.
-            const std::optional<GroupReset> reset = log.reset();
-            if (!reset || reset->mark != secret_mark(GroupLink{group, secret})) return;
-            entry.log = std::move(log);
-            entry.previous = entry.secret;
-            entry.secret = secret;
-            // Its members those the reset kept: whoever proved the old secret
-            // here since (the old link alone) none.
-            entry.members = {reset->kept.begin(), reset->kept.end()};
-            entry.at = std::max(seconds_now(), entry.at + 1);
-            forget_proofs(group);
-            LOG_INFO("people", "group " << group.tag() << "'s link was reset; given the new one by "
-                                        << person.tag());
+        case Kind::Presence: {
+            const Secret got = in.array<16>();
+            if (!in.ok() || person == key.id() || is_zero(got)) return;
+            const auto it = book.friends.find(person);
+            if (it == book.friends.end() || it->second.removed || it->second.presence == got)
+                return;
+            it->second.presence = got;
+            it->second.at = std::max(seconds_now(), it->second.at + 1);
             save();
             update_keys();
             tell_own();
             after.changed = true;
-            // A member to them now, by the new secret.
-            send_group(peer, group, false);
             return;
         }
-    }
-
-    /// A member met is in a group's room, or sharing there, or not.
-    void on_here(const PeerId& peer, const PersonId& person, const GroupId& group, Where where,
-                 After& after) {
-        // Only from one that proved the group's secret.
-        const auto proven = members_met.find(peer);
-        if (proven == members_met.end() || !proven->second.contains(group)) return;
-        const auto sharing_now = [&] {
-            for (const Group::Here& who : here_in(group))
-                if (who.person == person) return who.sharing;
-            return false;
-        };
-        const bool was_sharing = sharing_now();
-        std::map<PeerId, bool>& told = here[group];
-        const auto it = told.find(peer);
-        if (where == Where::Out) {
-            if (it == told.end()) {
-                if (told.empty()) here.erase(group);
+        case Kind::Ring: {
+            const RingId id = in.array<16>();
+            const size_t size = in.u16();
+            if (!in.ok() || size == 0 || size > kMostRoomLink) return;
+            const std::string room = in.text(size);
+            // A group's, after it (none from a version before).
+            const std::string group = in.done() ? std::string() : told_name(in.text(in.u8()));
+            if (!in.ok() || person == key.id() || !friends_with(person) || incoming.contains(id))
+                return;
+            const Ring ring{.id = id,
+                            .person = person,
+                            .name = book.friends[person].name,
+                            .room = room,
+                            .group = group,
+                            .incoming = true};
+            incoming[id] = Incoming{
+                .ring = ring, .from = peer, .until = Steady::now() + config.ring_for + kRingGrace};
+            wake.notify_all();
+            LOG_INFO("people", person.tag() << " rings");
+            after.rung.push_back(ring);
+            return;
+        }
+        case Kind::Rung: {
+            const RingId id = in.array<16>();
+            const bool accepted = in.u8() == 1;
+            if (!in.ok()) return;
+            if (person == key.id()) {
+                // Answered on another device of this person's.
+                const auto it = incoming.find(id);
+                if (it == incoming.end()) return;
+                after.ended.emplace_back(it->second.ring, RingEnd::AnsweredElsewhere);
+                incoming.erase(it);
                 return;
             }
-            told.erase(it);
-            if (told.empty()) here.erase(group);
-        } else {
-            const bool shares = where == Where::Sharing;
-            if (it != told.end() && it->second == shares) return;
-            told[peer] = shares;
-        }
-        after.changed = true;
-        if (!was_sharing && sharing_now() && room_group != group) {
-            const Group now = group_of(group, book.groups.at(group));
-            for (const Group::Here& who : now.here)
-                if (who.person == person) after.shares.emplace_back(now, who);
-            LOG_INFO("people", person.tag() << " shares in group " << group.tag());
-        }
-    }
-
-    void on_hello(const PeerId& peer, const PersonId& person, const std::string& name,
-                  After& after) {
-        const bool first = met_of(person).empty();
-        met[peer] = Met{person, name};
-        members_met.erase(peer);  // each says its part again
-        if (person == key.id()) {
-            // The device given the person has it: the link's work is done.
-            if (pairing && pairing->granted == peer) {
-                pairing.reset();
-                update_keys();
-            }
-            send(peer, sync());
+            if (!ringing || ringing->ring.id != id || ringing->ring.person != person) return;
+            after.ended.emplace_back(ringing->ring,
+                                     accepted ? RingEnd::Accepted : RingEnd::Declined);
+            LOG_INFO("people", person.tag() << (accepted ? " answered" : " declined"));
+            end_ringing(Why::AnsweredElsewhere, peer);
             return;
         }
-        // Met, maybe, as a member of a group met for: the secret proven.
-        for (const auto& [group, entry] : book.groups)
-            if (meets(group, entry)) send_group(peer, group, false);
-        if (friends_with(person)) {
-            // A friend's device met: theirs, and ours, to be seen online by —
-            // with the answer, which their side may still wait for: one lost
-            // with a link that lost a race, after they asked as this side did.
-            send_answer(peer, person);
-            if (first) after.changed = true;
-            // Met as it is rung (registered under its ring key, as this is).
-            if (ringing && ringing->ring.person == person) send_ring(peer, ringing->ring);
+        case Kind::Unring: {
+            const RingId id = in.array<16>();
+            const auto why = Why(in.u8());
+            if (!in.ok()) return;
+            const auto it = incoming.find(id);
+            if (it == incoming.end() || it->second.ring.person != person) return;
+            after.ended.emplace_back(it->second.ring, why == Why::Missed ? RingEnd::Missed
+                                                      : why == Why::AnsweredElsewhere
+                                                          ? RingEnd::AnsweredElsewhere
+                                                          : RingEnd::Cancelled);
+            incoming.erase(it);
+            return;
         }
-        // Names follow what friends and those asked say now.
-        bool renamed = false;
-        if (auto it = book.friends.find(person);
-            it != book.friends.end() && !name.empty() && it->second.name != name) {
-            it->second.name = name;
-            renamed = true;
+        case Kind::Group: receive_group(peer, person, in, after); return;
+        case Kind::Rekey: receive_rekey(peer, person, in, after); return;
+        case Kind::Here: receive_here(peer, person, in, after); return;
+        case Kind::Pair: {
+            const auto got = in.array<32>();
+            const std::string name = told_name(in.text(in.u8()));
+            if (!in.ok()) return;
+            if (!pairing || Steady::now() >= pairing->until || pairing->asking) return;
+            if (!same_secret(got, proof(pairing->secret, "ratcast pair", peer, node.local_id())))
+                return;
+            if (pairing->granted) {
+                if (pairing->granted == peer) send(peer, grant());
+                return;
+            }
+            pairing->asking = peer;
+            LOG_INFO("people", "device " << peer.short_hex() << " asks to be this person");
+            after.device_asks = name.empty() ? who->second.name : name;
+            return;
         }
-        if (auto it = book.requests.find(person);
-            it != book.requests.end() && !name.empty() && it->second.name != name) {
-            it->second.name = name;
-            renamed = true;
-        }
-        if (renamed) {
+        case Kind::Grant: {
+            const auto seed = in.array<32>();
+            const size_t size = in.u32();
+            if (!in.ok() || size > kMostBook) return;
+            const std::string text = in.text(size);
+            if (!in.ok() || !joining || person != joining->person) return;
+            PersonKey granted = PersonKey::from_seed(seed);
+            const std::optional<Book> theirs = book_from(text);
+            if (granted.id() != joining->person || !theirs) return;
+            key = std::move(granted);
+            book = *theirs;
+            joining.reset();
+            save_key();
             save();
+            update_keys();
+            LOG_INFO("people", "this device is " << key.id().tag() << " now");
+            tell_all_hello();
+            after.joined = true;
             after.changed = true;
-        }
-        const auto request = book.requests.find(person);
-        if (request != book.requests.end() && !request->second.incoming &&
-            !request->second.declined && !request->second.gone) {
-            send_request(peer, person);
-            delivered(person, after);
-        }
-        if (joining && joining->person == person) {
-            Out out(Kind::Pair);
-            out.bytes(proof(joining->secret, "ratcast pair", node.local_id(), peer));
-            out.text8(config.device_name);
-            send(peer, out);
-        }
-    }
-
-    void on_request(const PeerId& peer, const PersonId& person, Via via,
-                    const std::array<uint8_t, 32>& got, After& after) {
-        if (person == key.id()) return;
-        const Secret& secret = via == Via::Card ? book.card_secret : book.link;
-        if (!same_secret(got, proof(secret, "ratcast request", peer, node.local_id()))) return;
-        if (friends_with(person)) {
-            send_answer(peer, person);
             return;
         }
-        const uint64_t now = seconds_now();
-        auto it = book.requests.find(person);
-        if (it != book.requests.end() && !it->second.gone) {
-            if (it->second.incoming) {
-                if (it->second.declined) send_answer(peer, person);
-                return;  // already asked
+        case Kind::Refuse:
+            if (joining && person == joining->person) {
+                joining.reset();
+                after.joined = false;
             }
-            if (!it->second.declined) {
-                // Both asked: friends, each side's shared secret the same in the
-                // end — that of the one with the lower key (on_answer()).
-                befriend(person, met[peer].name, random_bytes<32>());
+            return;
+        case Kind::Sync: {
+            const size_t size = in.u32();
+            if (!in.ok() || size > kMostBook || person != key.id()) return;
+            const std::string text = in.text(size);
+            if (!in.ok()) return;
+            const std::optional<Book> theirs = book_from(text);
+            if (theirs && merge(book, *theirs)) {
                 save();
-                update_keys();
-                send_answer(peer, person);
-                tell_own();
+                update_keys();  // friends, their presence, requests made there
                 after.changed = true;
-                after.friend_news.emplace_back(person, met[peer].name, FriendNews::Accepted);
-                return;
-            }
-        }
-        RequestEntry& entry = book.requests[person];
-        entry = RequestEntry{.name = met[peer].name,
-                             .incoming = true,
-                             .made = now,
-                             .at = std::max(now, entry.at + 1)};
-        LOG_INFO("people", person.tag() << " asks to be a friend");
-        save();
-        tell_own();
-        after.changed = true;
-        after.friend_news.emplace_back(person, entry.name, FriendNews::Asks);
-    }
-
-    void on_answer(const PeerId& peer, const PersonId& person, const std::string& name,
-                   bool accepted, const Shared& shared, After& after) {
-        const auto it = book.requests.find(person);
-        const bool asked = it != book.requests.end() && !it->second.incoming && !it->second.gone;
-        if (friends_with(person)) {
-            if (accepted) send_presence(peer);
-            // Both asked at once: the lower key's secret.
-            if (accepted && person < key.id() && book.friends[person].shared != shared) {
-                book.friends[person].shared = shared;
-                book.friends[person].at = std::max(seconds_now(), book.friends[person].at + 1);
-                save();
-                tell_own();
             }
             return;
         }
-        if (!asked) return;
-        const std::string who = name.empty() ? it->second.name : name;
-        if (accepted) {
-            befriend(person, who, shared);
-            send_presence(peer);  // a friend now: told what to watch
-            LOG_INFO("people", person.tag() << " accepted");
-            after.friend_news.emplace_back(person, who, FriendNews::Accepted);
-        } else {
-            // Each of their devices may say it: told once.
-            if (!it->second.declined)
-                after.friend_news.emplace_back(person, who, FriendNews::Declined);
-            it->second.declined = true;
-            it->second.at = std::max(seconds_now(), it->second.at + 1);
-            LOG_INFO("people", person.tag() << " declined");
+        default: return;
+    }
+}
+
+void People::State::on_hello(const PeerId& peer, const PersonId& person, const std::string& name,
+                             After& after) {
+    const bool first = met_of(person).empty();
+    met[peer] = Met{person, name};
+    members_met.erase(peer);  // each says its part again
+    if (person == key.id()) {
+        // The device given the person has it: the link's work is done.
+        if (pairing && pairing->granted == peer) {
+            pairing.reset();
+            update_keys();
         }
+        send(peer, sync());
+        return;
+    }
+    // Met, maybe, as a member of a group met for: the secret proven.
+    for (const auto& [group, entry] : book.groups)
+        if (meets(group, entry)) send_group(peer, group, false);
+    if (friends_with(person)) {
+        // A friend's device met: theirs, and ours, to be seen online by —
+        // with the answer, which their side may still wait for: one lost
+        // with a link that lost a race, after they asked as this side did.
+        send_answer(peer, person);
+        if (first) after.changed = true;
+        // Met as it is rung (registered under its ring key, as this is).
+        if (ringing && ringing->ring.person == person) send_ring(peer, ringing->ring);
+    }
+    // Names follow what friends and those asked say now.
+    bool renamed = false;
+    if (auto it = book.friends.find(person);
+        it != book.friends.end() && !name.empty() && it->second.name != name) {
+        it->second.name = name;
+        renamed = true;
+    }
+    if (auto it = book.requests.find(person);
+        it != book.requests.end() && !name.empty() && it->second.name != name) {
+        it->second.name = name;
+        renamed = true;
+    }
+    if (renamed) {
         save();
-        update_keys();
-        tell_own();
         after.changed = true;
     }
+    const auto request = book.requests.find(person);
+    if (request != book.requests.end() && !request->second.incoming && !request->second.declined &&
+        !request->second.gone) {
+        send_request(peer, person);
+        delivered(person, after);
+    }
+    if (joining && joining->person == person) {
+        Out out(Kind::Pair);
+        out.bytes(proof(joining->secret, "ratcast pair", node.local_id(), peer));
+        out.text8(config.device_name);
+        send(peer, out);
+    }
+}
 
-    /// Ask `person` to be a friend with a secret of theirs; whether anything
-    /// changed. Under the lock.
-    Result<void> ask(const PersonId& person, Via via, const Secret& secret, std::string name) {
-        if (person == key.id() || is_zero(secret)) return fail(Errc::InvalidArgument);
-        if (friends_with(person)) return {};
-        const uint64_t now = seconds_now();
-        RequestEntry& entry = book.requests[person];
-        if (entry.incoming && !entry.gone && !entry.declined) {
-            // They asked first: this is accepting.
-            befriend(person, entry.name, random_bytes<32>());
-            for (const PeerId& peer : met_of(person)) send_answer(peer, person);
-        } else {
-            const std::vector<PeerId> met_now = met_of(person);
-            entry = RequestEntry{.name = name.empty() ? entry.name : told_name(std::move(name)),
-                                 .incoming = false,
-                                 .via = via,
-                                 .secret = secret,
-                                 .made = now,
-                                 .at = std::max(now, entry.at + 1),
-                                 .delivered = !met_now.empty()};
-            for (const PeerId& peer : met_now) send_request(peer, person);
+void People::State::on_request(const PeerId& peer, const PersonId& person, Via via,
+                               const std::array<uint8_t, 32>& got, After& after) {
+    if (person == key.id()) return;
+    const Secret& secret = via == Via::Card ? book.card_secret : book.link;
+    if (!same_secret(got, proof(secret, "ratcast request", peer, node.local_id()))) return;
+    if (friends_with(person)) {
+        send_answer(peer, person);
+        return;
+    }
+    const uint64_t now = seconds_now();
+    auto it = book.requests.find(person);
+    if (it != book.requests.end() && !it->second.gone) {
+        if (it->second.incoming) {
+            if (it->second.declined) send_answer(peer, person);
+            return;  // already asked
         }
-        save();
-        update_keys();
-        tell_own();
-        return {};
+        if (!it->second.declined) {
+            // Both asked: friends, each side's shared secret the same in the
+            // end — that of the one with the lower key (on_answer()).
+            befriend(person, met[peer].name, random_bytes<32>());
+            save();
+            update_keys();
+            send_answer(peer, person);
+            tell_own();
+            after.changed = true;
+            after.friend_news.emplace_back(person, met[peer].name, FriendNews::Accepted);
+            return;
+        }
     }
+    RequestEntry& entry = book.requests[person];
+    entry = RequestEntry{
+        .name = met[peer].name, .incoming = true, .made = now, .at = std::max(now, entry.at + 1)};
+    LOG_INFO("people", person.tag() << " asks to be a friend");
+    save();
+    tell_own();
+    after.changed = true;
+    after.friend_news.emplace_back(person, entry.name, FriendNews::Asks);
+}
 
-    void run(const After& after) {
-        if (after.changed && handlers.changed) handlers.changed();
-        if (after.device_asks && handlers.device_asks) handlers.device_asks(*after.device_asks);
-        if (after.joined && handlers.joined) handlers.joined(*after.joined);
-        if (handlers.rung)
-            for (const Ring& ring : after.rung) handlers.rung(ring);
-        if (handlers.ring_ended)
-            for (const auto& [ring, end] : after.ended) handlers.ring_ended(ring, end);
-        if (handlers.shares)
-            for (const auto& [group, who] : after.shares) handlers.shares(group, who);
-        if (handlers.friend_news)
-            for (const auto& [person, name, news] : after.friend_news)
-                handlers.friend_news(person, name, news);
+void People::State::on_answer(const PeerId& peer, const PersonId& person, const std::string& name,
+                              bool accepted, const Shared& shared, After& after) {
+    const auto it = book.requests.find(person);
+    const bool asked = it != book.requests.end() && !it->second.incoming && !it->second.gone;
+    if (friends_with(person)) {
+        if (accepted) send_presence(peer);
+        // Both asked at once: the lower key's secret.
+        if (accepted && person < key.id() && book.friends[person].shared != shared) {
+            book.friends[person].shared = shared;
+            book.friends[person].at = std::max(seconds_now(), book.friends[person].at + 1);
+            save();
+            tell_own();
+        }
+        return;
     }
+    if (!asked) return;
+    const std::string who = name.empty() ? it->second.name : name;
+    if (accepted) {
+        befriend(person, who, shared);
+        send_presence(peer);  // a friend now: told what to watch
+        LOG_INFO("people", person.tag() << " accepted");
+        after.friend_news.emplace_back(person, who, FriendNews::Accepted);
+    } else {
+        // Each of their devices may say it: told once.
+        if (!it->second.declined) after.friend_news.emplace_back(person, who, FriendNews::Declined);
+        it->second.declined = true;
+        it->second.at = std::max(seconds_now(), it->second.at + 1);
+        LOG_INFO("people", person.tag() << " declined");
+    }
+    save();
+    update_keys();
+    tell_own();
+    after.changed = true;
+}
 
-    PeopleConfig config;
-    PeopleHandlers handlers;
-    mutable std::mutex mutex;
-    PersonKey key;
-    Book book;
-    std::map<PeerId, Met> met;
-    std::optional<Pairing> pairing;
-    std::optional<PersonLink> joining;
-    bool in_room = false;               ///< this device, as set_in_room() says
-    std::optional<GroupId> room_group;  ///< the group whose room it is in
-    bool sharing = false;               ///< there, as set_sharing() says
-    /// Peers met that proved a group's secret, and whether this side told
-    /// them its log since they said Hello.
-    std::map<PeerId, std::map<GroupId, bool>> members_met;
-    /// Of those, the ones that said they are in a group's room: sharing there
-    /// or not.
-    std::map<GroupId, std::map<PeerId, bool>> here;
-    /// The ring this device makes, until it is answered or missed.
-    struct Outgoing {
-        Ring ring;
-        Steady::time_point until;
-    };
-    std::optional<Outgoing> ringing;
-    /// Friends' rings, unanswered: each from the device that rang.
-    struct Incoming {
-        Ring ring;
-        PeerId from;
-        Steady::time_point until;
-    };
-    std::map<RingId, Incoming> incoming;
-    std::condition_variable wake;  ///< the timer's: a ring's time changed
-    bool stopping = false;
-    std::thread timer;
-    librats::Node node;
-    librats::Rendezvous* rendezvous = nullptr;
-    librats::DhtDiscovery* dht = nullptr;
-};
+Result<void> People::State::ask(const PersonId& person, Via via, const Secret& secret,
+                                std::string name) {
+    if (person == key.id() || is_zero(secret)) return fail(Errc::InvalidArgument);
+    if (friends_with(person)) return {};
+    const uint64_t now = seconds_now();
+    RequestEntry& entry = book.requests[person];
+    if (entry.incoming && !entry.gone && !entry.declined) {
+        // They asked first: this is accepting.
+        befriend(person, entry.name, random_bytes<32>());
+        for (const PeerId& peer : met_of(person)) send_answer(peer, person);
+    } else {
+        const std::vector<PeerId> met_now = met_of(person);
+        entry = RequestEntry{.name = name.empty() ? entry.name : told_name(std::move(name)),
+                             .incoming = false,
+                             .via = via,
+                             .secret = secret,
+                             .made = now,
+                             .at = std::max(now, entry.at + 1),
+                             .delivered = !met_now.empty()};
+        for (const PeerId& peer : met_now) send_request(peer, person);
+    }
+    save();
+    update_keys();
+    tell_own();
+    return {};
+}
+
+void People::State::run(const After& after) {
+    if (after.changed && handlers.changed) handlers.changed();
+    if (after.device_asks && handlers.device_asks) handlers.device_asks(*after.device_asks);
+    if (after.joined && handlers.joined) handlers.joined(*after.joined);
+    if (handlers.rung)
+        for (const Ring& ring : after.rung) handlers.rung(ring);
+    if (handlers.ring_ended)
+        for (const auto& [ring, end] : after.ended) handlers.ring_ended(ring, end);
+    if (handlers.shares)
+        for (const auto& [group, who] : after.shares) handlers.shares(group, who);
+    if (handlers.friend_news)
+        for (const auto& [person, name, news] : after.friend_news)
+            handlers.friend_news(person, name, news);
+}
 
 Result<std::unique_ptr<People>> People::start(PeopleConfig config, PeopleHandlers handlers) {
     std::unique_ptr<People> people(new People(std::move(config), std::move(handlers)));
@@ -1308,164 +934,6 @@ void People::set_sharing(bool sharing) {
     if (s.sharing == sharing) return;
     s.sharing = sharing;
     if (s.room_group) s.tell_here(*s.room_group);
-}
-
-// ── Groups ──────────────────────────────────────────────────────────────────
-
-Result<Group> People::make_group(std::string name) {
-    name = group_name(std::move(name));
-    if (name.empty()) return fail(Errc::InvalidArgument);
-    State& s = *state_;
-    Group made;
-    {
-        std::lock_guard lock(s.mutex);
-        const PersonKey key = PersonKey::generate();
-        const GroupId id = GroupId::of(key);
-        const uint64_t now = seconds_now();
-        GroupEntry& entry = s.book.groups[id];
-        entry = GroupEntry{.secret = random_bytes<16>(), .since = now, .at = now};
-        entry.key.emplace();
-        std::copy(key.seed().begin(), key.seed().end(), entry.key->begin());
-        entry.log.append(key, ChangeType::Named, bytes_of(name));
-        entry.members.insert(s.key.id());
-        s.save();
-        s.update_keys();  // its room watched
-        s.tell_own();
-        made = s.group_of(id, entry);
-        LOG_INFO("people", "made group " << id.tag());
-    }
-    if (s.handlers.changed) s.handlers.changed();
-    return made;
-}
-
-Result<Group> People::join_group(std::string_view link) {
-    const std::optional<GroupLink> parsed = parse_group_link(link);
-    if (!parsed) return fail(Errc::InvalidArgument);
-    State& s = *state_;
-    Group joined;
-    {
-        std::lock_guard lock(s.mutex);
-        GroupEntry& entry = s.book.groups[parsed->group];
-        if (entry.at != 0 && !entry.left && entry.secret == parsed->secret)
-            return s.group_of(parsed->group, entry);
-        const uint64_t now = seconds_now();
-        if (entry.at == 0 || entry.left) entry.since = now;
-        // Another secret than the one known: kept as the one before, should
-        // the log say this is older (a link of before a reset), or not.
-        if (entry.at != 0 && entry.secret != parsed->secret) entry.previous = entry.secret;
-        entry.secret = parsed->secret;
-        entry.left = false;
-        entry.settle(parsed->group);
-        entry.members.insert(s.key.id());
-        entry.at = std::max(now, entry.at + 1);
-        s.save();
-        s.update_keys();  // its members looked for, its room watched
-        s.tell_own();
-        joined = s.group_of(parsed->group, entry);
-        LOG_INFO("people", "joined group " << parsed->group.tag());
-    }
-    if (s.handlers.changed) s.handlers.changed();
-    return joined;
-}
-
-Result<void> People::rename_group(const GroupId& group, std::string name) {
-    name = group_name(std::move(name));
-    State& s = *state_;
-    {
-        std::lock_guard lock(s.mutex);
-        const auto it = s.book.groups.find(group);
-        if (name.empty() || it == s.book.groups.end() || it->second.left || !it->second.key)
-            return fail(Errc::InvalidArgument);
-        if (it->second.log.name() == name) return {};
-        it->second.log.append(PersonKey::from_seed(*it->second.key), ChangeType::Named,
-                              bytes_of(name));
-        s.save();
-        s.tell_own();
-        s.tell_members(group);
-    }
-    if (s.handlers.changed) s.handlers.changed();
-    return {};
-}
-
-Result<Group> People::reset_group_link(const GroupId& group) {
-    State& s = *state_;
-    Group reset_now;
-    {
-        std::lock_guard lock(s.mutex);
-        const auto it = s.book.groups.find(group);
-        if (it == s.book.groups.end() || it->second.left || !it->second.key)
-            return fail(Errc::InvalidArgument);
-        GroupEntry& entry = it->second;
-        // The members known kept, this person first.
-        GroupReset reset;
-        reset.kept.push_back(s.key.id());
-        for (const PersonId& member : entry.members) {
-            if (reset.kept.size() >= GroupReset::kMostKept) break;
-            if (member != s.key.id()) reset.kept.push_back(member);
-        }
-        if (entry.members.size() > reset.kept.size())
-            LOG_WARN("people", "group " << group.tag() << " reset keeps " << reset.kept.size()
-                                        << " of " << entry.members.size() << " members");
-        const Secret secret = random_bytes<16>();
-        reset.mark = secret_mark(GroupLink{group, secret});
-        entry.log.append(PersonKey::from_seed(*entry.key), ChangeType::Reset, encode(reset));
-        // Its members met now, given it at once.
-        std::vector<PeerId> told;
-        for (const auto& [peer, groups] : s.members_met) {
-            const auto who = s.met.find(peer);
-            if (groups.contains(group) && who != s.met.end() &&
-                std::ranges::find(reset.kept, who->second.person) != reset.kept.end())
-                told.push_back(peer);
-        }
-        entry.previous = entry.secret;
-        entry.secret = secret;
-        entry.members = {reset.kept.begin(), reset.kept.end()};
-        entry.at = std::max(seconds_now(), entry.at + 1);
-        s.forget_proofs(group);
-        for (const PeerId& peer : told) s.send_rekey(peer, group);
-        s.save();
-        s.update_keys();
-        s.tell_own();
-        reset_now = s.group_of(group, entry);
-        LOG_INFO("people", "group " << group.tag() << "'s link reset, " << reset.kept.size()
-                                    << " member(s) kept");
-    }
-    if (s.handlers.changed) s.handlers.changed();
-    return reset_now;
-}
-
-void People::leave_group(const GroupId& group) {
-    State& s = *state_;
-    {
-        std::lock_guard lock(s.mutex);
-        const auto it = s.book.groups.find(group);
-        if (it == s.book.groups.end() || it->second.left) return;
-        it->second.left = true;
-        it->second.at = std::max(seconds_now(), it->second.at + 1);
-        for (auto& [peer, groups] : s.members_met) groups.erase(group);
-        s.here.erase(group);
-        s.save();
-        s.update_keys();  // neither met for nor watched
-        s.tell_own();
-        LOG_INFO("people", "left group " << group.tag());
-    }
-    if (s.handlers.changed) s.handlers.changed();
-}
-
-std::vector<Group> People::groups() const {
-    std::lock_guard lock(state_->mutex);
-    std::vector<Group> out;
-    for (const auto& [id, entry] : state_->book.groups)
-        if (!entry.left) out.push_back(state_->group_of(id, entry));
-    std::ranges::stable_sort(out, [](const Group& a, const Group& b) { return a.name < b.name; });
-    return out;
-}
-
-std::optional<Group> People::group(const GroupId& group) const {
-    std::lock_guard lock(state_->mutex);
-    const auto it = state_->book.groups.find(group);
-    if (it == state_->book.groups.end() || it->second.left) return std::nullopt;
-    return state_->group_of(group, it->second);
 }
 
 Result<Ring> People::ring(const PersonId& person, std::string room) {
