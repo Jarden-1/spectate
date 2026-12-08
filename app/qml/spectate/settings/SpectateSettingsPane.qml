@@ -239,6 +239,17 @@ Flickable {
                 onChosen: id => preferences.sharingResolution = id
             }
         }
+        SettingsCheck {
+            text: "兼容采集"
+            checked: preferences.compatibilityCapture
+            onToggled: next => preferences.compatibilityCapture = next
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            color: settings.settingsInk
+            text: "窗口采集不可用时，从显示器截取游戏区域。切到其他应用、最小化或遮挡游戏时暂停，回到游戏后自动恢复。"
+        }
         SettingsHeading { text: "录制" }
         GridLayout {
             Layout.fillWidth: true

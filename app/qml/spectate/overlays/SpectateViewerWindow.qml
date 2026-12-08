@@ -139,6 +139,16 @@ Window {
         text: "等待房主画面…"
     }
     Label {
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 32
+        visible: viewerSurface.frameAvailable && frameSamples.stalled
+        padding: 12
+        color: "#ffe4be"
+        background: Rectangle { color: "#ee211710"; radius: 4 }
+        text: "房主画面暂时中断，收到新画面后自动恢复"
+    }
+    Label {
         visible: viewerSurface.showFps
         anchors.top: parent.top
         anchors.right: parent.right

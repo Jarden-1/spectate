@@ -25,6 +25,8 @@
 #include <memory>
 #include <string_view>
 
+#include <windows.h>
+
 #include "ratcast/core/result.h"
 #include "ratcast/core/time.h"
 #include "ratcast/engine/screen_capture.h"
@@ -38,5 +40,10 @@ namespace ratcast::dxgi {
 Result<std::unique_ptr<ScreenCapture>> duplicate_monitor(std::string_view token,
                                                          const ScreenCaptureOptions& options,
                                                          Clock& clock = SteadyClock::instance());
+
+/// A viewport from the game's current monitor. Frames are withheld when the
+/// game is not foreground, is covered by another app, or leaves that monitor.
+Result<std::unique_ptr<ScreenCapture>> duplicate_game_window(
+    HWND game, const ScreenCaptureOptions& options, Clock& clock = SteadyClock::instance());
 
 }  // namespace ratcast::dxgi

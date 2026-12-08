@@ -10,6 +10,7 @@
 #include "chat/attachments.h"
 #include "librats/util/logger.h"
 #ifdef Q_OS_WIN
+#include "../../../engine/src/windows/desktop_duplication.h"
 #include "../../../engine/src/windows/graphics_capture.h"
 #endif
 
@@ -47,8 +48,10 @@ void CallController::start_recording(bool video, const QString& folder, bool gam
     std::unique_ptr<VideoSource> source;
 #ifdef Q_OS_WIN
     if (gameOnly && sharing_ && game_record_window_ != 0) {
-        auto captured = wgc::capture_window(reinterpret_cast<HWND>(game_record_window_),
-                                            {.monitors = false, .gpu = true});
+        const auto window = reinterpret_cast<HWND>(game_record_window_);
+        const ScreenCaptureOptions capture{.monitors = false, .gpu = true};
+        auto captured = gameCaptureCropped() ? dxgi::duplicate_game_window(window, capture)
+                                             : wgc::capture_window(window, capture);
         if (!captured) {
             set_notice(QStringLiteral("无法采集游戏窗口进行本地录制。"));
             return;

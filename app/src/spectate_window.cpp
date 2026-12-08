@@ -774,7 +774,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         if (!ClientToScreen(game, &origin)) return;
         OffsetRect(&game_rect, origin.x, origin.y);
         RECT captured{};
-        if (FAILED(DwmGetWindowAttribute(game, DWMWA_EXTENDED_FRAME_BOUNDS, &captured,
+        if (room->property("gameCaptureCropped").toBool() ||
+            FAILED(DwmGetWindowAttribute(game, DWMWA_EXTENDED_FRAME_BOUNDS, &captured,
                                          sizeof captured)) ||
             IsRectEmpty(&captured) || captured.left > game_rect.left ||
             captured.top > game_rect.top || captured.right < game_rect.right ||

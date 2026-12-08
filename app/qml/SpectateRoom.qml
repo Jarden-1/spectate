@@ -162,6 +162,7 @@ ApplicationWindow {
     readonly property alias callController: call
     readonly property alias spectatePreferences: preferences
     property var nativeWindowFocus: null
+    readonly property bool gameCaptureCropped: call.gameCaptureCropped
 
     function focusSurface(surface) {
         if (nativeWindowFocus) nativeWindowFocus.activate(surface)
@@ -184,6 +185,7 @@ ApplicationWindow {
         property string skippedTestVersion
         property string recordingResolution: "1080"
         property string sharingResolution: "1440"
+        property bool compatibilityCapture: false
         property string recordingFileType: "mp4"
         property point speakerPosition: Qt.point(1, .2)
         property point quickChatPosition: Qt.point(0, 1)
@@ -485,7 +487,8 @@ ApplicationWindow {
             hosting = false
             status = call.notice || "加入房间失败"
         } else if (asHost) {
-            call.shareGameWindow(gameWindow, Number(preferences.sharingResolution))
+            call.shareGameWindow(gameWindow, Number(preferences.sharingResolution),
+                                 preferences.compatibilityCapture)
             if (!call.sharing) {
                 const reason = call.notice
                 call.leave()

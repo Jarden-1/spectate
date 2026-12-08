@@ -19,6 +19,7 @@
 
 #include "ratcast/engine/screen_capture.h"
 #include "windows/d3d11.h"
+#include "windows/desktop_duplication.h"
 
 namespace ratcast {
 namespace {
@@ -46,24 +47,27 @@ private:
 /// A popup window filled with one colour, topmost, on a thread of its own.
 class Patch {
 public:
-    Patch(RECT where, COLORREF colour) : colour_(colour) {
+    Patch(RECT where, COLORREF colour, HWND owner = nullptr, bool interactive = false)
+        : colour_(colour) {
         std::promise<HWND> made;
         std::future<HWND> window = made.get_future();
-        thread_ =
-            std::thread([this, where, made = std::move(made)]() mutable { run(where, made); });
+        thread_ = std::thread([this, where, owner, interactive, made = std::move(made)]() mutable {
+            run(where, owner, interactive, made);
+        });
         window_ = window.get();
     }
     ~Patch() {
         PostMessageW(window_, WM_CLOSE, 0, 0);
         thread_.join();
     }
+    HWND window() const { return window_; }
     void set_colour(COLORREF colour) {
         colour_ = colour;
         InvalidateRect(window_, nullptr, FALSE);
     }
 
 private:
-    void run(RECT where, std::promise<HWND>& made) {
+    void run(RECT where, HWND owner, bool interactive, std::promise<HWND>& made) {
         // `where` is in physical pixels: a window made by a DPI-unaware thread
         // would be placed by it scaled, elsewhere than asked on a scaled screen.
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
@@ -72,11 +76,11 @@ private:
         wc.hInstance = GetModuleHandleW(nullptr);
         wc.lpszClassName = kClassName.c_str();
         RegisterClassW(&wc);
-        const HWND window =
-            CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, kClassName.c_str(),
-                            L"", WS_POPUP, where.left, where.top, where.right - where.left,
-                            where.bottom - where.top, nullptr, nullptr, wc.hInstance, this);
-        ShowWindow(window, SW_SHOWNOACTIVATE);
+        const DWORD style = WS_EX_TOPMOST | WS_EX_TOOLWINDOW | (interactive ? 0 : WS_EX_NOACTIVATE);
+        const HWND window = CreateWindowExW(
+            style, kClassName.c_str(), L"", WS_POPUP, where.left, where.top,
+            where.right - where.left, where.bottom - where.top, owner, nullptr, wc.hInstance, this);
+        ShowWindow(window, interactive ? SW_SHOW : SW_SHOWNOACTIVATE);
         UpdateWindow(window);
         made.set_value(window);
         MSG message;
@@ -222,6 +226,89 @@ TEST(DesktopDuplication, ThePrimaryScreenComesWithAWindowWhereItIs) {
         return close_to(pixel(picture, 150, 110), {220, 60, 40});
     })) << "the last colour never came";
     (*slow)->stop();
+}
+
+TEST(DesktopDuplication, GameRegionPausesAndResumesWithoutSharingOtherWindows) {
+    const PhysicalPixels physical;
+    const auto screen = primary().bounds;
+    const LONG x = screen.left + 120;
+    const LONG y = screen.top + 120;
+    const auto activate = [](HWND window) {
+        SetForegroundWindow(window);
+        for (int i = 0; i < 25; ++i) {
+            if (GetForegroundWindow() == window) return true;
+            std::this_thread::sleep_for(10ms);
+        }
+        return false;
+    };
+    Patch game({x, y, x + 300, y + 200}, RGB(20, 180, 50), nullptr, true);
+    if (!activate(game.window()))
+        GTEST_SKIP() << "interactive test window could not own foreground";
+
+    Newest newest;
+    auto source = dxgi::duplicate_game_window(
+        game.window(), ScreenCaptureOptions{.cursor = false, .format = PixelFormat::BGRA});
+    if (!source && source.error() == Errc::Unavailable) GTEST_SKIP() << "no game duplication here";
+    ASSERT_TRUE(source) << to_string(source.error());
+    ASSERT_TRUE((*source)->start(newest.sink(), {}));
+
+    const auto shows = [&](std::array<uint8_t, 3> colour, uint32_t px = 180, uint32_t py = 120) {
+        return newest
+            .wait(
+                [&](const VideoFrame& frame) {
+                    return frame.width() == 300 && frame.height() == 200 &&
+                           close_to(pixel(frame, px, py), colour);
+                },
+                350ms)
+            .has_value();
+    };
+    const auto repaint = [&](COLORREF colour, std::array<uint8_t, 3> expected, uint32_t px = 180,
+                             uint32_t py = 120) {
+        for (int i = 0; i != 8; ++i) {
+            game.set_colour(i % 2 ? RGB(170, 80, 50) : colour);
+            if (shows(expected, px, py)) return true;
+        }
+        return false;
+    };
+    ASSERT_TRUE(repaint(RGB(25, 190, 55), {55, 190, 25})) << "expected game-region pixels";
+    {
+        Patch control({x + 10, y + 10, x + 100, y + 65}, RGB(250, 20, 20), game.window());
+        EXPECT_TRUE(repaint(RGB(25, 190, 55), {0, 0, 0}, 35, 35))
+            << "local control should be masked";
+        EXPECT_TRUE(repaint(RGB(25, 190, 55), {55, 190, 25}))
+            << "game remains visible beside controls";
+    }
+    {
+        Patch other({x + 30, y + 30, x + 170, y + 120}, RGB(220, 20, 35));
+        std::this_thread::sleep_for(150ms);
+        const int count = newest.count();
+        for (int i = 0; i != 8; ++i) {
+            other.set_colour(RGB(200, i * 20, 20));
+            std::this_thread::sleep_for(25ms);
+        }
+        EXPECT_EQ(newest.count(), count) << "an overlapping window must withhold frames";
+    }
+    ASSERT_TRUE(repaint(RGB(35, 100, 210), {210, 100, 35}))
+        << "capture resumes with fresh game pixels";
+    {
+        Patch other({x + 320, y, x + 400, y + 80}, RGB(220, 20, 35), nullptr, true);
+        ASSERT_TRUE(activate(other.window()));
+        // Drain any frame already delivered before the foreground change.
+        std::this_thread::sleep_for(150ms);
+        const int count = newest.count();
+        for (int i = 0; i != 8; ++i) {
+            game.set_colour(RGB(25, i * 20, 35));
+            std::this_thread::sleep_for(25ms);
+        }
+        EXPECT_EQ(newest.count(), count) << "a background game must withhold frames";
+        ASSERT_TRUE(activate(game.window()));
+    }
+    ASSERT_TRUE(repaint(RGB(35, 100, 210), {210, 100, 35}))
+        << "switching back must deliver new pictures";
+    ASSERT_TRUE(SetWindowPos(game.window(), nullptr, x + 20, y + 45, 300, 200,
+                             SWP_NOZORDER | SWP_NOACTIVATE));
+    EXPECT_TRUE(repaint(RGB(130, 160, 70), {70, 160, 130}))
+        << "crop follows the window on its monitor";
 }
 
 // A change held back goes when its time comes though the pointer never stops
