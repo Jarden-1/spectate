@@ -4,8 +4,6 @@ import QtQuick
 // so that it is deployed with the app (windeployqt brings what is imported).
 import QtQuick.Controls
 import QtQuick.Controls.Material
-// IconImage: an icon of icons/ outside a button, in the colour of its text.
-import QtQuick.Controls.impl
 import QtQuick.Layouts
 import Qt.labs.platform as Platform
 import Ratcast.Call
@@ -329,8 +327,8 @@ ApplicationWindow {
     function stepBack() {
         if (friendsDrawer.opened)
             friendsDrawer.close()
-        else if (startColumn.linkOpen && call.state === CallController.Idle)
-            startColumn.linkOpen = false
+        else if (startPage.roomCodeOpen && call.state === CallController.Idle)
+            startPage.dismissRoomCode()
         else if (root.fullScreen)
             root.setFullScreen(false)
         else if (chatPane.shown)
@@ -599,7 +597,7 @@ ApplicationWindow {
                 anchors.centerIn: parent
                 spacing: 12
 
-                Glyph {
+                DesktopGlyph {
                     Layout.alignment: Qt.AlignHCenter
                     glyph: "paperclip"
                     sourceSize: Qt.size(48, 48)
@@ -616,204 +614,19 @@ ApplicationWindow {
         }
     }
 
-    // Someone sharing in a group's room this device is not in: told for a
-    // while at the top, the window's icon flashing, and from the tray when
-    // the window is in it; joined from here when in no room.
-    Popup {
-        id: shareNotice
-
-        property string group
-        property string text
-
-        parent: Overlay.overlay
-        x: (parent.width - width) / 2
-        y: 12
-        width: Math.min(root.width - 32, 420)
-        padding: 12
-        closePolicy: Popup.CloseOnEscape
-
-        Timer {
-            id: shareNoticeFor
-            interval: 15000
-            onTriggered: shareNotice.close()
+    DesktopNotices {
+        overlay: Overlay.overlay
+        windowWidth: root.width
+        mobile: root.mobile
+        contacts: people
+        controller: call
+        onJoinGroupRequested: group => {
+            if (!root.visible) root.fromTray()
+            call.enter(group)
         }
-
-        RowLayout {
-            width: parent.width
-            spacing: 8
-
-            Glyph {
-                glyph: "screen-share"
-                color: Material.accent
-            }
-            Label {
-                Layout.fillWidth: true
-                text: shareNotice.text
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-            }
-            Button {
-                text: qsTr("Join")
-                icon.source: "icons/log-in.svg"
-                highlighted: true
-                visible: call.state === CallController.Idle
-                onClicked: {
-                    shareNotice.close()
-                    if (!root.visible)
-                        root.fromTray()
-                    call.enter(shareNotice.group)
-                }
-            }
-            ToolButton {
-                display: AbstractButton.IconOnly
-                icon.source: "icons/x.svg"
-                onClicked: shareNotice.close()
-            }
-        }
-    }
-
-    // A recording kept: where, told at the top for a while, its folder
-    // opened from here.
-    Popup {
-        id: recordedNotice
-
-        parent: Overlay.overlay
-        x: (parent.width - width) / 2
-        y: 12 + (shareNotice.visible ? shareNotice.height + 8 : 0)
-           + (friendNotice.visible ? friendNotice.height + 8 : 0)
-        width: Math.min(root.width - 32, 420)
-        padding: 12
-        closePolicy: Popup.CloseOnEscape
-
-        Timer {
-            id: recordedNoticeFor
-            interval: 10000
-            onTriggered: recordedNotice.close()
-        }
-        Connections {
-            target: call
-            function onRecordedChanged() {
-                recordedNotice.open()
-                recordedNoticeFor.restart()
-            }
-        }
-
-        RowLayout {
-            width: parent.width
-            spacing: 8
-
-            Glyph {
-                glyph: "save"
-                color: Material.accent
-            }
-            Label {
-                Layout.fillWidth: true
-                text: qsTr("The recording is saved: %1").arg(call.recorded.split(/[\\/]/).pop())
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-            }
-            Button {
-                text: qsTr("Show")
-                icon.source: "icons/folder-open.svg"
-                visible: !root.mobile
-                onClicked: {
-                    recordedNotice.close()
-                    call.showRecorded()
-                }
-            }
-            ToolButton {
-                display: AbstractButton.IconOnly
-                icon.source: "icons/x.svg"
-                onClicked: recordedNotice.close()
-            }
-        }
-    }
-
-    // What came of being friends, told at the top over anything, a room or
-    // full screen; one who asks answered from here too.
-    Popup {
-        id: friendNotice
-
-        /// Who asks, their key in hex; "" when only told.
-        property string asking
-        property string text
-
-        parent: Overlay.overlay
-        x: (parent.width - width) / 2
-        y: 12 + (shareNotice.visible ? shareNotice.height + 8 : 0)
-        width: Math.min(root.width - 32, 420)
-        padding: 12
-        closePolicy: Popup.CloseOnEscape
-
-        Timer {
-            id: friendNoticeFor
-            interval: friendNotice.asking.length > 0 ? 20000 : 6000
-            onTriggered: friendNotice.close()
-        }
-
-        RowLayout {
-            width: parent.width
-            spacing: 8
-
-            Glyph {
-                glyph: "user-plus"
-                color: Material.accent
-            }
-            Label {
-                Layout.fillWidth: true
-                text: friendNotice.text
-                textFormat: Text.PlainText
-                wrapMode: Text.Wrap
-            }
-            ToolButton {
-                display: AbstractButton.IconOnly
-                icon.source: "icons/check.svg"
-                icon.color: Material.color(Material.Green)
-                visible: friendNotice.asking.length > 0
-                onClicked: {
-                    people.accept(friendNotice.asking)
-                    friendNotice.close()
-                }
-                ToolTip.visible: hovered
-                ToolTip.text: qsTr("Accept")
-            }
-            // One who asks: declined. Only told: closed. An answer put off
-            // is the timer's or Escape's, the request still in the list.
-            ToolButton {
-                display: AbstractButton.IconOnly
-                icon.source: "icons/x.svg"
-                onClicked: {
-                    if (friendNotice.asking.length > 0)
-                        people.decline(friendNotice.asking)
-                    friendNotice.close()
-                }
-                ToolTip.visible: hovered && friendNotice.asking.length > 0
-                ToolTip.text: qsTr("Decline")
-            }
-        }
-    }
-
-    Connections {
-        target: people
-        function onFriendNews(notice, asking) {
-            friendNotice.asking = asking
-            friendNotice.text = notice
-            friendNotice.open()
-            friendNoticeFor.restart()
+        onAlertRequested: text => {
             root.alert(0)
-            if (tray.visible && !root.visible)
-                tray.showMessage("ratcast", notice)
-        }
-        function onShares(group, groupName, name) {
-            shareNotice.group = group
-            shareNotice.text = qsTr("%1 is sharing in %2")
-                .arg(name.length > 0 ? name : qsTr("Someone"))
-                .arg(groupName.length > 0 ? groupName : qsTr("a group"))
-            shareNotice.open()
-            shareNoticeFor.restart()
-            root.alert(0)
-            if (tray.visible && !root.visible)
-                tray.showMessage("ratcast", shareNotice.text)
+            if (tray.visible && !root.visible) tray.showMessage("ratcast", text)
         }
     }
 
@@ -882,215 +695,10 @@ ApplicationWindow {
         onAccepted: if (people.joinAsDevice(link)) root.showFriends()
     }
 
-    // The screens or the windows to share among, where the desktop has no
-    // dialog of its own (X11): screens laid out as they stand on the desktop,
-    // the main one chosen until another is; windows listed by title, the top
-    // one first and chosen. A double click shares at once. Closed, the share
-    // is off.
-    Dialog {
-        id: screenChooser
-
-        readonly property var screens: call.screenChoices
-        readonly property bool windows: screens.length > 0 && screens[0].window
-        property int chosen: 0
-        // The desktop the screens make up, and how small it is drawn.
-        readonly property real left: Math.min(...screens.map(s => s.x))
-        readonly property real top: Math.min(...screens.map(s => s.y))
-        readonly property real extentWidth: Math.max(1, Math.max(...screens.map(s => s.x + s.width)) - left)
-        readonly property real extentHeight: Math.max(1, Math.max(...screens.map(s => s.y + s.height)) - top)
-
-        /// `color` as seen through, at `alpha`.
-        function tint(color, alpha) {
-            return Qt.rgba(color.r, color.g, color.b, alpha)
-        }
-
-        title: windows ? qsTr("Share which window?") : qsTr("Share which screen?")
-        modal: true
-        anchors.centerIn: Overlay.overlay
+    DesktopScreenChooser {
+        screens: call.screenChoices
         width: Math.min(root.width - 48, 560)
-        closePolicy: Popup.CloseOnEscape
-        onScreensChanged: {
-            if (screens.length === 0) {
-                close()
-                return
-            }
-            chosen = windows ? 0 : Math.max(0, screens.findIndex(s => s.primary))
-            open()
-        }
-        onAccepted: call.chooseScreen(chosen)
-        // Closed any other way (Escape, Cancel): nothing shared. Answered
-        // already, the screens are gone and this is not asked.
-        onClosed: if (call.screenChoices.length > 0) call.chooseScreen(-1)
-
-        ColumnLayout {
-            width: parent.width
-
-            Item {
-                id: desktop
-
-                readonly property real zoom: Math.min(width / screenChooser.extentWidth,
-                                                       height / screenChooser.extentHeight)
-                Layout.fillWidth: true
-                implicitHeight: Math.min(240, width * screenChooser.extentHeight / screenChooser.extentWidth)
-                visible: !screenChooser.windows
-
-                Repeater {
-                    model: screenChooser.screens
-
-                    AbstractButton {
-                        id: screen
-
-                        required property var modelData
-                        required property int index
-                        readonly property bool chosen: index === screenChooser.chosen
-
-                        // Centred, a little gap between screens side by side.
-                        x: (desktop.width - screenChooser.extentWidth * desktop.zoom) / 2
-                           + (modelData.x - screenChooser.left) * desktop.zoom + 3
-                        y: (desktop.height - screenChooser.extentHeight * desktop.zoom) / 2
-                           + (modelData.y - screenChooser.top) * desktop.zoom + 3
-                        width: modelData.width * desktop.zoom - 6
-                        height: modelData.height * desktop.zoom - 6
-                        focus: chosen
-                        hoverEnabled: true
-                        Accessible.name: modelData.name
-                        onClicked: screenChooser.chosen = index
-                        onDoubleClicked: {
-                            screenChooser.chosen = index
-                            screenChooser.accept()
-                        }
-                        Keys.onReturnPressed: screenChooser.accept()
-
-                        background: Rectangle {
-                            radius: 6
-                            color: screen.chosen ? screenChooser.tint(Material.accent, 0.22)
-                                                 : screenChooser.tint(Material.foreground,
-                                                                      screen.hovered ? 0.12 : 0.06)
-                            border.width: screen.chosen ? 2 : 1
-                            border.color: screen.chosen ? Material.accent
-                                                        : screenChooser.tint(Material.foreground, 0.3)
-                        }
-                        contentItem: ColumnLayout {
-                            spacing: 2
-
-                            Item { Layout.fillHeight: true }
-                            Glyph {
-                                Layout.alignment: Qt.AlignHCenter
-                                glyph: "monitor"
-                                color: screen.chosen ? Material.accent : Material.foreground
-                                visible: screen.height > 72
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: screen.modelData.name
-                                textFormat: Text.PlainText
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                font.bold: screen.chosen
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: screen.modelData.primary
-                                      ? qsTr("%1 × %2, main").arg(screen.modelData.width).arg(screen.modelData.height)
-                                      : qsTr("%1 × %2").arg(screen.modelData.width).arg(screen.modelData.height)
-                                horizontalAlignment: Text.AlignHCenter
-                                elide: Text.ElideRight
-                                font.pixelSize: 11
-                                opacity: 0.7
-                                visible: screen.height > 40
-                            }
-                            Item { Layout.fillHeight: true }
-                        }
-                    }
-                }
-            }
-
-            ListView {
-
-                Layout.fillWidth: true
-                implicitHeight: Math.min(contentHeight, 320)
-                visible: screenChooser.windows
-                model: screenChooser.windows ? screenChooser.screens : []
-                clip: true
-                focus: visible
-                currentIndex: screenChooser.chosen
-                onCurrentIndexChanged: screenChooser.chosen = currentIndex
-                Keys.onReturnPressed: screenChooser.accept()
-                ScrollBar.vertical: ScrollBar {}
-
-                delegate: ItemDelegate {
-                    id: entry
-
-                    required property var modelData
-                    required property int index
-
-                    width: ListView.view.width
-                    highlighted: index === screenChooser.chosen
-                    Accessible.name: modelData.name
-                    onClicked: screenChooser.chosen = index
-                    onDoubleClicked: {
-                        screenChooser.chosen = index
-                        screenChooser.accept()
-                    }
-
-                    // Chosen as a screen is: in the accent, apart from where
-                    // the mouse is.
-                    background: Rectangle {
-                        radius: 6
-                        color: entry.highlighted ? screenChooser.tint(Material.accent, 0.22)
-                             : entry.hovered ? screenChooser.tint(Material.foreground, 0.08)
-                             : "transparent"
-                        border.width: entry.highlighted ? 2 : 0
-                        border.color: Material.accent
-                    }
-                    contentItem: RowLayout {
-                        spacing: 12
-
-                        Glyph {
-                            glyph: "app-window"
-                            color: entry.highlighted ? Material.accent : Material.foreground
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: entry.modelData.name.length > 0 ? entry.modelData.name
-                                                                        : entry.modelData.program
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                font.bold: entry.highlighted
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: entry.modelData.program.length > 0
-                                      ? qsTr("%1, %2 × %3").arg(entry.modelData.program)
-                                            .arg(entry.modelData.width).arg(entry.modelData.height)
-                                      : qsTr("%1 × %2").arg(entry.modelData.width).arg(entry.modelData.height)
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                font.pixelSize: 11
-                                opacity: 0.7
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Share")
-                icon.source: "icons/screen-share.svg"
-                highlighted: true
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-            Button {
-                text: qsTr("Cancel")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-        }
+        onChoiceSubmitted: index => call.chooseScreen(index)
     }
 
     /// The name of the group of `id` (hex), or, until a member says it, its tag.
@@ -1168,26 +776,6 @@ ApplicationWindow {
         return name.length > 0 ? name : qsTr("Someone %1").arg(peer)
     }
 
-    /// Who was in a room left, as recentRooms keeps them: three names at most.
-    function recentNames(names) {
-        if (names.length === 0)
-            return qsTr("Someone without a name")
-        const shown = names.slice(0, 3).join(", ")
-        return names.length > 3 ? qsTr("%1 and %2 more").arg(shown).arg(names.length - 3) : shown
-    }
-
-    /// When a room was left: today's and yesterday's by the time alone.
-    function leftWhen(left) {
-        const day = date => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
-        const days = Math.round((day(new Date()) - day(left)) / 86400000)
-        const time = left.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-        if (days === 0)
-            return qsTr("left today at %1").arg(time)
-        if (days === 1)
-            return qsTr("left yesterday at %1").arg(time)
-        return qsTr("left %1").arg(left.toLocaleString(Qt.locale(), Locale.ShortFormat))
-    }
-
     /// A quality as a colour: "good", "fair", "poor", or none yet.
     /// `seconds` as a clock reads them: "4:07", "1:02:09".
     function clockTime(seconds) {
@@ -1219,12 +807,6 @@ ApplicationWindow {
             }
             return Math.min(widest, root.width - 16)
         }
-    }
-
-    component Dot: Rectangle {
-        implicitWidth: 10
-        implicitHeight: 10
-        radius: 5
     }
 
     // A name others chose: always plain text, never markup.
@@ -1259,35 +841,6 @@ ApplicationWindow {
     component Badge: Label {
         font.pixelSize: 11
         opacity: 0.7
-    }
-
-    /// An icon of icons/ by its name, in the colour of the text beside it.
-    /// A rounded backing on the start, its content one column inside.
-    component StartCard: Rectangle {
-        default property alias content: cardColumn.data
-        property alias spacing: cardColumn.spacing
-        property real padding: 16
-
-        Layout.fillWidth: true
-        implicitHeight: cardColumn.implicitHeight + 2 * padding
-        radius: 12
-        color: Qt.rgba(Material.foreground.r, Material.foreground.g, Material.foreground.b, 0.05)
-
-        ColumnLayout {
-            id: cardColumn
-            anchors.fill: parent
-            anchors.margins: parent.padding
-            spacing: 8
-        }
-    }
-
-    component Glyph: IconImage {
-        /// Its name in icons/ (IconImage's own name is a theme's).
-        property string glyph
-        source: glyph.length > 0 ? "icons/" + glyph + ".svg" : ""
-        sourceSize: Qt.size(16, 16)
-        color: Material.foreground
-        opacity: 0.8
     }
 
     /// A button of the call's: round, its icon alone, its name (or `tip`) on
@@ -1335,7 +888,7 @@ ApplicationWindow {
                 color: "white"
             }
         }
-        Dot {
+        DesktopStatusDot {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 3
@@ -1369,7 +922,7 @@ ApplicationWindow {
         ToolTip.delay: 300
         onClicked: appMenu.popup(startMenuButton, 0, startMenuButton.height)
 
-        Dot {
+        DesktopStatusDot {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 6
@@ -1396,7 +949,7 @@ ApplicationWindow {
         ToolTip.delay: 300
         onClicked: friendsDrawer.open()
 
-        Dot {
+        DesktopStatusDot {
             anchors.right: parent.right
             anchors.top: parent.top
             anchors.margins: 6
@@ -1428,328 +981,24 @@ ApplicationWindow {
         }
     }
 
-    // Scrolled where the window is too low for it all (a phone on its side);
-    // in the middle of what the friends leave where it is not.
-    Flickable {
-        id: startScroll
+    DesktopStartPage {
+        id: startPage
         anchors.fill: parent
         anchors.rightMargin: friendsPane.visible ? friendsPane.width : 0
-        contentHeight: Math.max(height, startColumn.implicitHeight + 32)
-        boundsBehavior: Flickable.StopAtBounds
         visible: call.state === CallController.Idle
-        ScrollBar.vertical: ScrollBar {}
-        // Back from a room, the start as it first is.
-        onVisibleChanged: if (!visible) startColumn.linkOpen = false
-
-        ColumnLayout {
-            id: startColumn
-            /// The field for a room's link shown, under the two ways in.
-            property bool linkOpen: false
-            /// The name being changed: its field in place of it.
-            property bool nameOpen: false
-            /// Its field shown: while it changes, while it has the focus, and
-            /// while there is no name.
-            readonly property bool nameShown: nameOpen || nameField.activeFocus
-                                              || people.name.length === 0
-
-            x: (startScroll.width - width) / 2
-            y: Math.max(16, (startScroll.height - implicitHeight) / 2)
-            width: Math.min(startScroll.width - 32, 420)
-            spacing: 16
-
-            // As large as the rest leaves room for; none where that is less
-            // than its least (a phone on its side).
-            RatLogo {
-                /// The height the rest leaves it: the title over it a little.
-                readonly property real room: startScroll.height - 32 - startTitle.implicitHeight
-                                             - startRest.implicitHeight - 2 * startColumn.spacing + 8
-
-                Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(startColumn.width, 440,
-                                                room * implicitWidth / implicitHeight)
-                Layout.preferredHeight: Layout.preferredWidth * implicitHeight / implicitWidth
-                visible: room >= 140 * implicitHeight / implicitWidth
-                running: visible && startScroll.visible && root.visibility !== Window.Minimized
-                         && root.visibility !== Window.Hidden
-            }
-
-            // The name and which ratcast this is, the About dialog a click away.
-            ColumnLayout {
-                id: startTitle
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: -8
-                spacing: 0
-
-                Label {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "Bazaar Spectate"
-                    font.pixelSize: 32
-                    font.bold: true
-                }
-                Label {
-                    Layout.alignment: Qt.AlignHCenter
-                    text: "v" + root.ratcastVersion + "  ·  librats " + root.libratsVersion
-                    font.pixelSize: 12
-                    opacity: versionHover.hovered ? 0.9 : 0.5
-
-                    HoverHandler {
-                        id: versionHover
-                        cursorShape: Qt.PointingHandCursor
-                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                    }
-                    TapHandler {
-                        onTapped: aboutDialog.open()
-                    }
-                    ToolTip.visible: versionHover.hovered
-                    ToolTip.text: qsTr("About ratcast")
-                    ToolTip.delay: 300
-                }
-            }
-
-            ColumnLayout {
-                id: startRest
-                Layout.fillWidth: true
-                spacing: 16
-
-                // A new version on its way or in place, only while there is
-                // one: checking and updating by itself are the About dialog's.
-                StartCard {
-                    visible: startUpdate.news
-
-                    UpdatePanel {
-                        id: startUpdate
-                        Layout.fillWidth: true
-                        updater: updater
-                        controls: false
-                    }
-                }
-
-                // Who this is, and the two ways into a room.
-                StartCard {
-                    spacing: 12
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        visible: !startColumn.nameShown
-
-                        Avatar {
-                            name: people.name
-                            tag: people.tag
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-
-                            Label {
-                                Layout.fillWidth: true
-                                text: people.name
-                                textFormat: Text.PlainText
-                                elide: Text.ElideRight
-                                font.pixelSize: 16
-                            }
-                            Label {
-                                Layout.fillWidth: true
-                                text: qsTr("Your name, as the others see it")
-                                elide: Text.ElideRight
-                                font.pixelSize: 11
-                                opacity: 0.6
-                            }
-                        }
-                        ToolButton {
-                            display: AbstractButton.IconOnly
-                            icon.source: "icons/pencil.svg"
-                            onClicked: {
-                                startColumn.nameOpen = true
-                                nameField.forceActiveFocus()
-                                nameField.selectAll()
-                            }
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Change your name")
-                            ToolTip.delay: 300
-                        }
-                    }
-                    // In its place while it changes, and while there is none.
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: startColumn.nameShown
-
-                        TextField {
-                            id: nameField
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("Your name, as the others see it")
-                            text: people.name
-                            maximumLength: 32
-                            onTextEdited: people.name = text
-                            onEditingFinished: startColumn.nameOpen = false
-                            Keys.onEscapePressed: startColumn.forceActiveFocus()
-                        }
-                        ToolButton {
-                            display: AbstractButton.IconOnly
-                            icon.source: "icons/check.svg"
-                            highlighted: true
-                            visible: people.name.length > 0
-                            onClicked: startColumn.forceActiveFocus()
-                        }
-                    }
-
-                    Rectangle {
-                        Layout.fillWidth: true
-                        implicitHeight: 1
-                        color: Material.foreground
-                        opacity: 0.08
-                    }
-
-                    // Side by side where both fit whole; narrower, one under another.
-                    GridLayout {
-                        Layout.fillWidth: true
-                        columns: width >= 2 * Math.max(makeRoom.implicitWidth, joinByLink.implicitWidth)
-                                 + columnSpacing ? 2 : 1
-                        columnSpacing: 8
-                        rowSpacing: 0
-
-                        Button {
-                            id: makeRoom
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1  // columns alike
-                            text: qsTr("Make a room")
-                            icon.source: "icons/plus.svg"
-                            highlighted: true
-                            onClicked: root.openNumberedRoom("")
-                        }
-                        Button {
-                            id: joinByLink
-                            Layout.fillWidth: true
-                            Layout.preferredWidth: 1
-                            text: qsTr("Join by room code")
-                            icon.source: "icons/log-in.svg"
-                            checkable: true
-                            checked: startColumn.linkOpen
-                            onClicked: {
-                                startColumn.linkOpen = !startColumn.linkOpen
-                                if (startColumn.linkOpen)
-                                    linkField.forceActiveFocus()
-                            }
-                        }
-                    }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        visible: startColumn.linkOpen
-
-                        TextField {
-                            id: linkField
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("Room code")
-                            onAccepted: if (text.trim().length > 0) root.openNumberedRoom(text.trim())
-                            Keys.onEscapePressed: startColumn.linkOpen = false
-                        }
-                        ToolButton {
-                            display: AbstractButton.IconOnly
-                            icon.source: "icons/log-in.svg"
-                            highlighted: true
-                            enabled: linkField.text.trim().length > 0
-                            onClicked: root.openNumberedRoom(linkField.text.trim())
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Join")
-                            ToolTip.delay: 300
-                        }
-                        ToolButton {
-                            display: AbstractButton.IconOnly
-                            icon.source: "icons/x.svg"
-                            onClicked: startColumn.linkOpen = false
-                            ToolTip.visible: hovered
-                            ToolTip.text: qsTr("Cancel")
-                            ToolTip.delay: 300
-                        }
-                    }
-
-                    Label {
-                        Layout.fillWidth: true
-                        horizontalAlignment: Text.AlignHCenter
-                        wrapMode: Text.Wrap
-                        text: root.roomError || call.notice
-                        color: Material.color(Material.Orange)
-                        visible: text.length > 0
-                    }
-                }
-
-                // The rooms last left, a way back without their link: whoever
-                // is still there is met again.
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 6
-                    visible: call.recentRooms.length > 0
-
-                    Label {
-                        Layout.leftMargin: 4
-                        text: qsTr("Recent rooms")
-                        font.pixelSize: 12
-                        opacity: 0.6
-                    }
-                    StartCard {
-                        padding: 4
-                        spacing: 0
-
-                        Repeater {
-                            model: call.recentRooms
-
-                            ItemDelegate {
-                                id: recent
-                                required property var modelData
-                                Layout.fillWidth: true
-                                leftPadding: 12
-                                rightPadding: 4
-                                topPadding: 4
-                                bottomPadding: 4
-                                onClicked: root.openLink(modelData.link)
-
-                                contentItem: RowLayout {
-                                    spacing: 12
-
-                                    Glyph {
-                                        glyph: "history"
-                                    }
-                                    ColumnLayout {
-                                        Layout.fillWidth: true
-                                        spacing: 0
-
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: root.recentNames(recent.modelData.names)
-                                            textFormat: Text.PlainText
-                                            elide: Text.ElideRight
-                                        }
-                                        Label {
-                                            Layout.fillWidth: true
-                                            text: root.leftWhen(recent.modelData.left)
-                                            elide: Text.ElideRight
-                                            font.pixelSize: 11
-                                            opacity: 0.6
-                                        }
-                                    }
-                                    ToolButton {
-                                        display: AbstractButton.IconOnly
-                                        icon.source: "icons/log-in.svg"
-                                        highlighted: true
-                                        onClicked: root.openLink(recent.modelData.link)
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: qsTr("Join")
-                                    }
-                                    ToolButton {
-                                        display: AbstractButton.IconOnly
-                                        icon.source: "icons/x.svg"
-                                        onClicked: call.forgetRoom(recent.modelData.link)
-                                        ToolTip.visible: hovered
-                                        ToolTip.text: qsTr("Forget")
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        profileName: people.name
+        profileTag: people.tag
+        roomNotice: root.roomError || call.notice
+        recentRooms: call.recentRooms
+        ratcastVersion: root.ratcastVersion
+        libratsVersion: root.libratsVersion
+        animateLogo: root.visibility !== Window.Minimized && root.visibility !== Window.Hidden
+        updateSource: updater
+        onNameEdited: name => people.name = name
+        onRoomCodeRequested: code => root.openNumberedRoom(code)
+        onRecentRoomRequested: link => root.openLink(link)
+        onForgetRoomRequested: link => call.forgetRoom(link)
+        onAboutRequested: aboutDialog.open()
     }
 
     // ── Joining ─────────────────────────────────────────────────────────────
@@ -1992,11 +1241,11 @@ ApplicationWindow {
                         Layout.fillWidth: true
                         text: qsTr("%1 (you)").arg(root.memberName(call.name, ""))
                     }
-                    Glyph {
+                    DesktopGlyph {
                         glyph: "screen-share"
                         visible: call.sharing
                     }
-                    Glyph {
+                    DesktopGlyph {
                         glyph: call.deafened ? "headphone-off" : "mic-off"
                         visible: call.deafened || call.muted
                     }
@@ -2077,7 +1326,7 @@ ApplicationWindow {
                                 opacity: 0.45
                                 visible: text.length > 0
                             }
-                            Glyph {
+                            DesktopGlyph {
                                 glyph: "user"
                                 visible: member.isFriend
                             }
@@ -2091,7 +1340,7 @@ ApplicationWindow {
                                 text: member.reconnecting ? qsTr("reconnecting…") : ""
                                 color: Material.color(Material.Orange)
                             }
-                            Glyph {
+                            DesktopGlyph {
                                 glyph: member.deafened ? "headphone-off" : "mic-off"
                                 visible: !member.reconnecting && (member.deafened || member.muted)
                             }
@@ -2431,7 +1680,7 @@ ApplicationWindow {
                 color: maximizeHover.hovered ? "#cc000000" : "#99000000"
                 visible: tile.showing && (tileHover.hovered || root.mobile)
 
-                Glyph {
+                DesktopGlyph {
                     anchors.centerIn: parent
                     glyph: "maximize"
                     color: "white"
@@ -2760,99 +2009,18 @@ ApplicationWindow {
 
     // How the call goes: a section a part, each with its quality and what was
     // measured.
-    Rectangle {
+    DesktopQualityPane {
         id: stats
-
-        property bool shown: false
-
         anchors.left: root.compact ? parent.left : stage.left
         anchors.top: root.compact ? parent.top : stage.top
         anchors.margins: 8
         width: root.compact ? parent.width - 16 : Math.min(420, stage.width - 16)
-        height: Math.min(statsColumn.implicitHeight + 24,
-                         (root.compact ? controls.y : stage.height) - 16)
+        height: Math.min(implicitHeight, (root.compact ? controls.y : stage.height) - 16)
         visible: root.inRoom && shown
-        color: "#e6111214"
-        radius: 6
-        border.color: "#4e5058"
-
-        ScrollView {
-            anchors.fill: parent
-            anchors.margins: 12
-            contentWidth: availableWidth
-            clip: true
-
-            ColumnLayout {
-                id: statsColumn
-                width: parent.width
-                spacing: 10
-
-                Label {
-                    text: qsTr("Measuring…")
-                    opacity: 0.7
-                    visible: call.stats.length === 0
-                }
-
-                Repeater {
-                    model: call.stats
-
-                    ColumnLayout {
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: 2
-
-                        RowLayout {
-                            spacing: 6
-                            Dot {
-                                color: root.qualityColor(modelData.quality)
-                            }
-                            Label {
-                                text: modelData.title
-                                font.bold: true
-                            }
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            text: modelData.reason
-                            wrapMode: Text.Wrap
-                            color: root.qualityColor(modelData.quality)
-                            visible: text.length > 0
-                        }
-                        Repeater {
-                            model: modelData.rows
-
-                            RowLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                spacing: 12
-
-                                Label {
-                                    Layout.preferredWidth: 140
-                                    text: modelData.label
-                                    opacity: 0.7
-                                    font.pixelSize: 12
-                                }
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: modelData.value
-                                    font.family: "monospace"
-                                    font.pixelSize: 12
-                                    wrapMode: Text.Wrap
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Button {
-                    text: qsTr("Open log folder")
-                    icon.source: "icons/folder-open.svg"
-                    flat: true
-                    visible: !root.mobile
-                    onClicked: Qt.openUrlExternally(root.dataFolder)
-                }
-            }
-        }
+        readings: call.stats
+        showLogFolder: !root.mobile
+        qualityColor: quality => root.qualityColor(quality)
+        onLogFolderRequested: Qt.openUrlExternally(root.dataFolder)
     }
 
     DesktopChatPane {
@@ -3316,7 +2484,7 @@ ApplicationWindow {
                     alarm: call.deafened
                     onClicked: call.deafened = !call.deafened
                 }
-                Dot {
+                DesktopStatusDot {
                     Layout.leftMargin: 4
                     Layout.rightMargin: 4
                     color: root.qualityColor(call.quality)

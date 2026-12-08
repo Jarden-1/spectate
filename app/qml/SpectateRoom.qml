@@ -8,7 +8,6 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Ratcast.Call
-import Ratcast.Video
 import "SpectateCardSnapshot.js" as CardSnapshot
 
 ApplicationWindow {
@@ -49,7 +48,6 @@ ApplicationWindow {
     readonly property list<int> enchantKeyCodes: preferences.enchantShortcut.split("+").map(Number)
     property bool inspectEnchants: false
     property rect captureClient: Qt.rect(0, 0, 1, 1)
-    property bool standalonePictureReady: false
     property bool motionEnabled: true
     property bool gameFocused: false
     property bool toolbarPointerInside: false
@@ -137,7 +135,6 @@ ApplicationWindow {
     property string watchedPeer: ""
     readonly property bool joined: call.state === CallController.InRoom
     readonly property bool watching: joined && !hosting
-    readonly property bool videoFrameAvailable: picture.pictureSize.width > 0
     readonly property bool viewerVisible: watching && viewerAvailable && gameFocused &&
         (!practiceMode || practiceShown)
     readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
@@ -150,13 +147,6 @@ ApplicationWindow {
     readonly property bool toolbarEngaged: toolbarPointerInside || (toolbarKeyboard && active)
     readonly property bool toolbarShouldCollapse: roomControlsVisible && !collapsed && !settingsOpen &&
         !membersVisible && !toolbarEngaged
-    property int fps: 0
-    property real lastFrames: 0
-    property real lastSample: 0
-    property real lastFrame: 0
-    property bool hasPicture: false
-    property bool stalled: false
-    property int fpsSamples: 0
 
     width: panelWidth
     height: panelHeight
@@ -222,7 +212,7 @@ ApplicationWindow {
 
     function viewFrame() {
         if (hosting) return call.annotationClock()
-        return standalonePictureReady ? picture.submittedCaptureMs() : 0
+        return viewerSurface.frameTime()
     }
 
     function toggleLaser() {
@@ -834,8 +824,8 @@ ApplicationWindow {
                 practiceShown: root.practiceMode && root.practiceShown, practiceSlot: root.practiceSlot,
                 inspectionCards: roomMarks.cardSnapshots.length
                     ? roomMarks.cardSnapshots[roomMarks.cardSnapshots.length - 1].items.length : 0,
-                inspectionVisible: root.watching && !!pictureMarks.inspectedCard,
-                inspectionEnchantRows: pictureMarks.inspectedCard?.enchantments?.length || 0,
+                inspectionVisible: root.watching && viewerSurface.inspectionVisible,
+                inspectionEnchantRows: viewerSurface.inspectionEnchantRows,
                 inspectEnchants: root.inspectEnchants,
                 annotationShown: roomMarks.shown,
                 viewerVisible: root.viewerVisible,
@@ -845,7 +835,7 @@ ApplicationWindow {
                 textClarity: preferences.textClarity,
                 cameraPreviewReady: speakerDock.localFrameAvailable,
                 remoteCameraReady: speakerDock.remoteFrameAvailable,
-                laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : pictureMarks.hasLocalTrail,
+                laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : viewerSurface.laserTrailVisible,
                 companionPid: root.companionPid,
                 members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
                 chatReply: root.chatReply, chatSent: root.chatSent,
@@ -1197,50 +1187,11 @@ ApplicationWindow {
             root.status = "暂时连不上房主，请确认房主仍在线"
         }
     }
-    Timer {
-        running: root.watching
-        interval: 1000
-        repeat: true
-        onRunningChanged: {
-            root.lastFrames = picture.submittedFrames()
-            root.lastSample = Date.now()
-            root.lastFrame = 0
-            root.hasPicture = false
-            root.standalonePictureReady = false
-            root.stalled = false
-            root.fps = 0
-            root.fpsSamples = 0
-        }
-        onTriggered: {
-            const now = Date.now()
-            const frames = picture.submittedFrames()
-            const count = frames - root.lastFrames
-            if (count > 0) {
-                root.hasPicture = true
-                root.lastFrame = now
-            }
-            root.fps = Math.round(1000 * count / Math.max(1, now - root.lastSample))
-            if (!root.viewerVisible) root.lastFrame = now
-            root.stalled = root.viewerVisible && root.hasPicture && now - root.lastFrame > 2000
-            root.standalonePictureReady = root.hasPicture && !root.stalled && root.videoFrameAvailable
-            root.lastFrames = frames
-            root.lastSample = now
-            if (++root.fpsSamples % 5 === 0)
-                console.info("Spectate game-video submission FPS", root.fps,
-                             picture.pictureSize.width, picture.pictureSize.height,
-                             root.viewerVisible ? "visible" : "hidden")
-            if (root.hasPicture && !root.videoFrameAvailable && root.joined)
-                root.status = "等待房主画面…"
-            else if (root.videoFrameAvailable)
-                root.status = ""
-        }
-    }
-
     CallController {
         id: call
         gameCompanion: true
         muted: true
-        video: picture
+        video: viewerSurface.video
         preview: camera && root.joined && root.speakerAvailable ? speakerDock.preview : null
         onCameraChanged: speakerDock.cameraChanged(camera)
         onStateChanged: {
@@ -1752,68 +1703,27 @@ ApplicationWindow {
         }
     }
 
-    Window {
+    SpectateViewerWindow {
         id: viewerSurface
-        objectName: "spectateViewerSurface"
-        title: "观战画面"
-        flags: Qt.Window | Qt.FramelessWindowHint
-        color: "#120c09"
         visible: root.viewerVisible
-        onClosing: event => {
-            if (!root.watching || root.quitting || root.gameShutdown || root.practiceExiting)
-                return
-            event.accepted = false
+        watching: root.watching
+        routeCloseToRoom: root.watching && !root.quitting && !root.gameShutdown && !root.practiceExiting
+        marks: roomMarks
+        drawing: root.laserActive
+        inspectCards: preferences.inspectCards
+        inspectEnchants: root.inspectEnchants
+        enchantShortcutLabel: Array.from(root.enchantKeyCodes).map(root.laserKeyName).join(" + ")
+        cardArt: root.cardArt
+        upscaleClarity: preferences.textClarity
+        showFps: preferences.showFps
+        onLeaveRequested: {
             if (root.practiceMode) root.returnFromPractice()
             else call.leave()
         }
-
-        VideoView {
-            id: picture
-            anchors.fill: parent
-            upscaleClarity: preferences.textClarity
-        }
-        HoverHandler {
-            id: pictureHover
-            enabled: root.viewerVisible && !root.laserActive
-            cursorShape: Qt.ArrowCursor
-        }
-        SpectateMarkLayer {
-            id: pictureMarks
-            anchors.fill: parent
-            cardArt: root.cardArt
-            onRequestBoardArt: ids => { if (gameArtChannel) gameArtChannel.requestPortraits(ids) }
-            marks: roomMarks
-            frameNow: root.viewFrame
-            drawing: root.laserActive
-            canInspect: preferences.inspectCards && pictureHover.hovered && root.viewerVisible &&
-                !pictureMarks.monsterBoardOpen
-            canInspectMonster: preferences.inspectCards && root.viewerVisible
-            inspectEnchants: root.inspectEnchants
-            enchantShortcutLabel: Array.from(root.enchantKeyCodes).map(root.laserKeyName).join(" + ")
-            cursor: pictureHover.point.position
-            videoRect: {
-                const size = picture.pictureSize
-                if (size.width <= 0 || size.height <= 0) return Qt.rect(0, 0, 0, 0)
-                const factor = Math.min(width / size.width, height / size.height)
-                const w = size.width * factor, h = size.height * factor
-                return Qt.rect((width - w) / 2, (height - h) / 2, w, h)
-            }
-        }
-        Label {
-            anchors.centerIn: parent
-            visible: !root.videoFrameAvailable
-            text: "等待房主画面…"
-        }
-        Label {
-            visible: preferences.showFps
-            anchors.top: parent.top
-            anchors.right: parent.right
-            anchors.margins: 10
-            padding: 7
-            background: Rectangle { color: "#d9211710"; radius: 4 }
-            text: !root.hasPicture ? "等待画面"
-                : root.stalled ? "画面停滞"
-                : root.fps + " FPS · 提交"
+        onBoardArtRequested: ids => { if (gameArtChannel) gameArtChannel.requestPortraits(ids) }
+        onFrameStatusReported: available => {
+            if (available) root.status = ""
+            else if (root.joined) root.status = "等待房主画面…"
         }
     }
 
@@ -1884,7 +1794,7 @@ ApplicationWindow {
             compactIcon: true
             toolbarAction: true
             selected: call.recording.length > 0
-            enabled: !!call.recording.length || call.sharing || root.videoFrameAvailable
+            enabled: !!call.recording.length || call.sharing || viewerSurface.frameAvailable
             onClicked: call.recording.length ? call.stopRecording()
                 : root.recordGame()
         }

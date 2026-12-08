@@ -169,7 +169,14 @@ qt_add_qml_module(ratcast_app
         qml/ImageViewer.qml
         qml/Main.qml
         qml/DesktopChatPane.qml
+        qml/DesktopGlyph.qml
+        qml/DesktopNotices.qml
+        qml/DesktopQualityPane.qml
+        qml/DesktopScreenChooser.qml
+        qml/DesktopStartPage.qml
+        qml/DesktopStatusDot.qml
         qml/SpectateRoom.qml
+        qml/SpectateViewerWindow.qml
         qml/SpectateSpeakerDock.qml
         qml/SpectateChatWindow.qml
         qml/SpectateQuickChat.qml
