@@ -229,6 +229,8 @@
 | [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 视频坐标上的激光绘制、怪物阵容与悬停说明 |
 | [SpectateMarks.qml](../app/qml/SpectateMarks.qml) | 互动标记请求、长轮询、过期过滤和可见卡快照 |
 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、设置和观众窗口的装配入口 |
+| [SpectateRoomEntry.qml](../app/qml/SpectateRoomEntry.qml) | 昵称、房号、人数上限和创建／加入房间表单 |
+| [SpectateNicknameValidation.qml](../app/qml/SpectateNicknameValidation.qml) | 个人昵称草稿防抖、成员入口优先级及回包校验 |
 | [SpectateAnnotationSurface.qml](../app/qml/SpectateAnnotationSurface.qml) | 房主原生批注窗口与轨迹可见性 |
 | [SpectateRoomActions.qml](../app/qml/SpectateRoomActions.qml) | 游戏内工具栏的通话、共享音频与录制操作 |
 | [SpectateToolbarHint.qml](../app/qml/SpectateToolbarHint.qml) | 工具栏悬停延时与提示窗口 |
@@ -348,6 +350,7 @@
 | [tst_spectate_marks.qml](../app/tests/tst_spectate_marks.qml) | Spectate 激光、查卡、阵容和视频区域的 Qt Quick 回归 |
 | [spectate_game_channel_test.cpp](../app/tests/spectate_game_channel_test.cpp) | 通过实际 Qt IPC 写盘路径复核新版与旧版的状态快照 |
 | [tst_spectate_native_surfaces.qml](../app/tests/tst_spectate_native_surfaces.qml) | 复核工具栏提示延时、复制反馈和房主批注窗显示 |
+| [tst_spectate_room_entry.qml](../app/tests/tst_spectate_room_entry.qml) | 复核入房表单信号、昵称防抖、请求优先级、超时及失效回包 |
 | [CMakeLists.txt](../app/tests/CMakeLists.txt) | 注册 Qt 状态快照写入测试 |
 
 ### `app/update/`
@@ -514,6 +517,8 @@
 | [known_servers.cpp](../client/src/known_servers.cpp) | 已知服务器列表及更新 |
 | [log_file.cpp](../client/src/log_file.cpp) | 本地日志文件读写管理 |
 | [people.cpp](../client/src/people.cpp) | 联系人、设备与在线状态 |
+| [people_groups.cpp](../client/src/people_groups.cpp) | 群组生命周期、群组消息、密钥轮转和群组房间出席 |
+| [people_state.h](../client/src/people_state.h) | 联系人和群组共用的私有状态、锁及锁外回调数据 |
 | [people_protocol.h](../client/src/people_protocol.h) | 联系人协议的消息标记、字段及定宽读写 |
 | [people_protocol.cpp](../client/src/people_protocol.cpp) | 成员链接、证明及会合密钥派生 |
 | [playback_meter.cpp](../client/src/playback_meter.cpp) | 播放吞吐和帧率度量 |
