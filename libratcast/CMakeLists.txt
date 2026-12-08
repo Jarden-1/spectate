@@ -14,6 +14,7 @@ add_library(ratcast
     src/session/media_service.cpp
     src/session/media_session.cpp
     src/session/media_session_chat.cpp
+    src/session/media_session_presence.cpp
     src/session/peer_clock.cpp
     src/session/plain_text.cpp
     src/session/presence.cpp
