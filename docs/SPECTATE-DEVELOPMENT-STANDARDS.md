@@ -71,6 +71,14 @@
 - [external/librats](../external/librats) 是由 [.gitmodules](../.gitmodules) 声明的依赖。更新 gitlink 时在提交说明里写出依赖版本、API 影响、授权及相关构建证据。
 - Windows 游戏内观战从 `game/mod`、`game/bridge` 进入 `app/src/spectate_window.cpp`。Qt 通用应用入口、媒体核心和跨平台打包仍与 ratcast 共用。改共享层时评估普通 ratcast 客户端、Spectate 伴随进程和服务端的已有调用者。
 
+### 浮层组件之间的接口
+
+房间根组件提供通话控制器、成员展示名和各角色的可见条件。通话浮层负责本地预览、远端摄像头、选中状态和切换计时，通过信号请求持久化位置、重新摆放或刷新成员。[通话浮层](../app/qml/SpectateSpeakerDock.qml)
+
+通话和快捷聊天共用拖动手柄，房间工具栏和通话浮层共用图标按钮，工具栏提示由房间负责定位。[拖动手柄](../app/qml/SpectatePanelGrip.qml) · [图标按钮](../app/qml/SpectateRoomIcon.qml)
+
+Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色和原生挂接策略。[Windows 入口](../app/src/spectate_window.cpp)
+
 ### 各层的编码要求
 
 | 层 | 开发要求 | 评审关注 |

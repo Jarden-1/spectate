@@ -59,7 +59,7 @@ flowchart LR
 | R12 | P2 | **房间 HTTP 模块在导入时启动服务，同文件负责路由和内存状态。** 测试需要先设置环境变量、导入服务，再在单个综合用例末尾关服务。租约时间取真实时钟，分开验证状态迁移较难。 [启动与路由](../server/rooms/index.mjs#L111) · [导入即监听](../server/rooms/index.mjs#L174) · [综合测试](../server/rooms/annotations.test.mjs#L5) | 将启动和构造服务分开，为房间存储和时钟提供边界。把满员、修改上限、租约失效、重复加入、踢人和房主关闭拆成清晰用例。 |
 | R13 | P2 | **Spectate 发布版本需要维持多个独立输入。** 下载页写死版本，安装包从 `-TestVersion` 写版本文件，更新清单读取另一个产物。现有仓库脚本可生成清单，官网部署和对公网验证依然要额外串联。 [版本参数](../tools/build-game-mod.ps1#L5) · [清单输入](../tools/publish-test-update.ps1#L8) · [下载页](../website/spectate/index.html#L184) · [Nginx](../server/deploy/spectate-download.nginx#L16) | 发布以一个版本和一次构建为输入，对下载 HTML、ZIP、manifest 和安装哈希做一致性检查，最后更新公开清单。官网继续保留简洁独立页。 |
 | R14 | P2 | **Qt 控制器兼管通用通话与观战专属行为。** `call_controller.cpp` 有 2,274 行，包含媒体控制、UI 模型、录制、观战会话和更新入口。继续把产品策略塞进控制器会扩大改动范围。 [房间接口](../app/call/call_controller.cpp#L429) · [录制入口](../app/call/call_controller.cpp#L1940) | 保持 Qt 消费的公共接口，优先提取观战录制配置和进程声策略，保留 `client` 的轨道与录制管道。避免为拆文件搬动上游媒体时序。 |
-| R15 | P3 | **历史路径仍增加维护面。** `FrameReader.cs` 在跟踪的 C# 文件里只有自身定义；游戏桥还承载当前启动伴随进程的入口，另外有独立 host/viewer 路径。前者是清理候选，后者有独立调用可能。 [旧帧读取类](../game/mod/FrameReader.cs#L9) · [当前启动调用](../game/mod/SpectatePlugin.cs#L120) · [桥接模式](../game/bridge/main.cpp#L80) | 先核对外部脚本和保留的联调模式，再在独立变更里清理无消费者的路径。 |
+| R15 | P3 | **历史路径仍增加维护面。** `FrameReader.cs` 在跟踪的 C# 文件里只有自身定义；游戏桥还承载当前启动伴随进程的入口，另外有独立 host/viewer 路径。前者是清理候选，后者有独立调用可能。 旧帧读取类（已移除） · [当前启动调用](../game/mod/SpectatePlugin.cs#L120) · [桥接模式](../game/bridge/main.cpp#L80) | 先核对外部脚本和保留的联调模式，再在独立变更里清理无消费者的路径。 |
 | R16 | P3 | **历史设计与现行流程混读时容易误导。** 设计稿标题下仍描述独立浮窗原型待验证，录制章写首版优先 MKV。当前项目设置默认 1080p 与 MP4，设计稿与现行配置应有可辨识的更新时间或入口。 [早期设计](SPECTATE-DESIGN.md#L3) · [设置默认值](../app/qml/SpectateRoom.qml#L166) | 为历史设计标注状态和基准，当前打开方式、默认值、测试版发布步骤集中到现行手册与开发规范。原始决策保留历史。 |
 
 ## 值得保留的复用

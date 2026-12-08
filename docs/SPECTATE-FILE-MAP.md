@@ -78,7 +78,6 @@
 | --- | --- |
 | [CMakeLists.txt](../game/bridge/CMakeLists.txt) | 定义 Windows 观战桥接器目标和依赖 |
 | [main.cpp](../game/bridge/main.cpp) | 启动 Qt 伴随客户端，并提供原型 host/viewer 的采集与播放命令 |
-| [shared_frames.h](../game/bridge/shared_frames.h) | Windows 原型共享内存帧的布局与读写相关声明与类型 |
 
 ### `game/installer/`
 
@@ -92,11 +91,11 @@
 
 | 文件 | 职责 |
 | --- | --- |
-| [FrameReader.cs](../game/mod/FrameReader.cs) | 旧共享内存接收帧并上传 Unity 纹理的实现 |
 | [GameMenu.cs](../game/mod/GameMenu.cs) | 接入大巴扎主菜单观战按钮 |
 | [NativeCardArt.cs](../game/mod/NativeCardArt.cs) | 在运行中的游戏导出牌面与原生装饰素材 |
 | [PanelArt.cs](../game/mod/PanelArt.cs) | 为 Unity 回退面板绘制材质、滑块和背景 |
-| [SpectatePlugin.cs](../game/mod/SpectatePlugin.cs) | BepInEx 入口、Unity 回退面板、伴随进程与卡牌快照 |
+| [SpectatePlugin.cs](../game/mod/SpectatePlugin.cs) | BepInEx 生命周期、伴随进程与卡牌快照 |
+| [SpectatePluginGui.cs](../game/mod/SpectatePluginGui.cs) | 同一插件的 Unity 回退界面和样式资源 |
 | [TierTooltipText.cs](../game/mod/TierTooltipText.cs) | 合并不同品质的效果文本并找出真正变化的数值 |
 | [VisibleCards.cs](../game/mod/VisibleCards.cs) | 读取屏幕上物品、技能、事件和怪物的说明、位置与品质 |
 
@@ -134,6 +133,7 @@
 | [CMakeLists.txt](../app/call/CMakeLists.txt) | 定义本模块的 CMake 目标、源文件和依赖关系 |
 | [attachments.cpp](../app/call/attachments.cpp) | Qt 聊天附件的文件或图像处理 |
 | [attachments.h](../app/call/attachments.h) | Qt 聊天附件的文件或图像处理相关声明与类型 |
+| [call_chat.cpp](../app/call/call_chat.cpp) | Qt 通话的聊天和附件操作 |
 | [call_controller.cpp](../app/call/call_controller.cpp) | 把通话、设备、录制、观战与状态暴露给 Qt 界面 |
 | [call_controller.h](../app/call/call_controller.h) | 把通话、设备、录制、观战与状态暴露给 Qt 界面相关声明与类型 |
 | [chat_model.cpp](../app/call/chat_model.cpp) | Qt 聊天消息列表模型 |
@@ -210,7 +210,10 @@
 | [SettingsDialog.qml](../app/qml/SettingsDialog.qml) | 上游通用客户端设置对话框 |
 | [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 视频坐标上的激光绘制、怪物阵容与悬停说明 |
 | [SpectateMarks.qml](../app/qml/SpectateMarks.qml) | 互动标记请求、长轮询、过期过滤和可见卡快照 |
-| [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、通话、设置和播放器的 QML 主入口 |
+| [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、设置和播放器的 QML 主入口 |
+| [SpectateSpeakerDock.qml](../app/qml/SpectateSpeakerDock.qml) | 通话浮层、发言者列表、摄像头显示与选中状态 |
+| [SpectatePanelGrip.qml](../app/qml/SpectatePanelGrip.qml) | 通话和快捷聊天浮层共用的拖动手柄 |
+| [SpectateRoomIcon.qml](../app/qml/SpectateRoomIcon.qml) | 房间工具栏和通话浮层共用的图标按钮 |
 | [UpdatePanel.qml](../app/qml/UpdatePanel.qml) | 上游通用客户端更新提示界面 |
 | [logo.js](../app/qml/logo.js) | 应用标志的路径数据 |
 | [trace_logo.py](../app/qml/trace_logo.py) | 生成标志路径的素材辅助脚本 |
@@ -935,6 +938,7 @@
 | [chat.cpp](../libratcast/src/session/chat.cpp) | 传输会话的聊天消息与事件 |
 | [common_delay.cpp](../libratcast/src/session/common_delay.cpp) | 房间播放的共享延迟估算 |
 | [media_service.cpp](../libratcast/src/session/media_service.cpp) | 创建和管理网络上的媒体会话及转发 |
+| [media_session_chat.cpp](../libratcast/src/session/media_session_chat.cpp) | 媒体会话内的聊天和附件控制消息 |
 | [media_session.cpp](../libratcast/src/session/media_session.cpp) | 媒体会话订阅、传输、码率与拥塞协调 |
 | [peer_clock.cpp](../libratcast/src/session/peer_clock.cpp) | 对端时钟差估计 |
 | [plain_text.cpp](../libratcast/src/session/plain_text.cpp) | 传输文本的规范化辅助 |

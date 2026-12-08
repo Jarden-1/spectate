@@ -4,7 +4,7 @@
 
 | 路径 | 写入端 | 读取端及规则 |
 | --- | --- | --- |
-| `command-*.json` | Unity 先写同目录临时文件，再改名 | Qt 按文件名顺序取每批最多 32 条，单个文件最多 65,536 个 UTF-8 字节。对象包含字符串 `action` 与 `value`。大多数 `value` 是简单参数，`visibleCards` 的 `value` 是内嵌 JSON 字符串。 |
+| `command-*.json` | Unity 先写同目录临时文件，再改名。Qt 的虚拟观众控制也以原子替换发送命令 | Qt 按文件名顺序取每批最多 32 条，单个文件最多 65,536 个 UTF-8 字节。对象包含字符串 `action` 与 `value`。无参数动作使用空字符串，旧虚拟观众命令也可能没有 `value`。大多数 `value` 是简单参数，`visibleCards` 的 `value` 是内嵌 JSON 字符串。 |
 | `state.json` | Qt 原子替换完整对象 | Unity 定时读取。字段包括房间、录制、设备、快捷键和更新状态。保留原字段名和缺省行为，新增字段须可被旧客户端忽略。 |
 | `portraits.json` | Qt 请求最多 21 个去重卡图 ID | Unity 读取。ID 是小写 32 位十六进制字符串。 |
 
