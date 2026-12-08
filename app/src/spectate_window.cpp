@@ -50,12 +50,41 @@ namespace {
 
 struct SpectateOverlay {
     QQuickWindow* window;
-    HWND handle;
+    const char* availability;
+    HWND handle = nullptr;
 };
 
-constexpr size_t kAnnotationOverlay = 6;
+// The toolbar, speaker dock and quick chat have supporting popups of their own.
+constexpr size_t kRoomControlCount = 6;
+constexpr size_t kAnnotationOverlay = kRoomControlCount;
 constexpr size_t kViewerOverlay = 7;
 using SpectateOverlays = std::array<SpectateOverlay, 8>;
+
+class SpectateWindowFocus final : public QObject {
+    Q_OBJECT
+
+public:
+    explicit SpectateWindowFocus(HWND game) : game_(game) {}
+
+    Q_INVOKABLE void activate(QWindow* window) const {
+        if (!window || !window->isVisible()) return;
+        const auto handle = reinterpret_cast<HWND>(window->winId());
+        if (!IsChild(game_, handle)) {
+            window->requestActivate();
+            return;
+        }
+        if (GetForegroundWindow() != game_ && !SetForegroundWindow(game_)) return;
+        SetFocus(handle);
+    }
+
+    void game() const {
+        if (GetForegroundWindow() != game_) SetForegroundWindow(game_);
+        if (GetForegroundWindow() == game_) SetFocus(game_);
+    }
+
+private:
+    HWND game_;
+};
 
 class PracticeViewer final : public QObject {
     Q_OBJECT
@@ -429,6 +458,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
 #endif
     engine.rootContext()->setContextProperty(QStringLiteral("gameArtChannel"), native_art_channel);
     PracticeViewer practice_viewer(game_window, room_api);
+    SpectateWindowFocus window_focus(game);
+    // A virtual viewer watches the game from the same desktop. Its own playback
+    // cannot be put in the window that serves as its source.
+    const bool practice = !practice_room.isEmpty();
+    std::unique_ptr<QWindow> game_parent(practice ? nullptr : QWindow::fromWinId(WId(game)));
+    if (!practice && !game_parent) return EXIT_FAILURE;
     engine.setInitialProperties({
         {QStringLiteral("gameWindow"), game_window},
         {QStringLiteral("embeddedKey"), game_session},
@@ -439,6 +474,7 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         {QStringLiteral("practiceRoom"), practice_room},
         {QStringLiteral("practiceSlot"), practice_slot},
         {QStringLiteral("practiceViewer"), QVariant::fromValue<QObject*>(&practice_viewer)},
+        {QStringLiteral("nativeWindowFocus"), QVariant::fromValue<QObject*>(&window_focus)},
     });
     engine.loadFromModule("Ratcast", "SpectateRoom");
     if (engine.rootObjects().isEmpty()) return EXIT_FAILURE;
@@ -460,34 +496,48 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     }
 #endif
     if (!room) return EXIT_FAILURE;
-    const auto protect = [game, room](QQuickWindow* window,
-                                      const char* property) -> SpectateOverlay {
-        const auto handle = window ? reinterpret_cast<HWND>(window->winId()) : nullptr;
-        bool filtered = false;
-        if (IsWindow(handle)) {
-            SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
-            filtered = SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+    const auto mount = [room, game, practice](SpectateOverlay& surface, QWindow* parent) {
+        const auto window = surface.window;
+        bool available = false;
+        if (window) {
+            if (!practice) {
+                if (parent) window->setParent(parent);
+                // QML otherwise waits for the foreign wrapper's Qt visibility.
+                window->setTransientParent(nullptr);
+            }
+            const auto handle = reinterpret_cast<HWND>(window->winId());
+            if (parent) {
+                available = IsChild(game, handle) != FALSE;
+            } else if (IsWindow(handle) && !IsChild(game, handle)) {
+                SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
+                available = GetWindow(handle, GW_OWNER) == game;
+                if (available && practice)
+                    available = SetWindowDisplayAffinity(handle, WDA_EXCLUDEFROMCAPTURE) != FALSE;
+            }
+            surface.handle = available ? handle : nullptr;
         }
-        room->setProperty(property, filtered);
-        LOG_INFO("app", "game controls capture exclusion " << property << '=' << filtered);
-        return {window, handle};
+        room->setProperty(surface.availability, available);
+        const auto kind = parent ? "game child" : practice ? "excluded practice" : "local room";
+        LOG_INFO("app", kind << " surface " << surface.availability << '=' << available);
     };
     const auto find = [room](const char* name) {
         return room->findChild<QQuickWindow*>(QString::fromLatin1(name));
     };
-    const SpectateOverlays overlays{
-        protect(room, "overlayProtected"),
-        protect(find("spectateSpeakerDock"), "speakerProtected"),
-        protect(find("spectateChat"), "chatProtected"),
-        protect(find("spectateQuickChat"), "quickChatProtected"),
-        protect(find("spectateCopyToast"), "toastProtected"),
-        protect(find("spectateToolbarHint"), "toolbarHintProtected"),
-        protect(find("spectateAnnotation"), "annotationProtected"),
-        protect(find("spectateViewerSurface"), "viewerProtected"),
-    };
-    if (!practice_room.isEmpty() && (!room->property("overlayProtected").toBool() ||
-                                     !room->property("viewerProtected").toBool()))
-        return EXIT_FAILURE;
+    SpectateOverlays overlays{{
+        {room, "overlayAvailable"},
+        {find("spectateSpeakerDock"), "speakerAvailable"},
+        {find("spectateChat"), "chatAvailable"},
+        {find("spectateQuickChat"), "quickChatAvailable"},
+        {find("spectateCopyToast"), "toastAvailable"},
+        {find("spectateToolbarHint"), "toolbarHintAvailable"},
+        {find("spectateAnnotation"), "annotationAvailable"},
+        {find("spectateViewerSurface"), "viewerAvailable"},
+    }};
+    // Keep room controls in desktop recordings and out of captures of the game window.
+    // Set the native window kind once, so room transitions never replace render surfaces.
+    for (size_t index = 0; index < overlays.size(); ++index)
+        mount(overlays[index], index < kRoomControlCount ? nullptr : game_parent.get());
+    if (practice && (!overlays[0].handle || !overlays[kViewerOverlay].handle)) return EXIT_FAILURE;
     SpectatePointer pointer(overlays);
 #ifdef SPECTATE_LOCAL_CARD_ART
     if (!native_art_path.isEmpty()) {
@@ -507,10 +557,10 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     QTimer place_after_resize;
     place_after_resize.setSingleShot(true);
     bool placement_dirty = true;
-    auto synchronize = [room, game, game_pid, overlays, &placement_dirty, &pointer,
-                        &practice_viewer, closing = false, revision = -1, previous_game = RECT{},
-                        previous_capture = RECT{}, topmost = false, capture_revision = 0,
-                        previous_foreground = HWND{},
+    auto synchronize = [room, game, game_pid, overlays, practice, &window_focus, &placement_dirty,
+                        &pointer, &practice_viewer, closing = false, revision = -1,
+                        previous_game = RECT{}, previous_capture = RECT{}, topmost = false,
+                        capture_revision = 0, previous_foreground = HWND{}, previous_focus = HWND{},
                         last_focus = std::chrono::steady_clock::time_point{},
                         previous_cursor = POINT{}, laser_state = false, key_held = false,
                         escape_held = false, pointer_states = std::array<bool, 3>{},
@@ -524,6 +574,7 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
             return;
         }
         const HWND focused = GetForegroundWindow();
+        const HWND keyboard = practice ? focused : GetFocus();
         DWORD focused_pid = 0;
         if (focused) GetWindowThreadProcessId(focused, &focused_pid);
         const bool minimized = IsIconic(game);
@@ -548,14 +599,18 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const bool on_top =
             foreground || (!minimized && !focused && room->property("watching").toBool() &&
                            now - last_focus < std::chrono::milliseconds(180));
-        const bool focus_changed = std::exchange(previous_foreground, focused) != focused;
+        const bool foreground_changed = std::exchange(previous_foreground, focused) != focused;
+        const bool keyboard_changed = std::exchange(previous_focus, keyboard) != keyboard;
+        const bool focus_changed = foreground_changed || keyboard_changed;
         if (focus_changed && foreground) placement_dirty = true;
         if (std::exchange(topmost, on_top) != on_top) {
             room->setProperty("gameFocused", on_top);
-            for (const auto& surface : std::views::reverse(overlays))
-                if (surface.handle)
-                    SetWindowPos(surface.handle, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (practice) {
+                for (const auto& surface : std::views::reverse(overlays))
+                    if (surface.handle)
+                        SetWindowPos(surface.handle, on_top ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0,
+                                     0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         }
         const auto down = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
         const bool binding = foreground && room->property("laserCaptureArmed").toBool();
@@ -573,9 +628,9 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         };
         const bool holding = chord_down(room->property("laserKeyCodes").toList());
         if (std::exchange(key_held, holding) != holding) {
-            if (!holding && focused == overlays[kAnnotationOverlay].handle &&
+            if (!holding && keyboard == overlays[kAnnotationOverlay].handle &&
                 room->property("laserHold").toBool())
-                SetForegroundWindow(game);
+                window_focus.game();
             QMetaObject::invokeMethod(room, holding ? "beginLaserHold" : "endLaserHold");
         }
         const bool inspect = !room->property("laserActive").toBool() &&
@@ -586,8 +641,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         RECT game_rect{};
         POINT cursor{};
         const bool have_cursor = GetCursorPos(&cursor);
-        const auto under_cursor =
-            have_cursor ? GetAncestor(WindowFromPoint(cursor), GA_ROOT) : nullptr;
+        const HWND hit = have_cursor ? WindowFromPoint(cursor) : nullptr;
+        const HWND under_cursor = practice ? GetAncestor(hit, GA_ROOT) : hit;
         if (on_top && under_cursor == game) pointer.observeGameCursor();
         constexpr std::array watched_surfaces{0, 1, 3};
         constexpr std::array pointer_properties{"toolbarPointerInside", "speakerPointerInside",
@@ -648,8 +703,7 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const auto annotation = overlays[kAnnotationOverlay].handle;
         const bool laser = room->property("laserActive").toBool();
         const bool laser_changed = std::exchange(laser_state, laser) != laser;
-        if (annotation && !laser && laser_changed && focused == annotation)
-            SetForegroundWindow(game);
+        if (annotation && !laser && laser_changed && keyboard == annotation) window_focus.game();
         if (annotation && IsWindowVisible(annotation)) {
             const auto style = GetWindowLongPtrW(annotation, GWL_EXSTYLE);
             const auto quiet = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
@@ -660,7 +714,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                     annotation, nullptr, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
-            if (laser && (laser_changed || focused == game)) SetForegroundWindow(annotation);
+            if (laser && (laser_changed || keyboard == game))
+                window_focus.activate(overlays[kAnnotationOverlay].window);
             const bool over_picture = on_top && have_cursor &&
                                       (under_cursor == game || under_cursor == annotation) &&
                                       PtInRect(&captured, cursor);
@@ -686,13 +741,21 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                                  double(game_rect.bottom - game_rect.top) / capture_height));
         revision = next;
         auto visible = visible_layers;
-        for (size_t index = 0; index < visible.size(); ++index)
-            visible[index] = IsWindowVisible(overlays[index].handle);
+        for (size_t index = 0; index < visible.size(); ++index) {
+            const HWND handle = overlays[index].handle;
+            visible[index] = IsWindowVisible(handle);
+            // Qt refreshes the owner from transientParent when showing a top-level window.
+            if (visible[index] && !practice && index < kRoomControlCount &&
+                GetWindow(handle, GW_OWNER) != game)
+                SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
+        }
         const bool layer_visibility_changed = std::exchange(visible_layers, visible) != visible;
-        const auto fit_surface = [](HWND handle, const RECT& target) {
+        const auto fit_surface = [game](HWND handle, const RECT& target) {
             RECT bounds{};
             if (GetWindowRect(handle, &bounds) && EqualRect(&bounds, &target)) return;
-            SetWindowPos(handle, nullptr, target.left, target.top, target.right - target.left,
+            POINT position{target.left, target.top};
+            if (IsChild(game, handle) && !ScreenToClient(game, &position)) return;
+            SetWindowPos(handle, nullptr, position.x, position.y, target.right - target.left,
                          target.bottom - target.top,
                          SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
         };
@@ -702,7 +765,7 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const auto viewer = overlays[kViewerOverlay].handle;
         const bool viewing = visible[kViewerOverlay];
         if (GetMonitorInfoW(MonitorFromWindow(game, MONITOR_DEFAULTTONEAREST), &monitor)) {
-            if (viewing) {
+            if (viewing && practice) {
                 available = monitor.rcMonitor;
             } else {
                 RECT visible_game{};
@@ -727,10 +790,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         // Win32 activation can raise the full-screen viewer without changing visibility.
         // Restore the controls above it whenever focus changes within the overlay.
         if (on_top && (layer_visibility_changed || focus_changed)) {
-            for (size_t index = visible.size(); index-- > 0;)
-                if (visible[index])
-                    SetWindowPos(overlays[index].handle, HWND_TOPMOST, 0, 0, 0, 0,
-                                 SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE);
+            for (size_t index = visible.size(); index-- > 0;) {
+                if (!visible[index]) continue;
+                const bool owned = practice || index < kRoomControlCount;
+                SetWindowPos(overlays[index].handle, owned ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0,
+                             SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE);
+            }
         }
         const auto place = [&](const SpectateOverlay& surface, const auto& anchor) {
             RECT bounds{};
@@ -742,9 +807,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                 std::clamp(x, available.left, std::max(available.left, available.right - width));
             const LONG top = std::clamp(y, available.top,
                                         std::max(available.top, available.bottom - window_height));
-            if (left != bounds.left || top != bounds.top)
-                SetWindowPos(surface.handle, nullptr, left, top, 0, 0,
+            if (left != bounds.left || top != bounds.top) {
+                POINT position{left, top};
+                if (IsChild(game, surface.handle) && !ScreenToClient(game, &position)) return;
+                SetWindowPos(surface.handle, nullptr, position.x, position.y, 0, 0,
                              SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+            }
         };
         const auto center = [&](LONG width, LONG window_height) {
             return POINT{(available.right + available.left - width) / 2,
@@ -806,6 +874,13 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     follow.start(16);
     const int result = QGuiApplication::exec();
     qApp->removeNativeEventFilter(&pointer);
+    if (game_parent) {
+        for (const auto& surface : overlays) {
+            if (!surface.window || surface.window->parent() != game_parent.get()) continue;
+            surface.window->hide();
+            surface.window->setParent(nullptr);
+        }
+    }
     if (embedded) QDir(channel_path).removeRecursively();
     return result;
 }

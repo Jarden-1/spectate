@@ -20,6 +20,8 @@ Qt 通过房间批注接口发送 `{kind:"cards",frame,cards}`。HTTP 请求体�
 
 批注长轮询服务端最多等待 16 秒，客户端 20 秒结束挂起请求。失败后保留原游标，间隔 1 秒重试。切换房间或令牌变化时取消原请求并清空游标，迟到回包由请求身份检查忽略。
 
+Qt 在 `state.json` 中沿用 `settingsProtected` 字段告知 Unity，Qt 设置面板可用。普通观战在设置窗归属游戏窗口时报告可用。虚拟观众保留原有的排除采集检查。
+
 Qt 在 `state.json` 中单独报告 `watching`。只有已进入观众角色时为真，房主等待开始共享时也为假。Unity 使用该字段管理本机游戏静音。旧快照缺少此字段时默认不接管游戏音量。
 
 Qt 通过 `sharingResolution` 和 `shareResolutions` 传递下一次游戏共享的画质与选项。Unity 发送 `sharingResolution` 动作更新选择，Qt 只接受当前选项中的 ID。缺少选项的旧快照不显示该设置。

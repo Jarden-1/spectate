@@ -27,14 +27,14 @@ ApplicationWindow {
     property bool practiceExiting: false
     property int practiceCreated: 0
     property int selectedPractice: 1
-    property bool overlayProtected: false
-    property bool viewerProtected: false
-    property bool speakerProtected: false
-    property bool chatProtected: false
-    property bool quickChatProtected: false
-    property bool toastProtected: false
-    property bool toolbarHintProtected: false
-    property bool annotationProtected: false
+    property bool overlayAvailable: false
+    property bool viewerAvailable: false
+    property bool speakerAvailable: false
+    property bool chatAvailable: false
+    property bool quickChatAvailable: false
+    property bool toastAvailable: false
+    property bool toolbarHintAvailable: false
+    property bool annotationAvailable: false
     property int companionPid: 0
     property bool laserActive: false
     property bool laserHold: false
@@ -138,12 +138,12 @@ ApplicationWindow {
     readonly property bool joined: call.state === CallController.InRoom
     readonly property bool watching: joined && !hosting
     readonly property bool videoFrameAvailable: picture.pictureSize.width > 0
-    readonly property bool viewerVisible: watching && viewerProtected && gameFocused &&
+    readonly property bool viewerVisible: watching && viewerAvailable && gameFocused &&
         (!practiceMode || practiceShown)
     readonly property bool laserAvailable: roomMarks.ready && gameFocused && !settingsOpen &&
-        (!hosting || annotationProtected) &&
+        (!hosting || annotationAvailable) &&
         (hosting ? call.sharing : viewerVisible && viewFrame() > 0)
-    readonly property string roomNotice: (!toastProtected && copied ? "房间号已复制" : "")
+    readonly property string roomNotice: (!toastAvailable && copied ? "房间号已复制" : "")
         || arrivalNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
     readonly property bool roomControlsVisible: hostControlsVisible || viewerVisible
@@ -164,7 +164,7 @@ ApplicationWindow {
         : hosting || watching ? Math.min(compactWidth, gameWidth) : Math.min(420, gameWidth)
     minimumHeight: hosting || watching ? 40 : 44
     flags: Qt.Window | Qt.FramelessWindowHint
-    visible: overlayProtected && gameFocused &&
+    visible: overlayAvailable && gameFocused &&
         (practiceMode ? practiceShown : !embedded || roomControlsVisible || settingsOpen)
     title: "Bazaar Spectate · 观战"
     color: "transparent"
@@ -176,6 +176,12 @@ ApplicationWindow {
 
     readonly property alias callController: call
     readonly property alias spectatePreferences: preferences
+    property var nativeWindowFocus: null
+
+    function focusSurface(surface) {
+        if (nativeWindowFocus) nativeWindowFocus.activate(surface)
+        else surface.requestActivate()
+    }
 
     Settings {
         id: preferences
@@ -309,7 +315,7 @@ ApplicationWindow {
     }
     Timer {
         interval: 120
-        running: root.practiceMode && root.overlayProtected && !root.practiceStarted
+        running: root.practiceMode && root.overlayAvailable && !root.practiceStarted
         onTriggered: {
             root.practiceStarted = true
             if (!preferences.practiceNamed) {
@@ -317,7 +323,7 @@ ApplicationWindow {
                 preferences.practiceNamed = true
             }
             root.raise()
-            root.requestActivate()
+            root.focusSurface(root)
             root.requestRoom(false, root.practiceRoom)
         }
     }
@@ -329,7 +335,7 @@ ApplicationWindow {
         if (!hosting) return
         ++placementRevision
         if (laserActive) Qt.callLater(function() {
-            if (root.laserActive && annotationSurface.visible) annotationSurface.requestActivate()
+            if (root.laserActive && annotationSurface.visible) root.focusSurface(annotationSurface)
         })
     }
     Shortcut {
@@ -358,7 +364,7 @@ ApplicationWindow {
         objectName: "spectateAnnotation"
         flags: Qt.Window | Qt.FramelessWindowHint | Qt.Tool
         color: root.laserActive ? "#01000000" : "transparent"
-        visible: root.hostControlsVisible && root.annotationProtected && !root.settingsOpen &&
+        visible: root.hostControlsVisible && root.annotationAvailable && !root.settingsOpen &&
             (root.laserActive || hostMarks.hasLocalTrail || roomMarks.visibleMarks.length > 0)
         SpectateMarkLayer {
             id: hostMarks
@@ -374,12 +380,12 @@ ApplicationWindow {
     function requestRoom(asHost, requestedCode) {
         if (opening || roomSession.closing || hostReady || call.state !== CallController.Idle)
             return
-        if (!asHost && (!overlayProtected || !viewerProtected)) {
-            status = "无法打开受保护的观战界面"
+        if (!asHost && (!overlayAvailable || !viewerAvailable)) {
+            status = "无法打开游戏内观战界面"
             return
         }
-        if (!overlayProtected) {
-            status = asHost ? "无法隔离房主控件，未开始共享。" : "无法打开游戏内播放器。"
+        if (!overlayAvailable) {
+            status = asHost ? "无法打开游戏内共享控件。" : "无法打开游戏内播放器。"
             return
         }
         const number = (requestedCode || invite.text).trim().toUpperCase()
@@ -540,7 +546,7 @@ ApplicationWindow {
             if (practiceMode) {
                 practiceShown = true
                 raise()
-                requestActivate()
+                root.focusSurface(root)
             }
             break
         case "practiceReturn": if (practiceMode) returnFromPractice(); break
@@ -625,7 +631,7 @@ ApplicationWindow {
         case "update": checkUpdate(true); break
         case "uninstall": startUninstall(); break
         case "applyUpdate":
-            if (embedded && !overlayProtected && offeredVersion && offeredVersion !== stagedVersion &&
+            if (embedded && !overlayAvailable && offeredVersion && offeredVersion !== stagedVersion &&
                     !updateChecking && !updateCheckAt)
                 startOfferedUpdate()
             break
@@ -677,7 +683,7 @@ ApplicationWindow {
         settingsPage = page
         settingsOpen = true
         positionRoom()
-        Qt.callLater(function() { if (root.settingsOpen) root.requestActivate() })
+        Qt.callLater(function() { if (root.settingsOpen) root.focusSurface(root) })
     }
 
     function closeSettingsPage() {
@@ -748,7 +754,7 @@ ApplicationWindow {
         running: root.gameFocused && !root.practiceMode && !root.autoChecked
         onTriggered: {
             root.autoChecked = true
-            if (!root.embedded || root.overlayProtected) root.checkUpdate(false)
+            if (!root.embedded || root.overlayAvailable) root.checkUpdate(false)
         }
     }
 
@@ -771,7 +777,7 @@ ApplicationWindow {
             if (manual || (root.offeredVersion !== preferences.skippedTestVersion &&
                            !root.roomToken && root.settingsPage === "main")) {
                 root.updateMessage = "发现新版本 " + root.offeredVersion
-                if (!root.embedded || root.overlayProtected) {
+                if (!root.embedded || root.overlayAvailable) {
                     stopUpdateReminder.checked = false
                     root.openAuxiliarySettings("update")
                 }
@@ -811,7 +817,7 @@ ApplicationWindow {
             gameChannel.publish(JSON.stringify({
                 status: root.status || call.notice, hosting: root.hosting && call.sharing,
                 hostReady: root.hostReady,
-                settingsOpen: root.settingsOpen, settingsProtected: root.overlayProtected,
+                settingsOpen: root.settingsOpen, settingsProtected: root.overlayAvailable,
                 joining: root.opening || root.hostReady || call.state === CallController.Joining, joined: root.joined,
                 watching: root.watching,
                 name: call.name, roomCode: root.hosting ? "" : root.roomCode,
@@ -847,7 +853,7 @@ ApplicationWindow {
                 recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
                 recordSound: preferences.recordGameSound, recordVoice: preferences.recordRoomVoice,
                 updateMessage: root.updateMessage,
-                updateAvailable: !root.overlayProtected && !!root.offeredVersion && !root.updateChecking &&
+                updateAvailable: !root.overlayAvailable && !!root.offeredVersion && !root.updateChecking &&
                                  !root.updateCheckAt && root.offeredVersion !== root.stagedVersion,
                 copied: root.copied,
                 recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
@@ -886,7 +892,8 @@ ApplicationWindow {
     function positionRoom() {
         if (settingsOpen) {
             panelWidth = Math.min(settingsPage === "main" ? 590 : 408, gameWidth)
-            panelHeight = settingsPage === "main" ? 630 : Math.ceil(updatePanel.implicitHeight) + 76
+            const desiredHeight = settingsPage === "main" ? 630 : Math.ceil(updatePanel.implicitHeight) + 76
+            panelHeight = Math.min(desiredHeight, Math.floor(placementArea.height))
         } else if (hosting || watching) {
             panelWidth = collapsed ? Math.min(gameWidth, compactWidth) : expandedWidth
             panelHeight = collapsed ? 40 : Math.min(placementArea.height,
@@ -900,7 +907,7 @@ ApplicationWindow {
     onChatVisibleChanged: {
         ++placementRevision
         if (chatVisible)
-            Qt.callLater(function() { if (root.chatVisible) chatWindow.requestActivate() })
+            Qt.callLater(function() { if (root.chatVisible) root.focusSurface(chatWindow) })
     }
     onMembersVisibleChanged: positionRoom()
     onSettingsOpenChanged: {
@@ -911,7 +918,7 @@ ApplicationWindow {
     }
     onToolbarShouldCollapseChanged: updateToolbar()
     onQuickPointerInsideChanged: quickChat.scheduleCollapse()
-    onGameWidthChanged: if (hosting || watching) positionRoom()
+    onGameWidthChanged: if (hosting || watching || settingsOpen) positionRoom()
     onPlacementAreaChanged: if (watching || settingsOpen) positionRoom()
     onExpandedWidthChanged: if ((hosting || watching) && !collapsed && !settingsOpen) positionRoom()
     onCollapsedChanged: if (hosting || watching) {
@@ -949,13 +956,13 @@ ApplicationWindow {
     }
 
     function openSharedSettings() {
-        if (embedded && !overlayProtected) return
+        if (embedded && !overlayAvailable) return
         settingsPage = "main"
         call.listDevices()
         devicesListed = true
         settingsPane.resetNickname()
         settingsOpen = true
-        Qt.callLater(function() { if (root.settingsOpen) root.requestActivate() })
+        Qt.callLater(function() { if (root.settingsOpen) root.focusSurface(root) })
     }
 
     function roomDisplayName(peerId, personalName) {
@@ -1059,7 +1066,7 @@ ApplicationWindow {
         if (!roomControlsVisible) return
         toolbarKeyboard = true
         collapsed = false
-        requestActivate()
+        root.focusSurface(root)
         Qt.callLater(function() { shareEnd.forceActiveFocus(Qt.ShortcutFocusReason) })
     }
 
@@ -1067,7 +1074,7 @@ ApplicationWindow {
         if (!speakerDock.visible) return
         if (speakerDock.mode === "tab") speakerDock.mode = "summary"
         speakerDock.keyboardInUse = true
-        speakerDock.requestActivate()
+        root.focusSurface(speakerDock)
         Qt.callLater(function() {
             const control = speakerDock.showingCamera ? cameraMic : dockMic
             control.forceActiveFocus(Qt.ShortcutFocusReason)
@@ -1134,7 +1141,7 @@ ApplicationWindow {
     function openLink(link) {
         showNormal()
         raise()
-        requestActivate()
+        root.focusSurface(root)
         return true
     }
 
@@ -1247,9 +1254,9 @@ ApplicationWindow {
         gameCompanion: true
         muted: true
         video: picture
-        preview: camera && root.joined && root.speakerProtected ? dockSelf : null
+        preview: camera && root.joined && root.speakerAvailable ? dockSelf : null
         onCameraChanged: {
-            if (camera && root.roomControlsVisible && root.speakerProtected) {
+            if (camera && root.roomControlsVisible && root.speakerAvailable) {
                 speakerDock.selfPinned = true
                 speakerDock.mode = "camera"
                 selfPreviewTimer.restart()
@@ -1264,7 +1271,7 @@ ApplicationWindow {
                 root.status = "等待房主画面…"
                 root.collapsed = true
                 root.positionRoom()
-                Qt.callLater(function() { if (root.watching && root.visible) root.requestActivate() })
+                Qt.callLater(function() { if (root.watching && root.visible) root.focusSurface(root) })
             }
             if (state !== CallController.Idle)
                 return
@@ -1742,7 +1749,7 @@ ApplicationWindow {
                 }
                 RoomActions {}
                 RoomIcon {
-                    visible: !root.hosting || root.annotationProtected
+                    visible: !root.hosting || root.annotationAvailable
                     glyph: "laser"
                     text: "激光笔"
                     compactIcon: true
@@ -1768,7 +1775,7 @@ ApplicationWindow {
                     toolbarAction: true
                     showHint: true
                     selected: root.chatVisible
-                    enabled: root.chatProtected
+                    enabled: root.chatAvailable
                     onClicked: root.chatVisible = !root.chatVisible
                 }
                 RoomIcon {
@@ -1861,7 +1868,7 @@ ApplicationWindow {
                                 : memberRow.muted ? " · 已静音" : "")
                     }
                     RoomIcon {
-                        visible: root.speakerProtected && memberRow.camera && memberRow.cameraShown
+                        visible: root.speakerAvailable && memberRow.camera && memberRow.cameraShown
                         compactIcon: true
                         glyph: "video"
                         text: "查看 " + (memberRow.displayName) + " 的摄像头"
@@ -1971,7 +1978,7 @@ ApplicationWindow {
         color: "transparent"
         width: toolbarHintText.implicitWidth
         height: toolbarHintText.implicitHeight
-        visible: root.toolbarHintProtected && root.roomControlsVisible &&
+        visible: root.toolbarHintAvailable && root.roomControlsVisible &&
             !root.settingsOpen && !root.collapsed &&
             root.toolbarEngaged && !!root.hoveredCommand && armedFor === root.hoveredCommand
         property Item armedFor: null
@@ -2058,7 +2065,7 @@ ApplicationWindow {
         id: chatWindow
         objectName: "spectateChat"
         flags: Qt.Tool | Qt.FramelessWindowHint
-        visible: root.roomControlsVisible && root.chatProtected && root.chatVisible
+        visible: root.roomControlsVisible && root.chatAvailable && root.chatVisible
         title: "房间聊天"
         color: "transparent"
         width: Math.min(468, root.screen.width - 36)
@@ -2189,7 +2196,7 @@ ApplicationWindow {
         onDraggingChanged: scheduleCollapse()
         readonly property bool showingMessage: previews.count > 0
         flags: Qt.Tool | Qt.FramelessWindowHint
-        visible: root.roomControlsVisible && root.quickChatProtected
+        visible: root.roomControlsVisible && root.quickChatAvailable
         width: Math.min(root.gameWidth, expanded ? 280 : quickContent.implicitWidth)
         height: quickContent.implicitHeight
         color: "transparent"
@@ -2356,7 +2363,7 @@ ApplicationWindow {
                         onClicked: {
                             quickChat.expanded = !quickChat.expanded
                             if (quickChat.expanded) {
-                                quickChat.requestActivate()
+                                root.focusSurface(quickChat)
                                 Qt.callLater(function() { if (quickChat.expanded) draft.forceActiveFocus() })
                             }
                         }
@@ -2429,7 +2436,7 @@ ApplicationWindow {
         objectName: "spectateCopyToast"
         flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
         property string note: root.copied ? "房间号已复制" : root.roomNotice
-        visible: root.roomControlsVisible && root.toastProtected && (note.length > 0 || toast.opacity > 0)
+        visible: root.roomControlsVisible && root.toastAvailable && (note.length > 0 || toast.opacity > 0)
         width: root.copied ? 154 : Math.min(root.gameWidth, Math.max(154, toastText.implicitWidth + 30))
         onWidthChanged: ++root.placementRevision
         height: 42
@@ -2505,7 +2512,7 @@ ApplicationWindow {
         property var activeNames: call.speaking && !call.muted
             ? ["你"].concat(root.speakerNames) : root.speakerNames
         flags: Qt.Tool | Qt.FramelessWindowHint
-        visible: root.roomControlsVisible && root.speakerProtected
+        visible: root.roomControlsVisible && root.speakerAvailable
         width: mode === "tab" ? 56 : mode === "camera" ? cameraDisplayWidth : Math.min(root.gameWidth, 254)
         height: mode === "tab" ? 40 : (showingCamera ? 42 + Math.round(cameraDisplayWidth * 9 / 16)
             : 42) + (namesExpanded && !showingCamera ? 96 : 0)
@@ -2675,7 +2682,7 @@ ApplicationWindow {
                     anchors.fill: parent
                     visible: !speakerDock.showingSelf
                     property string attachedPeer: ""
-                    readonly property string targetPeer: root.joined && root.speakerProtected ? speakerDock.cameraPeer : ""
+                    readonly property string targetPeer: root.joined && root.speakerAvailable ? speakerDock.cameraPeer : ""
                     onTargetPeerChanged: {
                         if (attachedPeer)
                             call.setCameraView(attachedPeer, null)
