@@ -168,14 +168,26 @@ qt_add_qml_module(ratcast_app
         qml/GroupsPanel.qml
         qml/ImageViewer.qml
         qml/Main.qml
+        qml/DesktopCallButton.qml
+        qml/DesktopCallControls.qml
+        qml/DesktopCallStage.qml
         qml/DesktopChatPane.qml
+        qml/DesktopFittedMenu.qml
+        qml/DesktopFullscreenControls.qml
         qml/DesktopGlyph.qml
         qml/DesktopNotices.qml
+        qml/DesktopPlainLabel.qml
         qml/DesktopQualityPane.qml
+        qml/DesktopRoomSidebar.qml
         qml/DesktopScreenChooser.qml
+        qml/DesktopShareVolume.qml
         qml/DesktopStartPage.qml
         qml/DesktopStatusDot.qml
         qml/SpectateRoom.qml
+        qml/SpectateGameBridge.qml
+        qml/SpectateMemberRoster.qml
+        qml/SpectateRoomLimitPicker.qml
+        qml/SpectateAuxiliarySettings.qml
         qml/SpectateViewerWindow.qml
         qml/SpectateSpeakerDock.qml
         qml/SpectateChatWindow.qml

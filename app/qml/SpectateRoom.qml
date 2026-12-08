@@ -469,7 +469,7 @@ ApplicationWindow {
             if (root.nicknamePending) {
                 root.nicknamePending = false
                 if (valid) {
-                    if (root.editingOwnNickname) call.name = nicknameEditor.draft.trim()
+                    if (root.editingOwnNickname) call.name = updatePanel.nicknameDraft.trim()
                     root.closeSettingsPage()
                 } else if (timedOut) root.nicknameError = "改名超时，请重试"
                 else if (request.status === 404) root.nicknameError = "该成员已离开，或房间服务未更新"
@@ -681,7 +681,7 @@ ApplicationWindow {
     }
 
     function closeSettingsPage() {
-        if (settingsPage === "update" && stopUpdateReminder.checked)
+        if (settingsPage === "update" && updatePanel.skipUpdateReminder)
             preferences.skippedTestVersion = offeredVersion
         if (settingsPage !== "main" && returnToSettings) {
             settingsPage = "main"
@@ -710,8 +710,8 @@ ApplicationWindow {
 
     function startOfferedUpdate() {
         if (uninstallPending) return
-        if (stopUpdateReminder.checked) preferences.skippedTestVersion = offeredVersion
-        stopUpdateReminder.checked = false
+        if (updatePanel.skipUpdateReminder) preferences.skippedTestVersion = offeredVersion
+        updatePanel.skipUpdateReminder = false
         if (settingsPage === "update") {
             settingsPage = "update-progress"
             positionRoom()
@@ -772,7 +772,7 @@ ApplicationWindow {
                            !root.roomToken && root.settingsPage === "main")) {
                 root.updateMessage = "发现新版本 " + root.offeredVersion
                 if (!root.embedded || root.overlayAvailable) {
-                    stopUpdateReminder.checked = false
+                    updatePanel.skipUpdateReminder = false
                     root.openAuxiliarySettings("update")
                 }
             }
@@ -802,59 +802,60 @@ ApplicationWindow {
         }
     }
 
-    Timer {
+    SpectateGameBridge {
         running: root.embedded || root.practiceMode
-        interval: 100
-        repeat: true
-        onTriggered: {
-            for (const request of gameChannel.commands()) root.command(request)
-            gameChannel.publish(JSON.stringify({
-                status: root.status || call.notice, hosting: root.hosting && call.sharing,
-                hostReady: root.hostReady,
-                settingsOpen: root.settingsOpen, settingsProtected: root.overlayAvailable,
-                joining: root.opening || root.hostReady || call.state === CallController.Joining, joined: root.joined,
-                watching: root.watching,
-                name: call.name, roomCode: root.hosting ? "" : root.roomCode,
-                muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
-                roomVoiceVolume: call.roomVoiceVolume,
-                roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
-                laserAvailable: root.laserAvailable, laserActive: root.laserActive,
-                laserKeys: Array.from(root.laserKeyCodes),
-                laserKey: Array.from(root.laserKeyCodes).map(root.laserKeyName).join(" + "),
-                practiceShown: root.practiceMode && root.practiceShown, practiceSlot: root.practiceSlot,
-                inspectionCards: roomMarks.cardSnapshots.length
-                    ? roomMarks.cardSnapshots[roomMarks.cardSnapshots.length - 1].items.length : 0,
-                inspectionVisible: root.watching && viewerSurface.inspectionVisible,
-                inspectionEnchantRows: viewerSurface.inspectionEnchantRows,
-                inspectEnchants: root.inspectEnchants,
-                annotationShown: roomMarks.shown,
-                viewerVisible: root.viewerVisible,
-                viewerWidth: viewerSurface.visible ? viewerSurface.width : 0,
-                viewerHeight: viewerSurface.visible ? viewerSurface.height : 0,
-                membersVisible: membersPanel.visible,
-                textClarity: preferences.textClarity,
-                cameraPreviewReady: speakerDock.localFrameAvailable,
-                remoteCameraReady: speakerDock.remoteFrameAvailable,
-                laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : viewerSurface.laserTrailVisible,
-                companionPid: root.companionPid,
-                members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
-                chatReply: root.chatReply, chatSent: root.chatSent,
-                mics: call.microphoneDevices, speakers: call.speakerDevices, cameras: call.cameraDevices,
-                devicesListed: root.devicesListed,
-                deviceFailures: call.deviceFailures,
-                micId: call.microphoneDevice, speakerId: call.speakerDevice, cameraId: call.cameraDevice,
-                mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
-                recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
-                recordSound: preferences.recordGameSound, recordVoice: preferences.recordRoomVoice,
-                updateMessage: root.updateMessage,
-                updateAvailable: !root.overlayAvailable && !!root.offeredVersion && !root.updateChecking &&
-                                 !root.updateCheckAt && root.offeredVersion !== root.stagedVersion,
-                copied: root.copied,
-                recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
-                recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
-                sharingResolution: preferences.sharingResolution, shareResolutions: root.shareResolutions,
-                maxGameVolume: root.maxGameVolume, version: root.testVersion
-            }))
+        channel: gameChannel
+        snapshot: root.gameSnapshot
+        onCommandReceived: request => root.command(request)
+    }
+
+    function gameSnapshot() {
+        return {
+            status: root.status || call.notice, hosting: root.hosting && call.sharing,
+            hostReady: root.hostReady,
+            settingsOpen: root.settingsOpen, settingsProtected: root.overlayAvailable,
+            joining: root.opening || root.hostReady || call.state === CallController.Joining, joined: root.joined,
+            watching: root.watching,
+            name: call.name, roomCode: root.hosting ? "" : root.roomCode,
+            muted: call.muted, microphoneLevel: call.microphoneLevel, camera: call.camera, volume: call.shareVolume,
+            roomVoiceVolume: call.roomVoiceVolume,
+            roomCount: root.roomCount, roomLimit: root.roomToken ? root.roomLimit : preferences.roomLimit,
+            laserAvailable: root.laserAvailable, laserActive: root.laserActive,
+            laserKeys: Array.from(root.laserKeyCodes),
+            laserKey: Array.from(root.laserKeyCodes).map(root.laserKeyName).join(" + "),
+            practiceShown: root.practiceMode && root.practiceShown, practiceSlot: root.practiceSlot,
+            inspectionCards: roomMarks.cardSnapshots.length
+                ? roomMarks.cardSnapshots[roomMarks.cardSnapshots.length - 1].items.length : 0,
+            inspectionVisible: root.watching && viewerSurface.inspectionVisible,
+            inspectionEnchantRows: viewerSurface.inspectionEnchantRows,
+            inspectEnchants: root.inspectEnchants,
+            annotationShown: roomMarks.shown,
+            viewerVisible: root.viewerVisible,
+            viewerWidth: viewerSurface.visible ? viewerSurface.width : 0,
+            viewerHeight: viewerSurface.visible ? viewerSurface.height : 0,
+            membersVisible: membersPanel.visible,
+            textClarity: preferences.textClarity,
+            cameraPreviewReady: speakerDock.localFrameAvailable,
+            remoteCameraReady: speakerDock.remoteFrameAvailable,
+            laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : viewerSurface.laserTrailVisible,
+            companionPid: root.companionPid,
+            members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
+            chatReply: root.chatReply, chatSent: root.chatSent,
+            mics: call.microphoneDevices, speakers: call.speakerDevices, cameras: call.cameraDevices,
+            devicesListed: root.devicesListed,
+            deviceFailures: call.deviceFailures,
+            micId: call.microphoneDevice, speakerId: call.speakerDevice, cameraId: call.cameraDevice,
+            mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
+            recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
+            recordSound: preferences.recordGameSound, recordVoice: preferences.recordRoomVoice,
+            updateMessage: root.updateMessage,
+            updateAvailable: !root.overlayAvailable && !!root.offeredVersion && !root.updateChecking &&
+                             !root.updateCheckAt && root.offeredVersion !== root.stagedVersion,
+            copied: root.copied,
+            recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
+            recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
+            sharingResolution: preferences.sharingResolution, shareResolutions: root.shareResolutions,
+            maxGameVolume: root.maxGameVolume, version: root.testVersion
         }
     }
 
@@ -967,11 +968,11 @@ ApplicationWindow {
         nicknamePeer = peerId
         editingOwnNickname = own
         nicknameError = ""
-        nicknameEditor.draft = name
+        updatePanel.nicknameDraft = name
         openAuxiliarySettings("nickname")
         Qt.callLater(function() {
             if (root.settingsPage !== "nickname" || !root.settingsOpen) return
-            nicknameEditor.focusDraft()
+            updatePanel.focusNickname()
         })
     }
 
@@ -1301,53 +1302,6 @@ ApplicationWindow {
 
     component SpectateButton: SpectateActionButton { motionEnabled: root.motionEnabled }
 
-    component RosterIdentity: RowLayout {
-        id: identity
-        required property string nickname
-        required property string detail
-        property bool speaking: false
-        spacing: 9
-
-        Rectangle {
-            Layout.preferredWidth: 30
-            Layout.preferredHeight: 30
-            radius: 7
-            color: identity.speaking ? "#5c4229" : "#422f23"
-            border.color: identity.speaking ? root.gameGold : "#806148"
-            Label {
-                anchors.centerIn: parent
-                text: identity.nickname.trim().slice(0, 1).toUpperCase()
-                color: root.settingsInk
-                font.bold: true
-                Accessible.ignored: true
-            }
-        }
-        ColumnLayout {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            spacing: 1
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: identity.nickname
-                textFormat: Text.PlainText
-                color: root.settingsInk
-                font.bold: true
-                ToolTip.visible: truncated && nameHover.hovered
-                ToolTip.text: text
-                ToolTip.delay: 500
-                HoverHandler { id: nameHover }
-            }
-            Label {
-                Layout.fillWidth: true
-                elide: Text.ElideRight
-                text: identity.detail
-                color: identity.speaking ? root.gameGold : "#d4b696"
-                font.pixelSize: 12
-            }
-        }
-    }
-
     component RoomIcon: SpectateRoomIcon {
         id: shortcut
         motionEnabled: root.motionEnabled
@@ -1492,7 +1446,17 @@ ApplicationWindow {
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 Layout.topMargin: 8
-                RoomLimitPicker { live: false }
+                SpectateRoomLimitPicker {
+                    live: false
+                    roomCount: root.roomCount
+                    roomLimit: root.roomLimit
+                    selectedLimit: preferences.roomLimit
+                    canChange: !root.opening && !roomSession.changing
+                    motionEnabled: root.motionEnabled
+                    settingsInk: root.settingsInk
+                    gameGold: root.gameGold
+                    onLimitRequested: limit => root.setRoomLimit(limit)
+                }
                 SpectateButton {
                     Layout.preferredHeight: 40
                     text: "创建房间"
@@ -1585,121 +1549,32 @@ ApplicationWindow {
                 }
             }
         }
-        ColumnLayout {
+        SpectateMemberRoster {
             id: membersPanel
             visible: root.joined && !root.collapsed && root.membersVisible
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: 10
             Layout.rightMargin: 10
-            spacing: 6
+            controller: call
+            hosting: root.hosting
+            roomCount: root.roomCount
+            roomLimit: root.roomLimit
+            memberCount: roster.count
+            canChangeLimit: !root.opening && !roomSession.changing
+            speakerAvailable: root.speakerAvailable
+            watchedPeer: root.watchedPeer
+            canRenameMembers: root.roomSupportsRenaming
+            roomDisplayName: (peer, name) => root.roomDisplayName(peer, name)
+            motionEnabled: root.motionEnabled
+            settingsInk: root.settingsInk
+            gameGold: root.gameGold
             onImplicitHeightChanged: if (visible) root.positionRoom()
-
-            RowLayout {
-                Layout.fillWidth: true
-                Label {
-                    visible: !root.hosting
-                    text: "房间成员  " + Math.max(root.roomCount, roster.count + 1) + " / " + root.roomLimit
-                    font.bold: true
-                    color: root.gameGold
-                }
-                RoomLimitPicker { visible: root.hosting; live: true }
-                Item { Layout.fillWidth: true }
-                RoomIcon {
-                    compactIcon: true
-                    glyph: "x"
-                    text: "关闭成员列表"
-                    onClicked: root.membersVisible = false
-                }
-            }
-
-            ListView {
-                id: memberList
-                readonly property int rowHeight: 44
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.preferredHeight: Math.min(4, roster.count + 1) * rowHeight
-                clip: true
-                boundsBehavior: Flickable.StopAtBounds
-                model: call.members
-                ScrollBar.vertical: ScrollBar { policy: ScrollBar.AsNeeded }
-
-                header: RowLayout {
-                    width: Math.max(0, memberList.width - 12)
-                    height: memberList.rowHeight
-                    spacing: 6
-                    RosterIdentity {
-                        Layout.fillWidth: true
-                        nickname: root.roomDisplayName(call.spectatePeerId(), call.name || "我")
-                        speaking: call.speaking && !call.muted
-                        detail: (root.hosting ? "你 · 房主" : "你 · 观众") +
-                            (call.muted ? " · 已静音" : speaking ? " · 正在发言" : "")
-                    }
-                    SpectateButton {
-                        text: "改名"
-                        Accessible.name: "修改自己的昵称"
-                        onClicked: root.openNicknameEditor(call.spectatePeerId(), call.name, true)
-                    }
-                }
-                delegate: RowLayout {
-                    id: memberRow
-                    required property string name
-                    required property string peer
-                    required property string peerId
-                    readonly property string displayName: root.roomDisplayName(peerId, name || peer)
-                    required property bool speaking
-                    required property bool reconnecting
-                    required property bool muted
-                    required property bool camera
-                    required property bool cameraShown
-                    width: Math.max(0, memberList.width - 12)
-                    height: memberList.rowHeight
-                    spacing: 6
-
-                    RosterIdentity {
-                        Layout.fillWidth: true
-                        nickname: memberRow.displayName
-                        speaking: memberRow.speaking && !memberRow.reconnecting
-                        detail: (memberRow.peerId === root.watchedPeer ? "房主" : "观众") +
-                            (memberRow.reconnecting ? " · 重连中" : speaking ? " · 正在发言"
-                                : memberRow.muted ? " · 已静音" : "")
-                    }
-                    RoomIcon {
-                        visible: root.speakerAvailable && memberRow.camera && memberRow.cameraShown
-                        compactIcon: true
-                        glyph: "video"
-                        text: "查看 " + (memberRow.displayName) + " 的摄像头"
-                        onClicked: speakerDock.selectCamera(memberRow.peerId, memberRow.displayName)
-                    }
-                    RoomIcon {
-                        visible: root.hosting
-                        compactIcon: true
-                        glyph: "ellipsis"
-                        text: "管理 " + (memberRow.displayName)
-                        onClicked: memberActions.open()
-                        Menu {
-                            id: memberActions
-                            x: parent.width - width
-                            y: -height
-                            MenuItem {
-                                text: "修改房内昵称"
-                                visible: root.roomSupportsRenaming
-                                height: visible ? implicitHeight : 0
-                                onTriggered: root.openNicknameEditor(memberRow.peerId, memberRow.displayName, false)
-                            }
-                            MenuItem {
-                                text: "移出房间"
-                                onTriggered: roomSession.change("DELETE", "/members/" + memberRow.peerId)
-                            }
-                        }
-                    }
-                }
-            }
-            Label {
-                visible: !root.hosting && roster.count === 0
-                color: "#d4b696"
-                text: "正在连接房主"
-            }
+            onLimitRequested: limit => root.setRoomLimit(limit)
+            onHideRequested: root.membersVisible = false
+            onNicknameRequested: (peer, name, own) => root.openNicknameEditor(peer, name, own)
+            onCameraRequested: (peer, name) => speakerDock.selectCamera(peer, name)
+            onRemoveRequested: peer => roomSession.change("DELETE", "/members/" + peer)
         }
     }
 
@@ -1944,110 +1819,29 @@ ApplicationWindow {
         onAccepted: preferences.recordingFolder = selectedFolder
     }
 
-    component SettingsPicker: SpectateSettingsPicker {
-        settingsInk: root.settingsInk
-        gameGold: root.gameGold
-        motionEnabled: root.motionEnabled
-    }
-
-    component RoomLimitPicker: SettingsPicker {
-        id: limitPicker
-        required property bool live
-        quiet: live
-        displayText: live ? "成员 " + root.roomCount + " / " + root.roomLimit : currentText
-        implicitWidth: Math.ceil(limitText.advanceWidth) + leftPadding + rightPadding + 2
-        minimumMenuWidth: live ? Math.ceil(optionText.advanceWidth) + 42 : 0
-        Accessible.name: live ? "成员 " + root.roomCount + " 人，调整房间人数上限，当前 " + root.roomLimit + " 人（含房主）"
-                              : "房间人数上限（含房主）"
-        enabled: !root.opening && !roomSession.changing
-        choices: [{ id: "1", name: "上限 1 人" }, { id: "2", name: "上限 2 人" },
-                  { id: "3", name: "上限 3 人" }, { id: "4", name: "上限 4 人" }]
-        defaultChoice: "4"
-        selected: String(live ? root.roomLimit : preferences.roomLimit)
-        TextMetrics { id: limitText; text: limitPicker.live ? limitPicker.displayText : "上限 4 人"; font: limitPicker.font }
-        TextMetrics { id: optionText; text: "上限 4 人"; font: limitPicker.font }
-        onChosen: id => root.setRoomLimit(Number(id))
-    }
-
-    ColumnLayout {
+    SpectateAuxiliarySettings {
         id: updatePanel
         anchors.fill: parent
         anchors.leftMargin: 20
         anchors.rightMargin: 20
         anchors.topMargin: 10
         anchors.bottomMargin: 18
-        spacing: 10
         visible: root.settingsOpen && root.settingsPage !== "main"
+        page: root.settingsPage
+        settingsInk: root.settingsInk
+        testVersion: root.testVersion
+        offeredVersion: root.offeredVersion
+        updateMessage: root.updateMessage
+        editingOwnNickname: root.editingOwnNickname
+        nicknamePending: root.nicknamePending
+        nicknameError: root.nicknameError
+        motionEnabled: root.motionEnabled
         onImplicitHeightChanged: if (visible) root.positionRoom()
-        Label {
-            Layout.fillWidth: true
-            wrapMode: Text.Wrap
-            color: root.settingsInk
-            font.pixelSize: 15
-            text: root.settingsPage === "update"
-                ? root.testVersion + " → " + root.offeredVersion + "\n下载后将在退出游戏时安装。"
-                : root.settingsPage === "uninstall"
-                  ? "退出游戏后将删除观战插件目录。请先移出保存在该目录里的个人文件。"
-                  : root.settingsPage === "nickname"
-                    ? (root.editingOwnNickname ? "保存后会更新你的个人昵称。" : "此昵称只在当前房间显示。")
-                    : root.updateMessage
-        }
-        SpectateNicknameEditor {
-            id: nicknameEditor
-            visible: root.settingsPage === "nickname"
-            pending: root.nicknamePending
-            error: root.nicknameError
-            motionEnabled: root.motionEnabled
-            onSubmitted: nickname => root.commitMemberNickname(nickname)
-            onCanceled: root.closeSettingsPage()
-            onEdited: root.nicknameError = ""
-        }
-        CheckBox {
-            id: stopUpdateReminder
-            visible: root.settingsPage === "update"
-            implicitHeight: 36
-            text: "不再提示此版本"
-        }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            visible: root.settingsPage === "update"
-            spacing: 10
-            SpectateButton {
-                Layout.preferredWidth: 120
-                Layout.preferredHeight: 42
-                font.pixelSize: 15
-                highlighted: true
-                text: "下载更新"
-                onClicked: root.startOfferedUpdate()
-            }
-            SpectateButton {
-                Layout.preferredWidth: 104
-                Layout.preferredHeight: 42
-                font.pixelSize: 15
-                text: "稍后"
-                onClicked: root.closeSettingsPage()
-            }
-        }
-        RowLayout {
-            Layout.alignment: Qt.AlignRight
-            visible: root.settingsPage === "uninstall"
-            spacing: 10
-            SpectateButton {
-                Layout.preferredWidth: 104
-                Layout.preferredHeight: 42
-                font.pixelSize: 15
-                text: "取消"
-                onClicked: root.closeSettingsPage()
-            }
-            SpectateButton {
-                Layout.preferredWidth: 120
-                Layout.preferredHeight: 42
-                font.pixelSize: 15
-                destructive: true
-                text: "确认卸载"
-                onClicked: root.startUninstall()
-            }
-        }
+        onNicknameSubmitted: nickname => root.commitMemberNickname(nickname)
+        onNicknameEdited: root.nicknameError = ""
+        onCloseRequested: root.closeSettingsPage()
+        onUpdateRequested: root.startOfferedUpdate()
+        onUninstallRequested: root.startUninstall()
     }
 
     SpectateSettingsPane {
