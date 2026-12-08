@@ -75,9 +75,15 @@
 
 房间根组件提供通话控制器、成员展示名和各角色的可见条件。通话浮层负责本地预览、远端摄像头、选中状态和切换计时，通过信号请求持久化位置、重新摆放或刷新成员。[通话浮层](../app/qml/SpectateSpeakerDock.qml)
 
-通话和快捷聊天共用拖动手柄，房间工具栏和通话浮层共用图标按钮，工具栏提示由房间负责定位。[拖动手柄](../app/qml/SpectatePanelGrip.qml) · [图标按钮](../app/qml/SpectateRoomIcon.qml)
+通话和快捷聊天共用拖动手柄，房间工具栏、通话浮层与聊天窗共用图标按钮，工具栏提示由房间负责定位。[拖动手柄](../app/qml/SpectatePanelGrip.qml) · [图标按钮](../app/qml/SpectateRoomIcon.qml)
 
 Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色和原生挂接策略。[Windows 入口](../app/src/spectate_window.cpp)
+
+游戏内完整聊天和快捷聊天接收同一个模型、草稿和错误。输入和发送通过信号交给房间根组件。快捷聊天自己维护预览队列和收起计时，点击预览时发出消息键。房间负责切换窗口和设定跳转目标，再调用完整聊天窗定位消息。[完整聊天](../app/qml/SpectateChatWindow.qml) · [快捷聊天](../app/qml/SpectateQuickChat.qml)
+
+桌面客户端负责聊天侧栏的摆放、全屏与进房条件。侧栏根据自身可见性和主窗口激活状态设置已读，管理消息滚动、草稿输入和附件，并通过信号请求主窗口打开图片。原有译文继续使用 `Main` 上下文。[桌面聊天侧栏](../app/qml/DesktopChatPane.qml)
+
+桌面共享的选屏、切换、预览和画质设置使用通话控制器的原接口。实现集中后仍由同一个控制器管理共享请求的代次和取消，观战捕获通过原入口接入。[桌面共享实现](../app/call/call_sharing.cpp)
 
 ### 各层的编码要求
 

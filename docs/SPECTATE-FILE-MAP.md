@@ -134,6 +134,7 @@
 | [attachments.cpp](../app/call/attachments.cpp) | Qt 聊天附件的文件或图像处理 |
 | [attachments.h](../app/call/attachments.h) | Qt 聊天附件的文件或图像处理相关声明与类型 |
 | [call_chat.cpp](../app/call/call_chat.cpp) | Qt 通话的聊天和附件操作 |
+| [call_sharing.cpp](../app/call/call_sharing.cpp) | Qt 桌面共享的选择、切换、预览和画质设置 |
 | [call_controller.cpp](../app/call/call_controller.cpp) | 把通话、设备、录制、观战与状态暴露给 Qt 界面 |
 | [call_controller.h](../app/call/call_controller.h) | 把通话、设备、录制、观战与状态暴露给 Qt 界面相关声明与类型 |
 | [chat_model.cpp](../app/call/chat_model.cpp) | Qt 聊天消息列表模型 |
@@ -204,13 +205,16 @@
 | [GroupsPanel.qml](../app/qml/GroupsPanel.qml) | 群组及群组操作面板 |
 | [ImageViewer.qml](../app/qml/ImageViewer.qml) | 聊天图片的预览界面 |
 | [Main.qml](../app/qml/Main.qml) | 通用桌面客户端的窗口和功能布局 |
+| [DesktopChatPane.qml](../app/qml/DesktopChatPane.qml) | 桌面聊天侧栏、附件草稿、已读状态和输入键盘交互 |
 | [MessageView.qml](../app/qml/MessageView.qml) | 聊天消息表现和列表交互 |
 | [PeoplePanel.qml](../app/qml/PeoplePanel.qml) | 人员、联系人和相关入口面板 |
 | [RatLogo.qml](../app/qml/RatLogo.qml) | 应用标志的 QML 绘制 |
 | [SettingsDialog.qml](../app/qml/SettingsDialog.qml) | 上游通用客户端设置对话框 |
 | [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 视频坐标上的激光绘制、怪物阵容与悬停说明 |
 | [SpectateMarks.qml](../app/qml/SpectateMarks.qml) | 互动标记请求、长轮询、过期过滤和可见卡快照 |
-| [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、设置和播放器的 QML 主入口 |
+| [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天状态协调、设置和播放器的 QML 主入口 |
+| [SpectateChatWindow.qml](../app/qml/SpectateChatWindow.qml) | 游戏内完整聊天窗、关闭行为和消息定位入口 |
+| [SpectateQuickChat.qml](../app/qml/SpectateQuickChat.qml) | 游戏内快捷聊天浮窗、消息预览、拖动和收起行为 |
 | [SpectateSpeakerDock.qml](../app/qml/SpectateSpeakerDock.qml) | 通话浮层、发言者列表、摄像头显示与选中状态 |
 | [SpectatePanelGrip.qml](../app/qml/SpectatePanelGrip.qml) | 通话和快捷聊天浮层共用的拖动手柄 |
 | [SpectateRoomIcon.qml](../app/qml/SpectateRoomIcon.qml) | 房间工具栏和通话浮层共用的图标按钮 |
