@@ -168,6 +168,7 @@ qt_add_qml_module(ratcast_app
         qml/GroupsPanel.qml
         qml/ImageViewer.qml
         qml/Main.qml
+        qml/DesktopIdentityDialogs.qml
         qml/DesktopCallButton.qml
         qml/DesktopCallControls.qml
         qml/DesktopCallStage.qml
@@ -197,6 +198,10 @@ qt_add_qml_module(ratcast_app
         qml/SpectateRoomRequest.qml
         qml/SpectateMarks.qml
         qml/SpectateMarkLayer.qml
+        qml/SpectateAnnotationSurface.qml
+        qml/SpectateToolbarHint.qml
+        qml/SpectateRoomToast.qml
+        qml/SpectateRoomActions.qml
         qml/SpectateLaserTrace.qml
         qml/SpectateMonsterBoard.qml
         qml/SpectateCardNote.qml

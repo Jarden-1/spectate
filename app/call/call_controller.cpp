@@ -1,4 +1,4 @@
-#include "call_controller.h"
+#include "call_pictures.h"
 
 #include <QClipboard>
 #include <QDateTime>
@@ -14,8 +14,6 @@
 #endif
 
 #include <algorithm>
-#include <array>
-#include <cstdio>
 #include <filesystem>
 #include <iterator>
 #include <map>
@@ -31,12 +29,6 @@ namespace {
 QString describe(Errc error) { return QString::fromLatin1(to_string(error)); }
 
 QString id_of(const PeerId& peer) { return QString::fromStdString(peer.to_hex()); }
-
-/// A device chosen as the log names it: by its name, or the system's default.
-std::string device_named(const QString& id, const QString& name) {
-    if (id.isEmpty()) return "the default";
-    return '"' + (name.isEmpty() ? id : name).toStdString() + '"';
-}
 
 /// `name` as a presence may carry it: whitespace runs made one space, control
 /// characters dropped, and cut to whole characters within kMaxNameSize bytes.
@@ -58,48 +50,7 @@ QString user_name() {
     return name;
 }
 
-/// What was listed; nothing if it could not be.
-template <typename Info>
-std::vector<Info> or_none(Result<std::vector<Info>> listed) {
-    return listed ? std::move(*listed) : std::vector<Info>{};
-}
-
-/// A report's sections as QML reads them.
-QVariantList to_variant(const std::vector<ReportSection>& sections) {
-    QVariantList list;
-    for (const ReportSection& section : sections) {
-        QVariantList rows;
-        for (const auto& [label, value] : section.rows) {
-            rows.push_back(QVariantMap{{QStringLiteral("label"), QString::fromStdString(label)},
-                                       {QStringLiteral("value"), QString::fromStdString(value)}});
-        }
-        list.push_back(QVariantMap{
-            {QStringLiteral("title"), QString::fromStdString(section.title)},
-            {QStringLiteral("quality"), QString::fromLatin1(to_string(section.verdict.quality))},
-            {QStringLiteral("reason"), QString::fromStdString(section.verdict.reason)},
-            {QStringLiteral("rows"), rows},
-        });
-    }
-    return list;
-}
-
 }  // namespace
-
-/// Where pictures go: whichever view is set, from a player's or a source's
-/// thread.
-struct CallController::Pictures {
-    std::mutex mutex;
-    VideoView::Sink sink;
-
-    void set(VideoView::Sink to) {
-        std::lock_guard lock(mutex);
-        sink = std::move(to);
-    }
-    void operator()(VideoFrame picture) {
-        std::lock_guard lock(mutex);
-        if (sink) sink(std::move(picture));
-    }
-};
 
 /// Where each member's camera goes, by member id: asked by a camera's player
 /// as it starts, set by QML as it shows one, whichever comes first.
@@ -440,9 +391,7 @@ void CallController::start(CallConfig config, State state) {
     call_ = std::move(*started);
     if (people_ && people_->people())
         chat_.know(call_->id(), QString::fromStdString(people_->people()->person().tag()));
-    const auto named = [this](Device device) {
-        return device_named(chosen_[device].id, chosen_[device].name);
-    };
+    const auto named = [this](Device device) { return device_name(device); };
     LOG_INFO("app", "microphone " << named(Microphone) << ", speaker " << named(Speaker)
                                   << ", camera " << named(Camera));
     if (!game_companion_) {
@@ -838,43 +787,6 @@ void CallController::watch(const QString& id) {
     if (const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString())) call_->watch(*peer);
 }
 
-// ── How each member is heard ────────────────────────────────────────────────
-//
-// Kept in the settings as hearing/<id>/volume and hearing/<id>/muted, for
-// the members not heard as they come.
-
-QString CallController::hearing_key(const PeerId& peer) const {
-    if (call_) {
-        if (const std::optional<IdentityCard> card = call_->identity(peer))
-            return QString::fromStdString(card->certificate.person.to_hex());
-    }
-    return id_of(peer);
-}
-
-double CallController::hearing_volume(const Hearing& hearing) const {
-    return game_companion_ ? room_voice_volume_ : hearing.volume.value_or(1.0);
-}
-
-void CallController::setVolume(const QString& id, double volume) {
-    const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
-    const QString key = peer ? hearing_key(*peer) : id;
-    Hearing hearing = hearing_.value(key);
-    volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;  // NaN: 0
-    if (volume == hearing_volume({}))
-        hearing.volume.reset();
-    else
-        hearing.volume = volume;
-    hear(key, hearing);
-}
-
-void CallController::setMutedHere(const QString& id, bool muted) {
-    const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
-    const QString key = peer ? hearing_key(*peer) : id;
-    Hearing hearing = hearing_.value(key);
-    hearing.muted = muted;
-    hear(key, hearing);
-}
-
 void CallController::addFriend(const QString& id) {
     const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
     if (!call_ || !peer || !people_ || !people_->people()) return;
@@ -904,336 +816,6 @@ void CallController::setPeople(PeopleController* people) {
         follow();
     }
     Q_EMIT peopleChanged();
-}
-
-void CallController::load_hearing() {
-    hearing_.clear();
-    if (!environment_.settings) return;
-    const std::unique_ptr<QSettings> settings = environment_.settings();
-    settings->beginGroup(QStringLiteral("hearing"));
-    for (const QString& id : settings->childGroups()) {
-        if (!PeerId::from_hex(id.toStdString())) continue;
-        Hearing hearing{.muted = settings->value(id + QStringLiteral("/muted")).toBool()};
-        const QVariant stored = settings->value(id + QStringLiteral("/volume"));
-        if (stored.isValid()) {
-            const double volume = stored.toDouble();
-            hearing.volume = volume > 0.0 ? std::min(volume, kMaxVolume) : 0.0;
-        }
-        hearing_[id] = hearing;
-    }
-}
-
-void CallController::hear(const QString& id, Hearing hearing) {
-    const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
-    if (game_companion_ || !peer || hearing == hearing_.value(id)) return;
-    const bool as_they_come = hearing == Hearing{};
-    if (as_they_come) {
-        hearing_.remove(id);
-    } else {
-        hearing_[id] = hearing;
-    }
-    if (environment_.settings) {
-        const std::unique_ptr<QSettings> settings = environment_.settings();
-        const QString group = QStringLiteral("hearing/") + id;
-        if (as_they_come) {
-            settings->remove(group);
-        } else {
-            const QString volume_key = group + QStringLiteral("/volume");
-            if (hearing.volume)
-                settings->setValue(volume_key, *hearing.volume);
-            else
-                settings->remove(volume_key);
-            settings->setValue(group + QStringLiteral("/muted"), hearing.muted);
-        }
-    }
-    tell_hearing(id, hearing);
-    update_members();
-}
-
-void CallController::tell_hearing(const QString& id, const Hearing& hearing) {
-    const std::optional<PeerId> peer = PeerId::from_hex(id.toStdString());
-    if (call_ && peer)
-        call_->set_volume(*peer, hearing.muted ? 0.0f : float(hearing_volume(hearing)));
-    // A person's: told to each of their members (update_members()).
-}
-
-// ── The devices ─────────────────────────────────────────────────────────────
-//
-// Kept in the settings as devices/<device>/id and devices/<device>/name, for
-// those not the default.
-
-namespace {
-
-/// Where the settings keep the choice of each device.
-QString device_group(int device) {
-    static constexpr std::array kGroups{"devices/microphone", "devices/speaker", "devices/camera"};
-    return QString::fromLatin1(kGroups[size_t(device)]);
-}
-
-/// `devices` as QML lists them.
-template <typename Info>
-QVariantList to_variant(const std::vector<Info>& devices) {
-    QVariantList list;
-    for (const Info& device : devices) {
-        list.push_back(QVariantMap{{QStringLiteral("id"), QString::fromStdString(device.id)},
-                                   {QStringLiteral("name"), QString::fromStdString(device.name)}});
-    }
-    return list;
-}
-
-}  // namespace
-
-std::string CallController::chosen_id(Device device) const {
-    return chosen_[device].id.toStdString();
-}
-
-void CallController::listDevices() {
-    device_failures_ = 0;
-    const auto listed = [this](const auto& list, int bit) -> QVariantList {
-        if (list) {
-            const auto result = list();
-            if (result) return to_variant(*result);
-        }
-        device_failures_ |= bit;
-        return {};
-    };
-    listed_ = {listed(environment_.list_microphones, 1), listed(environment_.list_speakers, 2),
-               listed(environment_.list_cameras, 4)};
-    // The one chosen, while it is not there: shown all the same, as it was.
-    for (int device = 0; device < kDevices; ++device) {
-        const Chosen& chosen = chosen_[device];
-        QVariantList& list = listed_[device];
-        if (chosen.id.isEmpty() || std::ranges::any_of(list, [&](const QVariant& listed) {
-                return listed.toMap().value(QStringLiteral("id")) == chosen.id;
-            })) {
-            continue;
-        }
-        list.push_back(QVariantMap{{QStringLiteral("id"), chosen.id},
-                                   {QStringLiteral("name"), chosen.name},
-                                   {QStringLiteral("missing"), true}});
-    }
-    Q_EMIT devicesChanged();
-}
-
-void CallController::load_devices() {
-    chosen_ = {};
-    if (environment_.settings) {
-        const std::unique_ptr<QSettings> settings = environment_.settings();
-        for (int device = 0; device < kDevices; ++device) {
-            const QString group = device_group(device);
-            chosen_[device] = {settings->value(group + QStringLiteral("/id")).toString(),
-                               settings->value(group + QStringLiteral("/name")).toString()};
-        }
-    }
-    Q_EMIT microphoneDeviceChanged();
-    Q_EMIT speakerDeviceChanged();
-    Q_EMIT cameraDeviceChanged();
-}
-
-void CallController::choose(Device device, const QString& id) {
-    if (id == chosen_[device].id) return;
-    QString name;
-    for (const QVariant& listed : std::as_const(listed_[device])) {
-        const QVariantMap map = listed.toMap();
-        if (map.value(QStringLiteral("id")) == id)
-            name = map.value(QStringLiteral("name")).toString();
-    }
-    chosen_[device] = {id, name.isEmpty() ? id : name};
-    LOG_INFO("app", device_group(device).toStdString()
-                        << " chosen: " << device_named(id, chosen_[device].name));
-    if (environment_.settings) {
-        const std::unique_ptr<QSettings> settings = environment_.settings();
-        const QString group = device_group(device);
-        if (id.isEmpty()) {
-            settings->remove(group);
-        } else {
-            settings->setValue(group + QStringLiteral("/id"), id);
-            settings->setValue(group + QStringLiteral("/name"), chosen_[device].name);
-        }
-    }
-    switch (device) {
-        case Microphone:
-            Q_EMIT microphoneDeviceChanged();
-            // Sent anew from the one chosen; the others hear a moment's gap.
-            if (call_) {
-                call_->unpublish(kVoiceStream);
-                start_microphone();
-            }
-            break;
-        case Speaker:
-            Q_EMIT speakerDeviceChanged();
-            if (call_) switch_speaker();
-            break;
-        case Camera:
-            Q_EMIT cameraDeviceChanged();
-            if (call_ && camera_) {
-                call_->unpublish(kCameraStream);
-                start_camera();
-            }
-            break;
-        case kDevices: break;
-    }
-}
-
-void CallController::switch_speaker() {
-    std::unique_ptr<AudioOutput> device =
-        environment_.open_speaker ? environment_.open_speaker(chosen_id(Speaker)) : nullptr;
-    if (!device || !speaker_) {
-        set_notice(tr("That speaker cannot be used."));
-        return;
-    }
-    if (Result<void> switched = speaker_->switch_to(voice_->speaker(std::move(device)));
-        !switched) {
-        set_notice(tr("That speaker cannot be used (%1).").arg(describe(switched.error())));
-        return;
-    }
-    // The echo the microphone is cleaned of is what this one plays now.
-    if (environment_.open_system_sound) {
-        call_->unpublish(kVoiceStream);
-        start_microphone();
-    }
-}
-
-// ── The camera ──────────────────────────────────────────────────────────────
-
-void CallController::setCamera(bool on) {
-    if (on == camera_) return;
-    if (!on) {
-        camera_off();
-        return;
-    }
-    camera_ = true;
-    Q_EMIT cameraChanged();
-    if (call_) start_camera();
-}
-
-void CallController::start_camera() {
-    if (!environment_.ask_camera) {
-        open_camera();
-        return;
-    }
-    environment_.ask_camera([self = QPointer(this), turn = ++camera_turn_](bool allowed) {
-        // Turned off, or on again, or the room left, since: not this answer's.
-        if (!self || self->camera_turn_ != turn || !self->camera_ || !self->call_) return;
-        if (!allowed) {
-            self->camera_off(tr("The camera is not allowed."));
-            return;
-        }
-        // Seen with the app in the background as well, from now on.
-        if (self->in_call_) self->in_call_->update();
-        self->open_camera();
-    });
-}
-
-void CallController::open_camera() {
-    // The one opened: the one chosen, or the first there is.
-    if (environment_.list_cameras) {
-        const auto cameras = or_none(environment_.list_cameras());
-        const std::string chosen = chosen_id(Camera);
-        const auto found = std::ranges::find(cameras, chosen, &CameraInfo::id);
-        const auto opened = found != cameras.end() ? found : cameras.begin();
-        const bool mirrored = opened == cameras.end() || opened->facing != CameraFacing::Back;
-        if (mirrored != camera_mirrored_) {
-            camera_mirrored_ = mirrored;
-            Q_EMIT cameraMirroredChanged();
-        }
-    }
-    std::unique_ptr<VideoSource> device =
-        environment_.open_camera ? environment_.open_camera(chosen_id(Camera)) : nullptr;
-    if (!device) {
-        camera_off(tr("There is no camera."));
-        return;
-    }
-    std::unique_ptr<VideoSource> seen = with_preview(
-        std::move(device),
-        [pictures = preview_pictures_](const VideoFrame& picture) { (*pictures)(picture); });
-    if (Result<VideoPublisher*> published = publish_camera(*call_, std::move(seen)); !published) {
-        camera_off(tr("The camera cannot be used (%1).").arg(describe(published.error())));
-    }
-}
-
-void CallController::camera_off(QString notice) {
-    ++camera_turn_;
-    if (call_) call_->unpublish(kCameraStream);
-    if (preview_) preview_->clear();
-    if (!notice.isEmpty()) set_notice(std::move(notice));
-    if (!camera_) return;
-    camera_ = false;
-    Q_EMIT cameraChanged();
-}
-
-// ── How it goes ─────────────────────────────────────────────────────────────
-
-void CallController::setStatsEvery(int seconds) {
-    seconds = std::max(seconds, 0);
-    if (seconds == stats_every_) return;
-    stats_every_ = seconds;
-    Q_EMIT statsEveryChanged();
-    if (!call_) return;
-    printer_.reset();
-    printing_.stop();
-    if (seconds == 0) return;
-    printer_ = std::make_unique<CallMonitor>(*call_);
-    printing_.start(seconds * 1000);
-}
-
-void CallController::start_monitoring() {
-    monitor_ = std::make_unique<CallMonitor>(*call_);
-    reporting_.start();
-    printed_seconds_ = 0;
-    logger_ = std::make_unique<CallMonitor>(*call_);
-    logging_.start();
-    if (stats_every_ > 0) {
-        printer_ = std::make_unique<CallMonitor>(*call_);
-        printing_.start(stats_every_ * 1000);
-    }
-}
-
-void CallController::stop_monitoring() {
-    if (monitor_) log_quality(quality_log_.finish());
-    reporting_.stop();
-    printing_.stop();
-    logging_.stop();
-    monitor_.reset();
-    printer_.reset();
-    logger_.reset();
-    if (stats_.isEmpty() && quality_.isEmpty()) return;
-    stats_.clear();
-    quality_.clear();
-    quality_reason_.clear();
-    Q_EMIT statsChanged();
-}
-
-void CallController::update_stats() {
-    if (!monitor_) return;
-    const CallReport report = monitor_->report();
-    log_quality(quality_log_.update(report));
-    stats_ = to_variant(report_sections(report));
-    quality_ = QString::fromLatin1(to_string(report.verdict.quality));
-    quality_reason_ = QString::fromStdString(report.verdict.reason);
-    Q_EMIT statsChanged();
-}
-
-void CallController::print_stats() {
-    if (!printer_) return;
-    printed_seconds_ += unsigned(stats_every_);
-    std::fputs(report_text(printer_->report(), printed_seconds_).c_str(), stdout);
-    std::fflush(stdout);
-}
-
-void CallController::log_quality(const std::vector<QualityEvent>& events) {
-    for (const QualityEvent& event : events) {
-        if (event.quality == Quality::Poor) {
-            LOG_WARN("quality", event.text);
-        } else {
-            LOG_INFO("quality", event.text);
-        }
-    }
-}
-
-void CallController::log_stats() {
-    if (!logger_) return;
-    for (const std::string& line : report_lines(logger_->report())) LOG_INFO("stats", line);
 }
 
 void CallController::copy(const QString& text) { QGuiApplication::clipboard()->setText(text); }

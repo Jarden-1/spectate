@@ -638,6 +638,7 @@ private:
     /// The id of the device chosen, "" for the default: what the
     /// environment opens.
     std::string chosen_id(Device device) const;
+    std::string device_name(Device device) const;
     /// `device` as `id` from now on: kept, saved, and used at once.
     void choose(Device device, const QString& id);
     /// The speaker of the room switched to the one chosen, and the echo

@@ -10,6 +10,9 @@ qt_add_library(ratcast_call STATIC
     call_chat.cpp
     call_controller.cpp
     call_controller.h
+    call_devices.cpp
+    call_hearing.cpp
+    call_statistics.cpp
     call_recording.cpp
     call_sharing.cpp
     spectate_call.cpp

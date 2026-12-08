@@ -349,22 +349,13 @@ ApplicationWindow {
         }
     }
 
-    Window {
+    SpectateAnnotationSurface {
         id: annotationSurface
-        objectName: "spectateAnnotation"
-        flags: Qt.Window | Qt.FramelessWindowHint | Qt.Tool
-        color: root.laserActive ? "#01000000" : "transparent"
-        visible: root.hostControlsVisible && root.annotationAvailable && !root.settingsOpen &&
-            (root.laserActive || hostMarks.hasLocalTrail || roomMarks.visibleMarks.length > 0)
-        SpectateMarkLayer {
-            id: hostMarks
-            anchors.fill: parent
-            marks: roomMarks
-            frameNow: root.viewFrame
-            drawing: root.laserActive
-            cursor: Qt.point(root.gamePointer.x * width, root.gamePointer.y * height)
-            videoRect: Qt.rect(0, 0, width, height)
-        }
+        surfaceEnabled: root.hostControlsVisible && root.annotationAvailable && !root.settingsOpen
+        drawing: root.laserActive
+        annotations: roomMarks
+        frameNow: root.viewFrame
+        gamePointer: root.gamePointer
     }
 
     function requestRoom(asHost, requestedCode) {
@@ -837,7 +828,7 @@ ApplicationWindow {
             textClarity: preferences.textClarity,
             cameraPreviewReady: speakerDock.localFrameAvailable,
             remoteCameraReady: speakerDock.remoteFrameAvailable,
-            laserTrailVisible: root.hosting ? hostMarks.hasLocalTrail : viewerSurface.laserTrailVisible,
+            laserTrailVisible: root.hosting ? annotationSurface.laserTrailVisible : viewerSurface.laserTrailVisible,
             companionPid: root.companionPid,
             members: call.embeddedMembers(), messages: call.embeddedMessages(), unread: call.chat.unread,
             chatReply: root.chatReply, chatSent: root.chatSent,
@@ -1508,7 +1499,17 @@ ApplicationWindow {
                         onClicked: root.copyRoomCode()
                     }
                 }
-                RoomActions {}
+                SpectateRoomActions {
+                    controller: call
+                    hosting: root.hosting
+                    frameAvailable: viewerSurface.frameAvailable
+                    motionEnabled: root.motionEnabled
+                    onHintEntered: command => root.hoveredCommand = command
+                    onHintExited: command => {
+                        if (root.hoveredCommand === command) root.hoveredCommand = null
+                    }
+                    onRecordRequested: root.recordGame()
+                }
                 RoomIcon {
                     visible: !root.hosting || root.annotationAvailable
                     glyph: "laser"
@@ -1602,94 +1603,12 @@ ApplicationWindow {
         }
     }
 
-    Window {
-        id: toolbarHint
-        objectName: "spectateToolbarHint"
-        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowTransparentForInput | Qt.WindowDoesNotAcceptFocus
-        color: "transparent"
-        width: toolbarHintText.implicitWidth
-        height: toolbarHintText.implicitHeight
-        visible: root.toolbarHintAvailable && root.roomControlsVisible &&
-            !root.settingsOpen && !root.collapsed &&
-            root.toolbarEngaged && !!root.hoveredCommand && armedFor === root.hoveredCommand
-        property Item armedFor: null
+    SpectateToolbarHint {
+        hintEnabled: root.toolbarHintAvailable && root.roomControlsVisible &&
+            !root.settingsOpen && !root.collapsed && root.toolbarEngaged
+        hoveredCommand: root.hoveredCommand
+        motionEnabled: root.motionEnabled
         onVisibleChanged: ++root.placementRevision
-        Connections {
-            target: root
-            function onHoveredCommandChanged() {
-                toolbarHint.armedFor = null
-                if (root.hoveredCommand) hintDelay.restart()
-                else hintDelay.stop()
-            }
-        }
-        Timer {
-            id: hintDelay
-            interval: 430
-            onTriggered: toolbarHint.armedFor = root.hoveredCommand
-        }
-        Label {
-            id: toolbarHintText
-            anchors.centerIn: parent
-            text: root.hoveredCommand ? root.hoveredCommand.text : ""
-            padding: 7
-            color: "#ffebcc"
-            background: GamePlate { corner: 4 }
-        }
-    }
-
-    component RoomActions: RowLayout {
-        spacing: 2
-        RoomIcon {
-            glyph: call.muted ? "mic-off" : "mic"
-            text: call.muted ? "打开麦克风" : "关闭麦克风"
-            compactIcon: true
-            toolbarAction: true
-            microphoneLevel: call.muted ? 0 : call.microphoneLevel
-            selected: !call.muted
-            onClicked: call.muted = !call.muted
-        }
-        RoomIcon {
-            glyph: call.camera ? "video" : "video-off"
-            text: call.camera ? "关闭摄像头" : "打开摄像头"
-            compactIcon: true
-            toolbarAction: true
-            selected: call.camera
-            onClicked: call.camera = !call.camera
-        }
-        Rectangle {
-            Layout.preferredWidth: 1
-            Layout.preferredHeight: 22
-            Layout.leftMargin: 4
-            Layout.rightMargin: 4
-            color: "#805a38"
-        }
-        RoomIcon {
-            glyph: call.recording.length ? "square" : "circle-dot"
-            text: call.recording.length ? "停止录制 · " + call.recordingTime + " 秒" : "开始录制"
-            compactIcon: true
-            toolbarAction: true
-            selected: call.recording.length > 0
-            enabled: !!call.recording.length || call.sharing || viewerSurface.frameAvailable
-            onClicked: call.recording.length ? call.stopRecording()
-                : root.recordGame()
-        }
-        RoomIcon {
-            visible: root.hosting
-            glyph: call.gameSound ? "volume-2" : "volume-x"
-            text: call.gameSound ? "关闭游戏声音共享" : "共享游戏声音"
-            compactIcon: true
-            toolbarAction: true
-            selected: call.gameSound
-            onClicked: call.setGameSound(!call.gameSound)
-        }
-        RoomIcon {
-            visible: call.recorded.length > 0
-            glyph: "folder-open"
-            text: "打开录制目录"
-            compactIcon: true
-            toolbarAction: true
-            onClicked: call.showRecorded()
-        }
     }
 
     SpectateChatWindow {
@@ -1745,49 +1664,13 @@ ApplicationWindow {
         onFocusRequested: root.focusSurface(quickChat)
     }
 
-    Window {
-        id: toastWindow
-        objectName: "spectateCopyToast"
-        flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
-        property string note: root.copied ? "房间号已复制" : root.roomNotice
-        visible: root.roomControlsVisible && root.toastAvailable && (note.length > 0 || toast.opacity > 0)
-        width: root.copied ? 154 : Math.min(root.gameWidth, Math.max(154, toastText.implicitWidth + 30))
+    SpectateRoomToast {
+        toastEnabled: root.roomControlsVisible && root.toastAvailable
+        copied: root.copied
+        roomNotice: root.roomNotice
+        gameWidth: root.gameWidth
+        motionEnabled: root.motionEnabled
         onWidthChanged: ++root.placementRevision
-        height: 42
-        color: "transparent"
-        title: "房间号已复制"
-        Rectangle {
-            id: toast
-            anchors.fill: parent
-            radius: 10
-            color: "#f52c211a"
-            border.color: "#ac8451"
-            opacity: toastWindow.note.length > 0 ? 1 : 0
-            Behavior on opacity {
-                enabled: root.motionEnabled
-                NumberAnimation { duration: 125; easing.type: Easing.OutCubic }
-            }
-            Row {
-                anchors.centerIn: parent
-                spacing: 8
-                IconImage {
-                    visible: root.copied
-                    source: Qt.resolvedUrl("icons/check.svg")
-                    sourceSize.width: 17
-                    sourceSize.height: 17
-                    color: "#a4deaf"
-                }
-                Text {
-                    id: toastText
-                    text: toastWindow.note
-                    width: Math.min(implicitWidth, root.gameWidth - 30)
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    color: "#fff0d7"
-                    font.pixelSize: 14
-                }
-            }
-        }
     }
 
     SpectateSpeakerDock {

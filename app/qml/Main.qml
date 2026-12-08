@@ -485,84 +485,12 @@ ApplicationWindow {
         }
     }
 
-    // Another device opened this person's device link: it may become them.
-    Dialog {
-
-        title: qsTr("A device asks to become you")
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(root.width - 48, 420)
-        visible: people.deviceAsking.length > 0
-        closePolicy: Popup.NoAutoClose
-
-        Label {
-            width: parent.width
-            text: qsTr("“%1” opened your device link. Allowed, it gets your key and your friends, and is you from then on.")
-                      .arg(people.deviceAsking)
-            wrapMode: Text.Wrap
-        }
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Allow")
-                icon.source: "icons/check.svg"
-                highlighted: true
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-            Button {
-                text: qsTr("Refuse")
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-        }
-        onAccepted: people.allowDevice(true)
-        onRejected: people.allowDevice(false)
-    }
-
-    // A friend rings: answered, their room joined (this one left); the first
-    // of several, the others after.
-    Dialog {
-        id: ringDialog
-
-        readonly property var ring: people.rings.length > 0 ? people.rings[0] : null
-
-        title: qsTr("%1 is calling").arg(ring && ring.name.length > 0 ? ring.name : qsTr("Someone"))
-        modal: true
-        anchors.centerIn: Overlay.overlay
-        width: Math.min(root.width - 48, 420)
-        visible: ring !== null
-        closePolicy: Popup.NoAutoClose
-        onVisibleChanged: if (visible) root.alert(0)
-
-        Label {
-            width: parent.width
-            // To a group's room: a member of the group from then on.
-            text: ringDialog.ring === null ? ""
-                : ringDialog.ring.group.length > 0
-                    ? (call.state === CallController.Idle
-                        ? qsTr("Answer to join the group %1 and its room.")
-                        : qsTr("Answer to leave this room and join the group %1 in its room."))
-                          .arg(ringDialog.ring.group)
-                : call.state === CallController.Idle
-                    ? qsTr("Answer to join their room.")
-                    : qsTr("Answer to leave this room and join theirs.")
-            wrapMode: Text.Wrap
-        }
-        footer: DialogButtonBox {
-            Button {
-                text: qsTr("Answer")
-                icon.source: "icons/phone.svg"
-                highlighted: true
-                DialogButtonBox.buttonRole: DialogButtonBox.AcceptRole
-            }
-            Button {
-                text: qsTr("Decline")
-                icon.source: "icons/phone-off.svg"
-                flat: true
-                DialogButtonBox.buttonRole: DialogButtonBox.RejectRole
-            }
-        }
-        onAccepted: if (ring) call.acceptRing(ring.id)
-        onRejected: if (ring) people.answerRing(ring.id, false)
+    DesktopIdentityDialogs {
+        contacts: people
+        controller: call
+        dialogOverlay: Overlay.overlay
+        windowWidth: root.width
+        onAttentionRequested: root.alert(0)
     }
 
     // An image of the chat, seen whole.
