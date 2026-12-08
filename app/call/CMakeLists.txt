@@ -7,6 +7,7 @@
 qt_add_library(ratcast_call STATIC
     attachments.cpp
     attachments.h
+    call_chat.cpp
     call_controller.cpp
     call_controller.h
     call_recording.cpp

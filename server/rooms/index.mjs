@@ -52,6 +52,12 @@ function validPeer(peer) {
     return typeof peer === 'string' && /^[a-f0-9]{64}$/.test(peer);
 }
 
+function removeMember(room, member) {
+    room.members.delete(member.key);
+    room.annotations.waiters.get(member.key)?.(403);
+    clearAnnotations(room.annotations, member.peer);
+}
+
 function cleanup(rooms, now) {
     for (const [code, room] of rooms) {
         if (room.expiresAt <= now || room.owner.expiresAt <= now) {
@@ -59,12 +65,8 @@ function cleanup(rooms, now) {
             rooms.delete(code);
             continue;
         }
-        for (const [key, member] of room.members) {
-            if (member.expiresAt <= now) {
-                room.members.delete(key);
-                room.annotations.waiters.get(key)?.(403);
-                clearAnnotations(room.annotations, member.peer);
-            }
+        for (const member of room.members.values()) {
+            if (member.expiresAt <= now) removeMember(room, member);
         }
     }
 }
@@ -174,9 +176,7 @@ async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint
         return reply(response, 200, snapshot(room));
     }
     if (action === 'session' && method === 'DELETE' && !owner) {
-        room.members.delete(member.key);
-        room.annotations.waiters.get(member.key)?.(403);
-        clearAnnotations(room.annotations, member.peer);
+        removeMember(room, member);
         return reply(response, 200, snapshot(room));
     }
     if (method === 'POST' && action?.endsWith('/nickname')) {
@@ -208,9 +208,7 @@ async function handle(request, response, rooms, mediaEndpoint, mediaIpv6Endpoint
         const peer = action.slice('members/'.length);
         const removed = [...room.members.values()].find(entry => entry.peer === peer);
         if (!removed) return reply(response, 404, { error: 'member_not_found' });
-        room.members.delete(removed.key);
-        room.annotations.waiters.get(removed.key)?.(403);
-        clearAnnotations(room.annotations, removed.peer);
+        removeMember(room, removed);
         room.removed.add(removed.key);
         return reply(response, 200, snapshot(room));
     }
