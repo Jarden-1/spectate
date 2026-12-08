@@ -27,9 +27,10 @@ namespace BazaarSpectate.Installer
                 return;
             }
             Application.EnableVisualStyles();
-            bool checkOnly = args.Length == 1 && args[0] == "--check-from-game";
+            // Older companions read the shared status file instead of the probe's stdout.
+            bool legacyCheck = args.Length == 1 && args[0] == "--check-from-game";
             bool uninstall = args.Length == 1 && args[0] == "--uninstall-from-game";
-            bool fromGame = checkOnly || uninstall || (args.Length == 1 && args[0] == "--from-game");
+            bool fromGame = legacyCheck || uninstall || (args.Length == 1 && args[0] == "--from-game");
             try
             {
                 string loader = AppDomain.CurrentDomain.BaseDirectory;
@@ -47,7 +48,7 @@ namespace BazaarSpectate.Installer
                         {
                             if (uninstall)
                                 Report("已有安装或更新任务，请完成后再卸载。");
-                            else if (fromGame && !checkOnly)
+                            else if (fromGame && !legacyCheck)
                                 Report("已有更新任务在运行。下载完成后，退出游戏即可应用。");
                             return;
                         }
@@ -60,7 +61,7 @@ namespace BazaarSpectate.Installer
                             UninstallAfterExit(target);
                             return;
                         }
-                        if (!checkOnly) RecoverInterruptedReplace(target);
+                        if (!legacyCheck) RecoverInterruptedReplace(target);
                         string current = ReadVersion(target);
                         string saved = File.Exists(sourceFile) ? File.ReadAllText(sourceFile).Trim() : "";
                         string source = automated ? args[1] : fromGame
@@ -74,7 +75,7 @@ namespace BazaarSpectate.Installer
                         var open = OpenSource(source);
                         if (!automated) File.WriteAllText(sourceFile, source.Trim());
                         Report("正在检查测试版…");
-                        string result = checkOnly ? Check(open, current) : Update(target, open, current, automated);
+                        string result = legacyCheck ? Check(open, current) : Update(target, open, current, automated);
                         Report(result);
                         if (!automated && !fromGame)
                         {
@@ -222,22 +223,34 @@ namespace BazaarSpectate.Installer
             return "当前已安装 " + current + "，测试渠道为 " + offered + "，已保留当前版本。";
         }
 
+        private static StreamReader OpenManifest(Func<string, Stream> open, out string version, out Version offered)
+        {
+            var buffer = new MemoryStream();
+            try
+            {
+                using (var input = open(Manifest))
+                    CopyBounded(input, buffer, 1024 * 1024);
+                buffer.Position = 0;
+                var reader = new StreamReader(buffer);
+                version = reader.ReadLine();
+                offered = ParseVersion(version, "更新清单里的版本号无效。");
+                return reader;
+            }
+            catch
+            {
+                buffer.Dispose();
+                throw;
+            }
+        }
+
         private static string Check(Func<string, Stream> open, string current)
         {
-            using (var input = open(Manifest))
-            using (var buffer = new MemoryStream())
+            using (OpenManifest(open, out string version, out Version offered))
             {
-                CopyBounded(input, buffer, 1024 * 1024);
-                buffer.Position = 0;
-                using (var reader = new StreamReader(buffer))
-                {
-                    string version = reader.ReadLine();
-                    Version offered = ParseVersion(version, "更新清单里的版本号无效。");
-                    if (current == null) return "available|" + version;
-                    int order = offered.CompareTo(ParseVersion(current, "已安装的版本号无效。"));
-                    if (order > 0) return "available|" + version;
-                    return order < 0 ? OlderChannel(current, version) : UpToDate(current);
-                }
+                if (current == null) return "available|" + version;
+                int order = offered.CompareTo(ParseVersion(current, "已安装的版本号无效。"));
+                if (order > 0) return "available|" + version;
+                return order < 0 ? OlderChannel(current, version) : UpToDate(current);
             }
         }
 
@@ -249,23 +262,15 @@ namespace BazaarSpectate.Installer
             string version;
             Version offered;
             Dictionary<string, string> files;
-            using (var input = open(Manifest))
-            using (var buffer = new MemoryStream())
+            using (var reader = OpenManifest(open, out version, out offered))
             {
-                CopyBounded(input, buffer, 1024 * 1024);
-                buffer.Position = 0;
-                using (var reader = new StreamReader(buffer))
+                if (current != null)
                 {
-                    version = reader.ReadLine();
-                    offered = ParseVersion(version, "更新清单里的版本号无效。");
-                    if (current != null)
-                    {
-                        int order = offered.CompareTo(ParseVersion(current, "已安装的版本号无效。"));
-                        if (order < 0) return OlderChannel(current, version);
-                        if (order == 0 && !automated) return UpToDate(current);
-                    }
-                    files = ReadFiles(reader);
+                    int order = offered.CompareTo(ParseVersion(current, "已安装的版本号无效。"));
+                    if (order < 0) return OlderChannel(current, version);
+                    if (order == 0 && !automated) return UpToDate(current);
                 }
+                files = ReadFiles(reader);
             }
 
             bool matches = version == current;

@@ -162,6 +162,14 @@ internal static class FakeGame
         throw 'The installed updater did not offer the new version'
     }
 
+    # Older companions still read this status file instead of probe stdout.
+    Invoke-Checked $updater @('--check-from-game')
+    $legacyStatus = Join-Path $loader 'BazzarSpectate.update-status.txt'
+    if ((Get-Content -LiteralPath $legacyStatus -Raw).Trim() -cne "available|$next") {
+        throw 'The legacy updater check no longer reports the offered version'
+    }
+    Assert-Installed $initial
+
     Set-Content -LiteralPath "$objects/$versionHash" -Value 'corrupt update' -Encoding utf8
     [IO.Directory]::Move($installed, $recovery)
     Invoke-Checked $updater @('--apply-source', ('"' + $channel + '"')) 1

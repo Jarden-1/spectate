@@ -38,12 +38,33 @@ env:
   VCPKG_COMMIT: ea49500a3353603af1190ca9a786a9015d638ea0
 
 jobs:
+  metadata:
+    name: Release version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      label: ${{ steps.version.outputs.label }}
+    steps:
+      - name: Version from the tag or commit
+        id: version
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v(.+)$ ]]; then
+            version="${BASH_REMATCH[1]}"
+            echo "version=$version" >> "$GITHUB_OUTPUT"
+            echo "label=$version" >> "$GITHUB_OUTPUT"
+          else
+            echo "label=dev-${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: metadata
     name: Windows x64
     runs-on: windows-latest
     permissions:
       contents: read
     env:
+      PACKAGE_NAME: ${{ format('ratcast-{0}-windows-x64', needs.metadata.outputs.label) }}
       VCPKG_TRIPLET: x64-windows-release
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}\vcpkg-cache,readwrite
     steps:
@@ -52,20 +73,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Version
-        id: version
-        run: |
-          if ("${{ github.ref }}" -match '^refs/tags/v(.+)$') {
-            $version = $matches[1]
-            # The binaries say the tag's version (CMakeLists.txt, RATCAST_VERSION).
-            "version=$version" >> $env:GITHUB_OUTPUT
-          } else {
-            $version = "dev-$("${{ github.sha }}".Substring(0, 8))"
-          }
-          "label=$version" >> $env:GITHUB_OUTPUT
-          # The updater finds the package by this name (app/update/release.h).
-          "name=ratcast-$version-windows-x64" >> $env:GITHUB_OUTPUT
-
       - name: Pin vcpkg
         run: |
           git -C $env:VCPKG_INSTALLATION_ROOT fetch --quiet origin $env:VCPKG_COMMIT
@@ -73,7 +80,8 @@ jobs:
           & "$env:VCPKG_INSTALLATION_ROOT\bootstrap-vcpkg.bat" -disableMetrics
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
-      - name: Restore vcpkg's packages
+      - &vcpkg_restore
+        name: Restore vcpkg's packages
         uses: actions/cache/restore@v4
         with:
           path: vcpkg-cache
@@ -96,7 +104,8 @@ jobs:
           "VCPKG_CACHE_KEY=vcpkg-$env:VCPKG_TRIPLET-$hash" >> $env:GITHUB_ENV
 
       # Saved under what it holds: a run that built nothing new saves nothing.
-      - name: Save vcpkg's packages
+      - &vcpkg_save
+        name: Save vcpkg's packages
         uses: actions/cache/save@v4
         with:
           path: vcpkg-cache
@@ -115,7 +124,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET="$env:VCPKG_TRIPLET"
           -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
-          -DRATCAST_VERSION="${{ steps.version.outputs.version }}"
+          -DRATCAST_VERSION="${{ needs.metadata.outputs.version }}"
           -DRATCAST_BUILD_TESTS=OFF -DRATCAST_BUILD_APP=ON
           -DRATCAST_WITH_FFMPEG=ON -DRATCAST_WITH_OPUS=ON -DRATCAST_WITH_WEBRTC_APM=ON
           -DRATCAST_UPDATES=ON
@@ -128,7 +137,7 @@ jobs:
       - name: Install
         run: |
           # Absolute: Qt's deploy script refuses a relative prefix.
-          $dir = "${{ github.workspace }}/package/${{ steps.version.outputs.name }}"
+          $dir = "${{ github.workspace }}/package/${{ env.PACKAGE_NAME }}"
           cmake --install build --config RelWithDebInfo --prefix $dir
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Force "$dir/licenses" | Out-Null
@@ -141,7 +150,7 @@ jobs:
       # decoders too, FFmpeg's own on Windows.
       - name: Check the package
         run: |
-          $dir = (Resolve-Path "package/${{ steps.version.outputs.name }}").Path
+          $dir = (Resolve-Path "package/${{ env.PACKAGE_NAME }}").Path
 
           # The updater fetches from GitHub over TLS: Windows' own, through Qt's plugin.
           if (-not (Test-Path "$dir/plugins/tls/qschannelbackend.dll")) { throw "Qt's TLS plugin is not in the package" }
@@ -171,7 +180,7 @@ jobs:
 
       - name: Zip
         run: |
-          $name = "${{ steps.version.outputs.name }}"
+          $name = "${{ env.PACKAGE_NAME }}"
           7z a -tzip "$name.zip" "./package/$name"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           7z a -tzip "$name-symbols.zip" ./build/bin/RelWithDebInfo/ratcast*.pdb
@@ -188,15 +197,15 @@ jobs:
             $iscc = & $find
           }
           if (-not $iscc) { throw "Inno Setup is not on the runner" }
-          $dir = (Resolve-Path "package/${{ steps.version.outputs.name }}").Path
-          & $iscc.FullName /Qp "/DPackageVersion=${{ steps.version.outputs.label }}" "/DPackageDir=$dir" "/O${{ github.workspace }}" app/installer/windows.iss
+          $dir = (Resolve-Path "package/${{ env.PACKAGE_NAME }}").Path
+          & $iscc.FullName /Qp "/DPackageVersion=${{ needs.metadata.outputs.label }}" "/DPackageDir=$dir" "/O${{ github.workspace }}" app/installer/windows.iss
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       # What it must do on a machine: put the app where it can update itself,
       # with its links, and take all of it away again, what an update added too.
       - name: Check the installer
         run: |
-          $setup = "${{ steps.version.outputs.name }}-setup.exe"
+          $setup = "${{ env.PACKAGE_NAME }}-setup.exe"
           $app = "$env:LOCALAPPDATA\Programs\ratcast"
           $process = Start-Process ".\$setup" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -PassThru -Wait
           if ($process.ExitCode) { throw "$setup`: exit code $($process.ExitCode)" }
@@ -217,15 +226,16 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.version.outputs.name }}
+          name: ${{ env.PACKAGE_NAME }}
           path: |
-            ${{ steps.version.outputs.name }}.zip
-            ${{ steps.version.outputs.name }}-setup.exe
-            ${{ steps.version.outputs.name }}-symbols.zip
+            ${{ env.PACKAGE_NAME }}.zip
+            ${{ env.PACKAGE_NAME }}-setup.exe
+            ${{ env.PACKAGE_NAME }}-symbols.zip
           compression-level: 0  # compressed already
           retention-days: 30
 
   linux:
+    needs: metadata
     name: Linux x64
     # An AppImage runs where glibc and PipeWire are at least this system's
     # (2.39, 1.0): Ubuntu 24.04, Debian 13, Fedora 40 and later.
@@ -233,6 +243,7 @@ jobs:
     permissions:
       contents: read
     env:
+      PACKAGE_NAME: ${{ format('ratcast-{0}-linux-x86_64', needs.metadata.outputs.label) }}
       VCPKG_TRIPLET: x64-linux-dynamic-release
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
     steps:
@@ -240,19 +251,6 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-
-      - name: Version
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" =~ ^refs/tags/v(.+)$ ]]; then
-            version="${BASH_REMATCH[1]}"
-            # The binaries say the tag's version (CMakeLists.txt, RATCAST_VERSION).
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-          else
-            version="dev-${GITHUB_SHA::8}"
-          fi
-          # The updater finds the package by this name (app/update/release.h).
-          echo "name=ratcast-$version-linux-x86_64" >> "$GITHUB_OUTPUT"
 
       # From the system: PipeWire and GIO (the AppImage uses the machine's, as
       # its daemon and desktop are), XCB's for a screen under X11, what vcpkg
@@ -274,12 +272,7 @@ jobs:
           git -C "$vcpkg" reset --quiet --hard FETCH_HEAD
           "$vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Restore vcpkg's packages
-        uses: actions/cache/restore@v4
-        with:
-          path: vcpkg-cache
-          key: vcpkg-${{ env.VCPKG_TRIPLET }}-
-          restore-keys: vcpkg-${{ env.VCPKG_TRIPLET }}-
+      - *vcpkg_restore
 
       - name: Install media libraries
         run: |
@@ -290,11 +283,7 @@ jobs:
           hash=$(find vcpkg-cache -type f -printf '%f\n' | sort | sha256sum | cut -c1-16)
           echo "VCPKG_CACHE_KEY=vcpkg-$VCPKG_TRIPLET-$hash" >> "$GITHUB_ENV"
 
-      - name: Save vcpkg's packages
-        uses: actions/cache/save@v4
-        with:
-          path: vcpkg-cache
-          key: ${{ env.VCPKG_CACHE_KEY }}
+      - *vcpkg_save
 
       - uses: jurplel/install-qt-action@v4
         with:
@@ -308,7 +297,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
           -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
-          -DRATCAST_VERSION="${{ steps.version.outputs.version }}"
+          -DRATCAST_VERSION="${{ needs.metadata.outputs.version }}"
           -DRATCAST_BUILD_TESTS=OFF -DRATCAST_BUILD_TOOLS=OFF -DRATCAST_BUILD_APP=ON
           -DRATCAST_WITH_FFMPEG=ON -DRATCAST_WITH_OPUS=ON -DRATCAST_WITH_WEBRTC_APM=ON
           -DRATCAST_UPDATES=ON
@@ -327,7 +316,7 @@ jobs:
           NO_STRIP: '1'  # linuxdeploy's strip is older than this system's binaries
           QML_SOURCES_PATHS: ${{ github.workspace }}/app/qml
         run: |
-          name="${{ steps.version.outputs.name }}"
+          name="${{ env.PACKAGE_NAME }}"
           DESTDIR=AppDir cmake --install build --prefix /usr
           objcopy --only-keep-debug AppDir/usr/bin/ratcast ratcast.debug
           strip --strip-unneeded AppDir/usr/bin/ratcast
@@ -357,7 +346,7 @@ jobs:
       # with none of Qt or vcpkg around.
       - name: Check the package
         run: |
-          name="${{ steps.version.outputs.name }}"
+          name="${{ env.PACKAGE_NAME }}"
           # The updater fetches from GitHub over TLS: the system's OpenSSL,
           # through Qt's plugin.
           ls AppDir/usr/plugins/tls/libqopensslbackend.so > /dev/null ||
@@ -383,13 +372,14 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.version.outputs.name }}
+          name: ${{ env.PACKAGE_NAME }}
           path: |
-            ${{ steps.version.outputs.name }}.AppImage
-            ${{ steps.version.outputs.name }}-symbols.tar.gz
+            ${{ env.PACKAGE_NAME }}.AppImage
+            ${{ env.PACKAGE_NAME }}-symbols.tar.gz
           retention-days: 30
 
   macos:
+    needs: metadata
     name: macOS arm64
     # The bundle runs on macOS 14 and later (CMAKE_OSX_DEPLOYMENT_TARGET), on
     # Apple Silicon. Signed ad hoc, not notarized: a first start is opened from
@@ -398,6 +388,7 @@ jobs:
     permissions:
       contents: read
     env:
+      PACKAGE_NAME: ${{ format('ratcast-{0}-macos-arm64', needs.metadata.outputs.label) }}
       VCPKG_TRIPLET: arm64-osx-dynamic-release
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       # FFmpeg as on the other systems, but the GPU encoders of PCs: on macOS
@@ -410,19 +401,6 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Version
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" =~ ^refs/tags/v(.+)$ ]]; then
-            version="${BASH_REMATCH[1]}"
-            # The binaries say the tag's version (CMakeLists.txt, RATCAST_VERSION).
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-          else
-            version="dev-${GITHUB_SHA::8}"
-          fi
-          # The updater finds the package by this name (app/update/release.h).
-          echo "name=ratcast-$version-macos-arm64" >> "$GITHUB_OUTPUT"
-
       - name: Pin vcpkg
         run: |
           vcpkg="${VCPKG_INSTALLATION_ROOT:-/usr/local/share/vcpkg}"
@@ -430,12 +408,7 @@ jobs:
           git -C "$vcpkg" reset --quiet --hard FETCH_HEAD
           "$vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Restore vcpkg's packages
-        uses: actions/cache/restore@v4
-        with:
-          path: vcpkg-cache
-          key: vcpkg-${{ env.VCPKG_TRIPLET }}-
-          restore-keys: vcpkg-${{ env.VCPKG_TRIPLET }}-
+      - *vcpkg_restore
 
       # Qt first: its action sets up Python, which would change what vcpkg's
       # meson builds run with.
@@ -456,11 +429,7 @@ jobs:
           hash=$(find vcpkg-cache -type f -exec basename {} \; | sort | shasum -a 256 | cut -c1-16)
           echo "VCPKG_CACHE_KEY=vcpkg-$VCPKG_TRIPLET-$hash" >> "$GITHUB_ENV"
 
-      - name: Save vcpkg's packages
-        uses: actions/cache/save@v4
-        with:
-          path: vcpkg-cache
-          key: ${{ env.VCPKG_CACHE_KEY }}
+      - *vcpkg_save
 
       - name: Configure
         run: >
@@ -468,7 +437,7 @@ jobs:
           -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake"
           -DVCPKG_TARGET_TRIPLET="$VCPKG_TRIPLET"
           -DCMAKE_PREFIX_PATH="$QT_ROOT_DIR"
-          -DRATCAST_VERSION="${{ steps.version.outputs.version }}"
+          -DRATCAST_VERSION="${{ needs.metadata.outputs.version }}"
           -DRATCAST_BUILD_TESTS=OFF -DRATCAST_BUILD_TOOLS=OFF -DRATCAST_BUILD_APP=ON
           -DRATCAST_WITH_FFMPEG=ON -DRATCAST_WITH_OPUS=ON -DRATCAST_WITH_WEBRTC_APM=ON
           -DRATCAST_UPDATES=ON
@@ -482,7 +451,7 @@ jobs:
       # unsigned, and what macdeployqt rewrote is signed anew.
       - name: Bundle
         run: |
-          name="${{ steps.version.outputs.name }}"
+          name="${{ env.PACKAGE_NAME }}"
           # From the build's own: macdeployqt strips what it deploys. Strip
           # keeps the binary's UUID, which the symbols are matched by.
           dsymutil build/bin/ratcast.app/Contents/MacOS/ratcast -o ratcast.dSYM
@@ -574,7 +543,7 @@ jobs:
       # for the updater, by ditto, which keeps the frameworks' links.
       - name: Package
         run: |
-          name="${{ steps.version.outputs.name }}"
+          name="${{ env.PACKAGE_NAME }}"
           mkdir dmg
           cp -R package/ratcast.app dmg/
           ln -s /Applications dmg/Applications
@@ -583,15 +552,16 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.version.outputs.name }}
+          name: ${{ env.PACKAGE_NAME }}
           path: |
-            ${{ steps.version.outputs.name }}.dmg
-            ${{ steps.version.outputs.name }}.zip
-            ${{ steps.version.outputs.name }}-symbols.tar.gz
+            ${{ env.PACKAGE_NAME }}.dmg
+            ${{ env.PACKAGE_NAME }}.zip
+            ${{ env.PACKAGE_NAME }}-symbols.tar.gz
           compression-level: 0  # compressed already
           retention-days: 30
 
   android:
+    needs: metadata
     name: Android arm64
     # An APK for Android 10 (API 29) and later on arm64: watching and talking
     # (docs/PLAN.md, stage 13), no updater — Android installs a newer APK over
@@ -604,6 +574,7 @@ jobs:
     permissions:
       contents: read
     env:
+      PACKAGE_NAME: ${{ format('ratcast-{0}-android-arm64', needs.metadata.outputs.label) }}
       VCPKG_TRIPLET: arm64-android-release
       VCPKG_BINARY_SOURCES: clear;files,${{ github.workspace }}/vcpkg-cache,readwrite
       # The NDK Qt 6.10 for Android is built with (r27c).
@@ -617,20 +588,6 @@ jobs:
         with:
           submodules: recursive
           persist-credentials: false
-
-      - name: Version
-        id: version
-        run: |
-          if [[ "$GITHUB_REF" =~ ^refs/tags/v(.+)$ ]]; then
-            version="${BASH_REMATCH[1]}"
-            # The APK says the tag's version, and its version code is made of
-            # it (CMakeLists.txt, RATCAST_VERSION; app/CMakeLists.txt).
-            echo "version=$version" >> "$GITHUB_OUTPUT"
-          else
-            version="dev-${GITHUB_SHA::8}"
-          fi
-          # The website offers it by this name (website/src/lib/release.ts).
-          echo "name=ratcast-$version-android-arm64" >> "$GITHUB_OUTPUT"
 
       # The SDK is the runner's; the NDK the one Qt wants, beside it. vcpkg
       # finds it by ANDROID_NDK_HOME, CMake's preset by ANDROID_NDK_ROOT.
@@ -651,12 +608,7 @@ jobs:
           git -C "$vcpkg" reset --quiet --hard FETCH_HEAD
           "$vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 
-      - name: Restore vcpkg's packages
-        uses: actions/cache/restore@v4
-        with:
-          path: vcpkg-cache
-          key: vcpkg-${{ env.VCPKG_TRIPLET }}-
-          restore-keys: vcpkg-${{ env.VCPKG_TRIPLET }}-
+      - *vcpkg_restore
 
       - name: Install media libraries
         run: |
@@ -668,11 +620,7 @@ jobs:
           hash=$(find vcpkg-cache -type f -printf '%f\n' | sort | sha256sum | cut -c1-16)
           echo "VCPKG_CACHE_KEY=vcpkg-$VCPKG_TRIPLET-$hash" >> "$GITHUB_ENV"
 
-      - name: Save vcpkg's packages
-        uses: actions/cache/save@v4
-        with:
-          path: vcpkg-cache
-          key: ${{ env.VCPKG_CACHE_KEY }}
+      - *vcpkg_save
 
       # Qt twice: the host's, whose tools (qsb, moc) the build runs, then
       # Android's, which the app links.
@@ -701,7 +649,7 @@ jobs:
           echo "QT_ANDROID=$QT_ROOT_DIR" >> "$GITHUB_ENV"
           QT_ANDROID="$QT_ROOT_DIR" cmake --preset android-app \
             -DCMAKE_BUILD_TYPE=RelWithDebInfo \
-            -DRATCAST_VERSION="${{ steps.version.outputs.version }}" \
+            -DRATCAST_VERSION="${{ needs.metadata.outputs.version }}" \
             -DRATCAST_BUILD_TESTS=OFF -DRATCAST_BUILD_TOOLS=OFF \
             -DRATCAST_WITH_FFMPEG=ON -DRATCAST_WITH_OPUS=ON -DRATCAST_WITH_WEBRTC_APM=ON
 
@@ -744,9 +692,9 @@ jobs:
           "$BUILD_TOOLS/zipalign" -P 16 -f 4 "$UNSIGNED_APK" aligned.apk
           "$BUILD_TOOLS/apksigner" sign --ks "$keystore" --ks-key-alias "$KEY_ALIAS" \
             --ks-pass env:KEYSTORE_PASSWORD --key-pass env:KEY_PASSWORD \
-            --out "${{ steps.version.outputs.name }}.apk" aligned.apk
+            --out "${{ env.PACKAGE_NAME }}.apk" aligned.apk
           rm -f "$keystore"
-          "$BUILD_TOOLS/apksigner" verify --print-certs "${{ steps.version.outputs.name }}.apk"
+          "$BUILD_TOOLS/apksigner" verify --print-certs "${{ env.PACKAGE_NAME }}.apk"
 
       # What the APK must hold: the app for arm64 asking for Android 10, every
       # library its libraries link — in it, or among those Android gives every
@@ -754,7 +702,7 @@ jobs:
       # licenses. The app's own library with its symbols goes aside.
       - name: Check the package
         run: |
-          name="${{ steps.version.outputs.name }}"
+          name="${{ env.PACKAGE_NAME }}"
           "$BUILD_TOOLS/aapt2" dump badging "$name.apk" > badging.txt
           grep -E "^package:|^minSdkVersion|^targetSdkVersion|^native-code" badging.txt
           grep -q "^package: name='app.ratcast'" badging.txt ||
@@ -812,10 +760,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.version.outputs.name }}
+          name: ${{ env.PACKAGE_NAME }}
           path: |
-            ${{ steps.version.outputs.name }}.apk
-            ${{ steps.version.outputs.name }}-symbols.tar.gz
+            ${{ env.PACKAGE_NAME }}.apk
+            ${{ env.PACKAGE_NAME }}-symbols.tar.gz
           compression-level: 0  # compressed already
           retention-days: 30
 
