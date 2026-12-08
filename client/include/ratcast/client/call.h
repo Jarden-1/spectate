@@ -226,9 +226,9 @@ struct CallConfig {
     /// What this side shares goes through relays — viewers that pass it on —
     /// while the copies through its uplink are short (SessionConfig::relays).
     bool relays = true;
-    bool screen_via_server = false;    ///< the game window goes through one server forwarder
-    bool screen_direct_first = false;  ///< try direct game shares before using the room server
-    bool managed_room = false;         ///< Spectate authorizes peers through its room directory
+    bool screen_via_server = false;      ///< the game window goes through one server forwarder
+    bool screen_direct_first = false;    ///< try direct game shares before using the room server
+    bool managed_room = false;           ///< Spectate authorizes peers through its room directory
     bool room_direct_endpoints = false;  ///< private automatic mapping and global IPv6 candidates
     /// A peer whose link stays silent this long is lost (librats' UDP idle
     /// timeout); zero: librats' own, 45 s. A link silent for less is kept,
@@ -518,7 +518,9 @@ private:
     static bool plays(const Playing<Player>& slot, const PeerId& peer, StreamId stream);
     std::optional<ReceivedVideoStats> stats_of(const Playing<VideoPlayer>& slot) const;
     template <typename Handler, typename... Args>
-    void notify(const Handler& handler, const Args&... args) const;
+    void notify(const Handler& handler, const Args&... args) const {
+        if (handler && !closing_) handler(args...);
+    }
     /// Under playing_: what this side needs of `peer`'s share told now and
     /// then, and what its viewers all play at followed.
     void keep_together(const PeerId& peer);
@@ -542,8 +544,8 @@ private:
     MediaService* media_ = nullptr;              ///< the node's
     librats::Rendezvous* rendezvous_ = nullptr;  ///< the node's, if it meets by peer id
     std::unique_ptr<class RoomDirect> room_direct_;
-    std::vector<Codec> decodes_;                 ///< what this side's presence says it decodes
-    std::vector<uint8_t> identity_;              ///< the card its presence carries, encoded
+    std::vector<Codec> decodes_;     ///< what this side's presence says it decodes
+    std::vector<uint8_t> identity_;  ///< the card its presence carries, encoded
     KnownServers known_servers_;
     /// The peers away, and what each member last said of itself: kept while
     /// it is away and as it comes back, until it says again.

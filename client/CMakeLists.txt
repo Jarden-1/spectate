@@ -8,6 +8,7 @@ add_library(ratcast_client STATIC
     src/audio_publisher.cpp
     src/book.cpp
     src/call.cpp
+    src/call_playback.cpp
     src/call_monitor.cpp
     src/camera.cpp
     src/camera_choice.cpp
@@ -21,6 +22,7 @@ add_library(ratcast_client STATIC
     src/key_link.cpp
     src/known_servers.cpp
     src/people.cpp
+    src/people_protocol.cpp
     src/log_file.cpp
     src/playback_meter.cpp
     src/quality_log.cpp

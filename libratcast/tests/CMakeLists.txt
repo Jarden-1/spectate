@@ -13,6 +13,7 @@ ratcast_add_test(libratcast_tests
         test_jitter_buffer.cpp
         test_media_service.cpp
         test_media_session.cpp
+        test_media_session_chat.cpp
         test_media_session_forwarding.cpp
         test_media_session_playout.cpp
         test_media_session_sealing.cpp
