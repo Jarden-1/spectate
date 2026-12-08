@@ -59,11 +59,13 @@
 | 改动 | 从哪里入手 | 依赖约定 |
 | --- | --- | --- |
 | 游戏菜单、原生卡牌、伴随进程 | [game/mod](../game/mod)、[game/bridge](../game/bridge)、[GameChannel](../app/src/game_channel.h) | 游戏插件与 Qt 通过 IPC 交换命令和状态。原生游戏对象留在插件内，跨进程传可序列化的数据。 |
-| 房间操作、请求和会话 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml)、[SpectateRoomSession.qml](../app/qml/SpectateRoomSession.qml)、[SpectateRoomRequest.qml](../app/qml/SpectateRoomRequest.qml)、[server/rooms](../server/rooms) | 界面发出用户操作，房间会话处理请求结果和成员状态，房间服务负责身份与权限判定。新增房间规则时先明确服务端权威状态，再处理界面反馈。 |
+| 房间操作、请求和会话 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml)、[SpectateRoomSession.qml](../app/qml/spectate/room/SpectateRoomSession.qml)、[SpectateRoomRequest.qml](../app/qml/spectate/room/SpectateRoomRequest.qml)、[server/rooms](../server/rooms) | 界面发出用户操作，房间会话处理请求结果和成员状态，房间服务负责身份与权限判定。新增房间规则时先明确服务端权威状态，再处理界面反馈。 |
 | 媒体和平台能力 | [app](../app)、[client](../client)、[engine](../engine)、[libratcast](../libratcast)、[server](../server) | CMake 的主要依赖方向为 app 使用 client，client 使用 engine 和 libratcast，engine 使用 libratcast，媒体服务也使用 libratcast。游戏房间号、Qt 控件和 Unity 类型留在各自的业务层。 |
 | Windows 安装、测试更新和网站 | [game/installer](../game/installer)、[tools](../tools)、[website/spectate](../website/spectate)、[website/src](../website/src) | 安装器负责本机文件与进程，发布脚本生成发行产物，下载页消费发布信息。上游 React 站点和观战静态页分别验证。 |
 
 完整文件清单见 [文件地图](SPECTATE-FILE-MAP.md)。新增目标或依赖时，先对照各目录的 `CMakeLists.txt`，通过已有目标和公开接口接入。平台调用按现有平台目录或适配入口放置，避免把 Windows 假设带进跨平台实现。
+
+新增实现时沿用文件地图的职责目录。入口与装配保留在其模块入口附近，配套实现和测试夹具放到已有的通话、联系人、媒体或 QML 组件目录。QML 使用相对目录导入和资源路径，桌面与游戏内入口继续由 `Ratcast` 模块注册。移动文件时同时检查 CMake 源文件清单、打包脚本、测试入口和文档链接。验证 QML 时运行从 `app/tests` 递归发现的测试，再从构建产物启动桌面和观战入口。
 
 ### 共同仓库与 Spectate 专项
 
@@ -73,41 +75,41 @@
 
 ### 浮层组件之间的接口
 
-房间根组件提供通话控制器、成员展示名和各角色的可见条件。通话浮层负责本地预览、远端摄像头、选中状态和切换计时，通过信号请求持久化位置、重新摆放或刷新成员。[通话浮层](../app/qml/SpectateSpeakerDock.qml)
+房间根组件提供通话控制器、成员展示名和各角色的可见条件。通话浮层负责本地预览、远端摄像头、选中状态和切换计时，通过信号请求持久化位置、重新摆放或刷新成员。[通话浮层](../app/qml/spectate/overlays/SpectateSpeakerDock.qml)
 
-通话和快捷聊天共用拖动手柄，房间工具栏、通话浮层与聊天窗共用图标按钮，工具栏提示由房间负责定位。[拖动手柄](../app/qml/SpectatePanelGrip.qml) · [图标按钮](../app/qml/SpectateRoomIcon.qml)
+通话和快捷聊天共用拖动手柄，房间工具栏、通话浮层与聊天窗共用图标按钮，工具栏提示由房间负责定位。[拖动手柄](../app/qml/spectate/controls/SpectatePanelGrip.qml) · [图标按钮](../app/qml/spectate/controls/SpectateRoomIcon.qml)
 
 Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色和原生挂接策略。[Windows 入口](../app/src/spectate_window.cpp)
 
-工具栏操作组接收原有通话控制器与房间角色，向房间回传悬停和录制请求。提示窗负责悬停延时，复制提示窗负责文案、宽度和退出动画，房间接收显示或尺寸反馈后更新原生窗口位置。房主批注窗接收批注模型及取帧时间的函数，将轨迹可见性反馈给房间快照。保留其原生窗口名和附着关系。[工具栏操作](../app/qml/SpectateRoomActions.qml) · [工具栏提示](../app/qml/SpectateToolbarHint.qml) · [房间提示](../app/qml/SpectateRoomToast.qml) · [房主批注窗](../app/qml/SpectateAnnotationSurface.qml) · [浮层组件测试](../app/tests/tst_spectate_native_surfaces.qml)
+工具栏操作组接收原有通话控制器与房间角色，向房间回传悬停和录制请求。提示窗负责悬停延时，复制提示窗负责文案、宽度和退出动画，房间接收显示或尺寸反馈后更新原生窗口位置。房主批注窗接收批注模型及取帧时间的函数，将轨迹可见性反馈给房间快照。保留其原生窗口名和附着关系。[工具栏操作](../app/qml/spectate/room/SpectateRoomActions.qml) · [工具栏提示](../app/qml/spectate/overlays/SpectateToolbarHint.qml) · [房间提示](../app/qml/spectate/overlays/SpectateRoomToast.qml) · [房主批注窗](../app/qml/spectate/annotations/SpectateAnnotationSurface.qml) · [浮层组件测试](../app/tests/qml/spectate/tst_spectate_native_surfaces.qml)
 
-游戏内完整聊天和快捷聊天接收同一个模型、草稿和错误。输入和发送通过信号交给房间根组件。快捷聊天自己维护预览队列和收起计时，点击预览时发出消息键。房间负责切换窗口和设定跳转目标，再调用完整聊天窗定位消息。[完整聊天](../app/qml/SpectateChatWindow.qml) · [快捷聊天](../app/qml/SpectateQuickChat.qml)
+游戏内完整聊天和快捷聊天接收同一个模型、草稿和错误。输入和发送通过信号交给房间根组件。快捷聊天自己维护预览队列和收起计时，点击预览时发出消息键。房间负责切换窗口和设定跳转目标，再调用完整聊天窗定位消息。[完整聊天](../app/qml/spectate/chat/SpectateChatWindow.qml) · [快捷聊天](../app/qml/spectate/chat/SpectateQuickChat.qml)
 
-桌面客户端负责聊天侧栏的摆放、全屏与进房条件。侧栏根据自身可见性和主窗口激活状态设置已读，管理消息滚动、草稿输入和附件，并通过信号请求主窗口打开图片。原有译文继续使用 `Main` 上下文。[桌面聊天侧栏](../app/qml/DesktopChatPane.qml)
+桌面客户端负责聊天侧栏的摆放、全屏与进房条件。侧栏根据自身可见性和主窗口激活状态设置已读，管理消息滚动、草稿输入和附件，并通过信号请求主窗口打开图片。原有译文继续使用 `Main` 上下文。[桌面聊天侧栏](../app/qml/desktop/DesktopChatPane.qml)
 
-设备授权与来电弹窗共用桌面窗口的 Overlay，调用成员和通话控制器提交决定，通过信号请求主窗口提醒。移动这两类弹窗时沿用 `Main` 翻译上下文，并核对弹窗模态、首个待接来电和允许／拒绝的入口。[桌面身份弹窗](../app/qml/DesktopIdentityDialogs.qml)
+设备授权与来电弹窗共用桌面窗口的 Overlay，调用成员和通话控制器提交决定，通过信号请求主窗口提醒。移动这两类弹窗时沿用 `Main` 翻译上下文，并核对弹窗模态、首个待接来电和允许／拒绝的入口。[桌面身份弹窗](../app/qml/desktop/DesktopIdentityDialogs.qml)
 
-桌面共享的选屏、切换、预览和画质设置使用通话控制器的原接口。实现集中后仍由同一个控制器管理共享请求的代次和取消，观战捕获通过原入口接入。[桌面共享实现](../app/call/call_sharing.cpp)
+桌面共享的选屏、切换、预览和画质设置使用通话控制器的原接口。实现集中后仍由同一个控制器管理共享请求的代次和取消，观战捕获通过原入口接入。[桌面共享实现](../app/call/media/call_sharing.cpp)
 
-观众播放器为通话控制器提供视频输出，内部管理提交帧率、停滞检测和视频内容矩形。观众批注沿用同一个提交时间，房主批注仍由房间取共享时钟。房间决定可见条件、离房和虚拟观众返回，并转发图像资源请求。Windows 通过 `spectateViewerSurface` 找到这个窗口。[观众播放器](../app/qml/SpectateViewerWindow.qml) · [房间入口](../app/qml/SpectateRoom.qml)
+观众播放器为通话控制器提供视频输出，内部管理提交帧率、停滞检测和视频内容矩形。观众批注沿用同一个提交时间，房主批注仍由房间取共享时钟。房间决定可见条件、离房和虚拟观众返回，并转发图像资源请求。Windows 通过 `spectateViewerSurface` 找到这个窗口。[观众播放器](../app/qml/spectate/overlays/SpectateViewerWindow.qml) · [房间入口](../app/qml/SpectateRoom.qml)
 
-主窗口管理导航、托盘、房间连接和窗口布局。首页自己管理房间码与昵称输入。共享目标选择器接收待选项并回传索引。质量面板渲染控制器的统计读数。三个顶端提示由一个组件统一管理叠放与超时，通过信号请求托盘提醒或入房。移动桌面 QML 字符串时保留 `Main` 翻译上下文。[首页](../app/qml/DesktopStartPage.qml) · [共享目标选择器](../app/qml/DesktopScreenChooser.qml) · [质量面板](../app/qml/DesktopQualityPane.qml) · [通知](../app/qml/DesktopNotices.qml)
+主窗口管理导航、托盘、房间连接和窗口布局。首页自己管理房间码与昵称输入。共享目标选择器接收待选项并回传索引。质量面板渲染控制器的统计读数。三个顶端提示由一个组件统一管理叠放与超时，通过信号请求托盘提醒或入房。移动桌面 QML 字符串时保留 `Main` 翻译上下文。[首页](../app/qml/desktop/DesktopStartPage.qml) · [共享目标选择器](../app/qml/desktop/DesktopScreenChooser.qml) · [质量面板](../app/qml/desktop/DesktopQualityPane.qml) · [通知](../app/qml/desktop/DesktopNotices.qml)
 
-桌面通话舞台管理画面、镜像、摄像头视图重挂接和共享预览。主窗口保留全屏状态和持久化的预览位置。普通／全屏控制栏通过信号请求主窗口开关侧栏、进入设置与退出全屏。邀请链接、成员静音和音量在房间侧栏维护。[通话舞台](../app/qml/DesktopCallStage.qml) · [房间侧栏](../app/qml/DesktopRoomSidebar.qml) · [普通控制](../app/qml/DesktopCallControls.qml) · [全屏控制](../app/qml/DesktopFullscreenControls.qml)
+桌面通话舞台管理画面、镜像、摄像头视图重挂接和共享预览。主窗口保留全屏状态和持久化的预览位置。普通／全屏控制栏通过信号请求主窗口开关侧栏、进入设置与退出全屏。邀请链接、成员静音和音量在房间侧栏维护。[通话舞台](../app/qml/desktop/DesktopCallStage.qml) · [房间侧栏](../app/qml/desktop/DesktopRoomSidebar.qml) · [普通控制](../app/qml/desktop/DesktopCallControls.qml) · [全屏控制](../app/qml/desktop/DesktopFullscreenControls.qml)
 
-游戏内成员面板只展示成员和发出限制人数、昵称、摄像头和移出请求，房间仍负责鉴权和请求。辅助设置页负责自己的草稿和提醒勾选，房间负责保存状态和执行更新动作。IPC 轮询先按顺序分发命令，再发布房间生成的完整快照。[成员面板](../app/qml/SpectateMemberRoster.qml) · [辅助设置](../app/qml/SpectateAuxiliarySettings.qml) · [游戏通信](../app/qml/SpectateGameBridge.qml)
+游戏内成员面板只展示成员和发出限制人数、昵称、摄像头和移出请求，房间仍负责鉴权和请求。辅助设置页负责自己的草稿和提醒勾选，房间负责保存状态和执行更新动作。IPC 轮询先按顺序分发命令，再发布房间生成的完整快照。[成员面板](../app/qml/spectate/room/SpectateMemberRoster.qml) · [辅助设置](../app/qml/spectate/settings/SpectateAuxiliarySettings.qml) · [游戏通信](../app/qml/spectate/room/SpectateGameBridge.qml)
 
-入房表单接收当前昵称、人数和请求状态，发出加入、开房、昵称确认和人数变更信号。房间根组件负责房号规范化、可用性检查和会话生命周期。个人昵称校验由桌面表单、游戏 IPC 和成员面板的个人名字入口共用，负责草稿防抖、回包有效性和错误提示。成员面板提交的个人校验优先于普通草稿，离房时取消属于该面板的请求。房内昵称仍走房间会话并独立记录进行状态，避免其他房间操作的回包完成个人校验。[入房表单](../app/qml/SpectateRoomEntry.qml) · [昵称校验](../app/qml/SpectateNicknameValidation.qml) · [回归测试](../app/tests/tst_spectate_room_entry.qml)
+入房表单接收当前昵称、人数和请求状态，发出加入、开房、昵称确认和人数变更信号。房间根组件负责房号规范化、可用性检查和会话生命周期。个人昵称校验由桌面表单、游戏 IPC 和成员面板的个人名字入口共用，负责草稿防抖、回包有效性和错误提示。成员面板提交的个人校验优先于普通草稿，离房时取消属于该面板的请求。房内昵称仍走房间会话并独立记录进行状态，避免其他房间操作的回包完成个人校验。[入房表单](../app/qml/spectate/room/SpectateRoomEntry.qml) · [昵称校验](../app/qml/spectate/room/SpectateNicknameValidation.qml) · [回归测试](../app/tests/qml/spectate/tst_spectate_room_entry.qml)
 
-房间维护组件统一处理自动与手动检查、版本提示、进度轮询和卸载互斥。通过信号向房间请求打开提示或进度页、保存或清除跳过提醒。设置页和游戏 IPC 共用同一流程；安装器仍通过通话控制器启动，并在游戏退出后应用。修改这条路径时用模拟更新器验证页面状态、过期状态和启动失败，再用隔离安装事务验证实际文件替换和退出时机。[房间维护](../app/qml/SpectateRoomMaintenance.qml) · [通话控制器的更新入口](../app/call/spectate_call.cpp) · [维护组件测试](../app/tests/tst_spectate_room_maintenance.qml)
+房间维护组件统一处理自动与手动检查、版本提示、进度轮询和卸载互斥。通过信号向房间请求打开提示或进度页、保存或清除跳过提醒。设置页和游戏 IPC 共用同一流程；安装器仍通过通话控制器启动，并在游戏退出后应用。修改这条路径时用模拟更新器验证页面状态、过期状态和启动失败，再用隔离安装事务验证实际文件替换和退出时机。[房间维护](../app/qml/spectate/settings/SpectateRoomMaintenance.qml) · [通话控制器的更新入口](../app/call/spectate_call.cpp) · [维护组件测试](../app/tests/qml/spectate/tst_spectate_room_maintenance.qml)
 
-媒体会话持有流、节点和计时器。消息入口负责解析和分发，密封负责密钥的分发、轮转与开封，收帧负责帧处理与顺序交付，转发负责中继分配及路径反馈，播放同步负责汇合时钟和进度。流私有定义标明各对象的锁范围。修改共享状态时，沿所有使用者核对加锁顺序、时间基准和锁外回调。媒体测试共用内存网络与虚拟时钟，按基础会话、聊天与附件、转发、播放同步和密封组织。[消息入口](../libratcast/src/session/media_session_wire.cpp) · [密封](../libratcast/src/session/media_session_sealing.cpp) · [收帧](../libratcast/src/session/media_session_receive.cpp) · [转发](../libratcast/src/session/media_session_relay.cpp) · [播放同步](../libratcast/src/session/media_session_playout.cpp) · [流状态](../libratcast/src/session/media_session_stream.h) · [媒体测试夹具](../libratcast/tests/media_session_fixture.h)
+媒体会话持有流、节点和计时器。消息入口负责解析和分发，密封负责密钥的分发、轮转与开封，收帧负责帧处理与顺序交付，转发负责中继分配及路径反馈，播放同步负责汇合时钟和进度。流私有定义标明各对象的锁范围。修改共享状态时，沿所有使用者核对加锁顺序、时间基准和锁外回调。媒体测试共用内存网络与虚拟时钟，按基础会话、聊天与附件、转发、播放同步和密封组织。[消息入口](../libratcast/src/session/media/media_session_wire.cpp) · [密封](../libratcast/src/session/media/media_session_sealing.cpp) · [收帧](../libratcast/src/session/media/media_session_receive.cpp) · [转发](../libratcast/src/session/media/media_session_relay.cpp) · [播放同步](../libratcast/src/session/media/media_session_playout.cpp) · [流状态](../libratcast/src/session/media/media_session_stream.h) · [媒体测试夹具](../libratcast/tests/media_session/media_session_fixture.h)
 
-客户端通话的连接和发布仍从 `Call` 进入，观看选择、接收订阅和声音混合在播放实现处理。Qt 控制器持有通话状态，通过同一接口提供设备、成员音量和统计。联系人协议实现集中编码、链接和密钥派生，成员状态由 `People` 管理。通话测试按连接与媒体场景分文件，共用夹具和现有用例名。[客户端播放](../client/src/call_playback.cpp) · [Qt 设备](../app/call/call_devices.cpp) · [Qt 成员音量](../app/call/call_hearing.cpp) · [Qt 统计](../app/call/call_statistics.cpp) · [联系人协议](../client/src/people_protocol.cpp)
+客户端通话的连接和发布仍从 `Call` 进入，观看选择、接收订阅和声音混合在播放实现处理。Qt 控制器持有通话状态，通过同一接口提供设备、成员音量和统计。联系人协议实现集中编码、链接和密钥派生，成员状态由 `People` 管理。通话测试按连接与媒体场景分文件，共用夹具和现有用例名。[客户端播放](../client/src/call/call_playback.cpp) · [Qt 设备](../app/call/media/call_devices.cpp) · [Qt 成员音量](../app/call/media/call_hearing.cpp) · [Qt 统计](../app/call/media/call_statistics.cpp) · [联系人协议](../client/src/people/people_protocol.cpp)
 
-群组的公开操作、群组消息和出席状态集中在群组实现里，继续使用 `People::State` 中的同一份账本和同一把锁。调整群组协议或状态时同时检查重置前后密钥、成员记录、跨设备同步及会合键更新。网络消息在锁内积累回调结果，释放锁后通知应用。[群组实现](../client/src/people_groups.cpp) · [联系人私有状态](../client/src/people_state.h) · [成员与群组回归](../client/tests/test_people.cpp)
+群组的公开操作、群组消息和出席状态集中在群组实现里，继续使用 `People::State` 中的同一份账本和同一把锁。调整群组协议或状态时同时检查重置前后密钥、成员记录、跨设备同步及会合键更新。网络消息在锁内积累回调结果，释放锁后通知应用。[群组实现](../client/src/people/people_groups.cpp) · [联系人私有状态](../client/src/people/people_state.h) · [成员与群组回归](../client/tests/test_people.cpp)
 
-设备配对实现集中管理设备链接、等待授权、身份接收和拒绝。它与联系人及群组共用账本、锁和锁外回调，主文件在刷新会合键、收到节点问候和断开时调用配对入口。配对的回归范围包括已请求后取消、迟到的授权、授权设备重新连接后的身份确认及落盘恢复。[设备配对](../client/src/people_pairing.cpp) · [配对回归](../client/tests/test_people.cpp)
+设备配对实现集中管理设备链接、等待授权、身份接收和拒绝。它与联系人及群组共用账本、锁和锁外回调，主文件在刷新会合键、收到节点问候和断开时调用配对入口。配对的回归范围包括已请求后取消、迟到的授权、授权设备重新连接后的身份确认及落盘恢复。[设备配对](../client/src/people/people_pairing.cpp) · [配对回归](../client/tests/test_people.cpp)
 
 ### 各层的编码要求
 

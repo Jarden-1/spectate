@@ -2,8 +2,8 @@ ratcast_add_test(client_tests
     SOURCES
         test_over_librats.cpp
         test_audio_pipeline.cpp
-        test_call.cpp
-        test_call_media.cpp
+        call/test_call.cpp
+        call/test_call_media.cpp
         test_call_monitor.cpp
         test_camera_choice.cpp
         test_chat_files.cpp

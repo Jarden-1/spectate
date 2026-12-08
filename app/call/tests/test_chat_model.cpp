@@ -1,7 +1,7 @@
 // What is said as QML lists it: in the order it was said, each once, read or
 // not; and a text shown as it was written, its web links made links.
 
-#include "chat_model.h"
+#include "chat/chat_model.h"
 
 #include <gtest/gtest.h>
 

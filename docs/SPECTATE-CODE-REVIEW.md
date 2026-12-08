@@ -33,13 +33,13 @@ flowchart LR
 | 文件 | 行数 | 处理建议 |
 | --- | ---: | --- |
 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 3,392 | 自有产品最先拆的文件。网络会话、设置和多块 UI 有清楚的独立生命周期。 |
-| [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 1,081 | 按激光、阵容和共用说明拆。保住当前的一套提示卡。 |
+| [SpectateMarkLayer.qml](../app/qml/spectate/annotations/SpectateMarkLayer.qml) | 1,081 | 按激光、阵容和共用说明拆。保住当前的一套提示卡。 |
 | [main.cpp](../app/src/main.cpp) | 933 | 从应用启动中抽出 Windows 游戏窗口与浮层协调。 |
 | [SpectatePlugin.cs](../game/mod/SpectatePlugin.cs) | 869 | 将生命周期、IPC／快照发布和 Unity 回退绘制辨出接口，优先处理快照恢复和设置差异。 |
 | [call_controller.cpp](../app/call/call_controller.cpp) | 2,274 | 自有改动主要集中在观战桥接和产品策略，适合先提取这些部分。 |
 | [Main.qml](../app/qml/Main.qml) | 3,617 | 主要是上游通用界面，相对上游增加 74 行、删除 13 行。等有具体变更需求时再动相关区块。 |
-| [media_session.cpp](../libratcast/src/session/media_session.cpp) | 2,404 | 会话时序与转发行为集中，已有大规模验证。优先用测试保护路由和拥塞边界。 |
-| [test_media_session.cpp](../libratcast/tests/test_media_session.cpp) | 2,429 | 主要体量来自测试场景。继续按行为组织测试即可，拆分取决于复用或定位错误的需要。 |
+| [media_session.cpp](../libratcast/src/session/media/media_session.cpp) | 2,404 | 会话时序与转发行为集中，已有大规模验证。优先用测试保护路由和拥塞边界。 |
+| [test_media_session.cpp](../libratcast/tests/media_session/test_media_session.cpp) | 2,429 | 主要体量来自测试场景。继续按行为组织测试即可，拆分取决于复用或定位错误的需要。 |
 
 ## 审查发现
 
@@ -47,12 +47,12 @@ flowchart LR
 | --- | --- | --- | --- |
 | R01 | P1 | **完整安装和自动更新对同一个插件目录采取不同策略。** 安装器把文件逐个覆盖进现有目录，随后替换更新器，缺少对现有版本和整套插件的事务保护。测试更新器先验哈希，再用目录交换并尝试回滚。静态确认。 [安装器](../game/installer/Installer.cs#L34) · [目录复制](../game/installer/Installer.cs#L142) · [测试更新器](../game/installer/TestUpdater.cs#L333) | 提取两条入口共用的目标版本检查、暂存校验和提交步骤。首次安装、覆盖安装、旧版包误覆盖和中断恢复可分开测，报错后原版本应可启动。 |
 | R02 | P1 | **构建目录会把上次的文件带进下一版。** 打包脚本反复向固定的桌面包和插件暂存目录复制；发布脚本再遍历整个暂存目录生成清单。源码中删掉的资源，如果仍在增量暂存目录中，会跟着出包。静态风险。 [固定路径](../tools/build-game-mod.ps1#L17) · [复制](../tools/build-game-mod.ps1#L40) · [生成清单](../tools/publish-test-update.ps1#L30) | 每次发布用新暂存目录、显式清单和整包核验。在临时目录种入旧文件，确认新包和更新清单中都没有该文件。 |
-| R03 | P1 | **观战专属回归检查没有接入现有 CI。** 上游工作流跑 CTest 和 Vite 构建，本批运行的 Qt Quick 观战用例、Node 房间用例和 C# 品质比较在仓库中各自独立。当前构建的 CI 配置未找到三者的入口。静态确认。 [CI](../.github/workflows/ci.yml#L55) · [Qt 用例](../app/tests/tst_spectate_marks.qml) · [房间用例](../server/rooms/annotations.test.mjs) · [品质用例](../game/tests/TierTooltipTextTests.cs) | 先把现有三套基础检查接入，再新增安装和退出后应用的回归。涉及自有游戏二进制文件的检查保留在本地或授权构建机。 |
+| R03 | P1 | **观战专属回归检查没有接入现有 CI。** 上游工作流跑 CTest 和 Vite 构建，本批运行的 Qt Quick 观战用例、Node 房间用例和 C# 品质比较在仓库中各自独立。当前构建的 CI 配置未找到三者的入口。静态确认。 [CI](../.github/workflows/ci.yml#L55) · [Qt 用例](../app/tests/qml/spectate/tst_spectate_marks.qml) · [房间用例](../server/rooms/annotations.test.mjs) · [品质用例](../game/tests/TierTooltipTextTests.cs) | 先把现有三套基础检查接入，再新增安装和退出后应用的回归。涉及自有游戏二进制文件的检查保留在本地或授权构建机。 |
 | R04 | P2 | **一次查卡异常可能持续禁用后续快照。** `PublishVisibleCards` 捕获异常后设置 `cardReadFailed`，以后直接返回。当前文件中没有重置该标记的路径，房间变化也不会恢复。静态确认，触发频率待实机确认。 [读取与限制](../game/mod/SpectatePlugin.cs#L204) · [捕获异常](../game/mod/SpectatePlugin.cs#L239) | 区分过渡场景异常与持续不兼容，按场景或会话重新尝试，日志限流。用一次失败后恢复和持续失败两种场景复核。 |
 | R05 | P2 | **Qt 主设置与 Unity 回退设置已出现功能差异。** 两端共用设置值和动作，但各自绘制。Qt 游戏音量滑块最高为 2，Unity 回退只能显示和选择 0–1。Qt 有录像分辨率和下拉格式，回退格式用按钮切换，回退没有分辨率行。静态确认。 [Unity 设置](../game/mod/SpectatePlugin.cs#L559) · [Qt 音量](../app/qml/SpectateRoom.qml#L3244) · [Qt 录制选项](../app/qml/SpectateRoom.qml#L3315) | 共用设置键、默认值、取值范围和能力定义，继续允许两种渲染路径。增加主面板与回退的字段对照和同一值往返验证。 |
 | R06 | P2 | **房间控制的超时和解析散落。** 创建／加入有请求计时器，续租和房间变更直接持有 XHR；待完成的请求会阻止后续轮询。缺少逐请求截止时间时，最终会走 30 秒的房间失联路径。两个成功回调直接解析 JSON。静态确认，网络发生频率待实测。 [加入](../app/qml/SpectateRoom.qml#L339) · [续租和变更](../app/qml/SpectateRoom.qml#L427) · [失联收尾](../app/qml/SpectateRoom.qml#L804) | 在房间会话中统一截止时间、返回值校验和关闭时取消，区分暂时断线与被踢出。验收包含超时后恢复、非 JSON 响应和过期回复。 |
 | R07 | P2 | **`SpectateRoom.qml` 有 3,392 行且状态、请求与布局互相引用。** 根组件同时负责开房、成员续租、C# 命令、设置、更新提示、浮层定位、聊天、摄像头和观众播放。它已抽出了常用控件，但内部组件仍可直接读取大量外层 ID。 [状态](../app/qml/SpectateRoom.qml#L63) · [命令](../app/qml/SpectateRoom.qml#L516) · [布局](../app/qml/SpectateRoom.qml#L817) | 先抽房间会话和设置状态，再抽聊天、成员或摄像头中的一块。保持 QML 绑定单向，组件只接收本功能需要的数据并发出意图。用原入口验证房主、观众和虚拟观众。 |
-| R08 | P2 | **`SpectateMarkLayer.qml` 有 1,081 行，激光渲染与查卡展示耦合。** 同一个层处理手势、视频坐标、怪物弹窗、卡面和原生富文本解析。怪物物品和技能共用 `cardNote` 是有价值的复用。 [输入](../app/qml/SpectateMarkLayer.qml#L33) · [怪物面板](../app/qml/SpectateMarkLayer.qml#L295) · [原生富文本](../app/qml/SpectateMarkLayer.qml#L762) | 以激光层、阵容弹窗和共用提示卡为界拆分。优先保住同一视频坐标变换、弹层层级及悬停共用逻辑。用宽窄窗口、键鼠退出和数字对齐做回归。 |
+| R08 | P2 | **`SpectateMarkLayer.qml` 有 1,081 行，激光渲染与查卡展示耦合。** 同一个层处理手势、视频坐标、怪物弹窗、卡面和原生富文本解析。怪物物品和技能共用 `cardNote` 是有价值的复用。 [输入](../app/qml/spectate/annotations/SpectateMarkLayer.qml#L33) · [怪物面板](../app/qml/spectate/annotations/SpectateMarkLayer.qml#L295) · [原生富文本](../app/qml/spectate/annotations/SpectateMarkLayer.qml#L762) | 以激光层、阵容弹窗和共用提示卡为界拆分。优先保住同一视频坐标变换、弹层层级及悬停共用逻辑。用宽窄窗口、键鼠退出和数字对齐做回归。 |
 | R09 | P2 | **原生窗体适配跨越启动文件和业务状态。** `app/src/main.cpp` 里，游戏窗口跟随逻辑同时处理采集排除、光标、输入拦截、窗口几何和浮层截图。C++ 通过字符串属性名更新 QML。 [窗口注册](../app/src/main.cpp#L631) · [事件与截图](../app/src/main.cpp#L662) · [定位](../app/src/main.cpp#L835) | 抽出 Windows 窗口协调层，让 `main()` 保留启动和注入。按窗口前后台、混合 DPI、全屏、输入焦点和画面采集分别复核。 |
 | R10 | P2 | **跨进程与服务器协议依赖多处手写同名字段。** 游戏侧命令是字符串和 JSON，由 `GameChannel` 逐个读取，QML 用大 `switch` 分发。卡牌序列化还要同时遵守 Unity 命令 62 KiB 策略、Qt 读取 65,536 字节及 HTTP 64 KiB 上限。兼容和体积变化需要跨三个入口推断。 [Unity 快照](../game/mod/SpectatePlugin.cs#L204) · [IPC](../app/src/game_channel.h#L19) · [命令](../app/qml/SpectateRoom.qml#L516) · [HTTP 限制](../server/rooms/index.mjs#L111) | 给命令、状态和卡牌载荷建立一份契约和跨端夹具。边界样本使用最终编码字节数，包含长中文、多卡阵容、未知字段和旧版本。 |
 | R11 | P2 | **卡牌提取有共用函数，也有三处重复组装。** 实时物品、实时技能与怪物阵容各自填写名称、角色、主动和被动效果等字段；读取原生效果和冷却格式已有复用。数据来源和生命周期不同，当前可共用的是规范化和输出逻辑。 [实时物品和技能](../game/mod/VisibleCards.cs#L140) · [怪物阵容](../game/mod/VisibleCards.cs#L238) · [共用效果](../game/mod/VisibleCards.cs#L335) | 保留不同来源的适配，将可见说明字段组装和校验收敛。使用相同技能在实时场景和怪物阵容里核对两套来源，关注品质数值、冷却和附魔。 |
@@ -68,8 +68,8 @@ flowchart LR
 | --- | --- |
 | 房主、真实观众、虚拟观众 | 游戏内主路径由同一个 `SpectateRoom` 承载，房主与观众共用 `RoomActions`。虚拟观众是用独立身份和配置打开同类窗口的联调入口。 [房间工具栏](../app/qml/SpectateRoom.qml#L1642) · [通用按钮组](../app/qml/SpectateRoom.qml#L1912) · [虚拟进程](../app/src/main.cpp#L78) |
 | 基础视觉组件 | `GamePlate`、`SpectateButton`、`RoomIcon` 已统一表面和交互。设备、人数与部分设置复用 `SettingsPicker`，后续可在职责稳定后独立成文件。 [视觉基础](../app/qml/SpectateRoom.qml#L1222) · [选择器](../app/qml/SpectateRoom.qml#L2835) |
-| 卡牌说明 | 普通查卡、怪物物品与技能使用同一提示卡。卡牌取数复用原生 tooltip 和品质对比算法。 [提示卡](../app/qml/SpectateMarkLayer.qml#L670) · [品质算法](../game/mod/TierTooltipText.cs) |
-| 基础媒体与测试 | `app → client → engine / libratcast` 已分出布局控制、音视频管道和传输。固定中继的行为有原生回归套件，可约束后续产品改动。 [构建依赖顺序](../CMakeLists.txt#L86) · [媒体会话测试](../libratcast/tests/test_media_session.cpp) |
+| 卡牌说明 | 普通查卡、怪物物品与技能使用同一提示卡。卡牌取数复用原生 tooltip 和品质对比算法。 [提示卡](../app/qml/spectate/annotations/SpectateMarkLayer.qml#L670) · [品质算法](../game/mod/TierTooltipText.cs) |
+| 基础媒体与测试 | `app → client → engine / libratcast` 已分出布局控制、音视频管道和传输。固定中继的行为有原生回归套件，可约束后续产品改动。 [构建依赖顺序](../CMakeLists.txt#L86) · [媒体会话测试](../libratcast/tests/media_session/test_media_session.cpp) |
 | 官网与上游站点 | `website/spectate/index.html` 是观战下载页，`website/src/` 保留上游 React 站，二者有不同发布入口。各自保持简单，发布时用版本一致性检查连接。 [独立下载页](../website/spectate/index.html) · [上游站](../website/src/App.tsx) |
 
 ## 重构顺序

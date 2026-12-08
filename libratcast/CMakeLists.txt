@@ -12,14 +12,14 @@ add_library(ratcast
     src/session/chat.cpp
     src/session/common_delay.cpp
     src/session/media_service.cpp
-    src/session/media_session.cpp
-    src/session/media_session_chat.cpp
-    src/session/media_session_playout.cpp
-    src/session/media_session_receive.cpp
-    src/session/media_session_relay.cpp
-    src/session/media_session_presence.cpp
-    src/session/media_session_sealing.cpp
-    src/session/media_session_wire.cpp
+    src/session/media/media_session.cpp
+    src/session/media/media_session_chat.cpp
+    src/session/media/media_session_playout.cpp
+    src/session/media/media_session_receive.cpp
+    src/session/media/media_session_relay.cpp
+    src/session/media/media_session_presence.cpp
+    src/session/media/media_session_sealing.cpp
+    src/session/media/media_session_wire.cpp
     src/session/peer_clock.cpp
     src/session/plain_text.cpp
     src/session/presence.cpp

@@ -6,9 +6,9 @@
 add_library(ratcast_client STATIC
     src/audio_player.cpp
     src/audio_publisher.cpp
-    src/book.cpp
-    src/call.cpp
-    src/call_playback.cpp
+    src/people/book.cpp
+    src/call/call.cpp
+    src/call/call_playback.cpp
     src/call_monitor.cpp
     src/camera.cpp
     src/camera_choice.cpp
@@ -17,14 +17,14 @@ add_library(ratcast_client STATIC
     src/data_player.cpp
     src/data_publisher.cpp
     src/file_exchange.cpp
-    src/group.cpp
-    src/identity.cpp
+    src/people/group.cpp
+    src/people/identity.cpp
     src/key_link.cpp
     src/known_servers.cpp
-    src/people.cpp
-    src/people_groups.cpp
-    src/people_pairing.cpp
-    src/people_protocol.cpp
+    src/people/people.cpp
+    src/people/people_groups.cpp
+    src/people/people_pairing.cpp
+    src/people/people_protocol.cpp
     src/log_file.cpp
     src/playback_meter.cpp
     src/quality_log.cpp

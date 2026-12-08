@@ -1,9 +1,9 @@
 ratcast_add_test(call_controller_tests
     OWN_MAIN
     SOURCES
-        test_call_controller.cpp
-        test_call_controller_media.cpp
-        test_call_controller_people.cpp
+        controller/test_call_controller.cpp
+        controller/test_call_controller_media.cpp
+        controller/test_call_controller_people.cpp
         test_chat_model.cpp
         test_members_model.cpp
     LIBS

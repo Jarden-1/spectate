@@ -8,7 +8,13 @@ import QtQuick.Dialogs
 import QtQuick.Layouts
 import QtQuick.Shapes
 import Ratcast.Call
-import "SpectateCardSnapshot.js" as CardSnapshot
+import "spectate/annotations/SpectateCardSnapshot.js" as CardSnapshot
+import "spectate/annotations"
+import "spectate/chat"
+import "spectate/controls"
+import "spectate/overlays"
+import "spectate/room"
+import "spectate/settings"
 
 ApplicationWindow {
     id: root

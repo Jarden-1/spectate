@@ -82,7 +82,7 @@
 #include <thread>
 #include <vector>
 
-#include "chat_model.h"
+#include "chat/chat_model.h"
 #include "members_model.h"
 #include "people_controller.h"
 #include "ratcast/client/call.h"

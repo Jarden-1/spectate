@@ -44,7 +44,8 @@ try {
         'Unity.TextMeshPro', 'Unity.Addressables', 'Unity.ResourceManager', 'TheBazaarRuntime', 'BazaarGameClient', 'BazaarGameShared', 'FMODUnity',
         'Newtonsoft.Json'
     ) | ForEach-Object { "/reference:$managed/$_.dll" }
-    $sources = Get-ChildItem -LiteralPath "$repo/game/mod" -Filter '*.cs' | Select-Object -ExpandProperty FullName
+    $sources = Get-ChildItem -LiteralPath "$repo/game/mod", "$repo/game/mod/ui" -Filter '*.cs' -File |
+        Select-Object -ExpandProperty FullName
     & $Csc /nologo /target:library /nostdlib "/out:$stage/BazzarSpectate.dll" @references `
         "/reference:$bepInEx" "/reference:$game/BepInEx/core/0Harmony.dll" @sources
     if ($LASTEXITCODE) { throw 'Game plugin compilation failed.' }

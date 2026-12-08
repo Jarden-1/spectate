@@ -5,19 +5,19 @@
 # static QML module: the app links its plugin.
 
 qt_add_library(ratcast_call STATIC
-    attachments.cpp
-    attachments.h
-    call_chat.cpp
+    chat/attachments.cpp
+    chat/attachments.h
+    chat/call_chat.cpp
     call_controller.cpp
     call_controller.h
-    call_devices.cpp
-    call_hearing.cpp
-    call_statistics.cpp
-    call_recording.cpp
-    call_sharing.cpp
+    media/call_devices.cpp
+    media/call_hearing.cpp
+    media/call_statistics.cpp
+    media/call_recording.cpp
+    media/call_sharing.cpp
     spectate_call.cpp
-    chat_model.cpp
-    chat_model.h
+    chat/chat_model.cpp
+    chat/chat_model.h
     members_model.cpp
     members_model.h
     people_controller.cpp
@@ -32,7 +32,10 @@ qt_add_qml_module(ratcast_call
     DEPENDENCIES Ratcast.Video
 )
 
-target_include_directories(ratcast_call PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}")
+target_include_directories(ratcast_call
+    PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}"
+    PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/chat"
+)
 target_link_libraries(ratcast_call PUBLIC Qt6::Quick ratcast::client ratcast_video PRIVATE qrcodegen)
 target_compile_definitions(ratcast_call PRIVATE
     RATCAST_DEFAULT_SERVER="${RATCAST_DEFAULT_SERVER}")

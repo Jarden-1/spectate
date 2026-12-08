@@ -9,6 +9,7 @@ import Qt.labs.platform as Platform
 import Ratcast.Call
 import Ratcast.Update
 import Ratcast.Video
+import "desktop"
 
 // One window, three faces: the start (the rat, alive — RatLogo — a name, a
 // room to make or a link to join), joining, and the room. CallController says which. In the room, the
