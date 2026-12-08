@@ -88,6 +88,10 @@ struct Call::Published {
     }
     virtual Result<void> set_size(uint32_t, bool) { return fail(Errc::InvalidArgument); }
 
+    virtual Result<void> set_cadence(VideoCadence, VideoPublisher::EndHandler) {
+        return fail(Errc::InvalidArgument);
+    }
+
     const std::string label;
     /// Pictures other than a camera's: what a recording takes before those
     /// watched.
@@ -134,6 +138,13 @@ struct Call::PublishedAs final : Published {
         } else {
             return Published::set_size(max_lines, adapt);
         }
+    }
+
+    Result<void> set_cadence(VideoCadence cadence, VideoPublisher::EndHandler completed) override {
+        if constexpr (kVideo)
+            return publisher.set_cadence(cadence, std::move(completed));
+        else
+            return Published::set_cadence(cadence, std::move(completed));
     }
 
     std::mutex switching;  ///< over `source`, for switch_source()
@@ -727,6 +738,14 @@ Result<void> Call::set_video_size(StreamId stream, uint32_t max_lines, bool adap
         published = it->second;
     }
     return published->set_size(max_lines, adapt);
+}
+
+Result<void> Call::set_video_cadence(StreamId stream, VideoCadence cadence,
+                                     VideoPublisher::EndHandler completed) {
+    std::lock_guard lock(publishing_);
+    const auto it = published_.find(stream);
+    if (it == published_.end()) return fail(Errc::InvalidArgument);
+    return it->second->set_cadence(cadence, std::move(completed));
 }
 
 void Call::unpublish(StreamId stream) {

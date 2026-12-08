@@ -166,6 +166,7 @@ public:
     /// What the encoder should aim at now.
     uint32_t target() const noexcept { return target_; }
     const BitrateLimits& limits() const noexcept { return limits_; }
+    std::optional<uint32_t> set_limits(BitrateLimits limits) noexcept;
 
     /// Whether `signal` reports a path this stream overuses (overuses()).
     bool overused(const PathSignal& signal) const noexcept { return overuses(signal, lifetime_); }
@@ -196,7 +197,7 @@ public:
 private:
     std::optional<uint32_t> set_target(double bits_per_second) noexcept;
 
-    const BitrateLimits limits_;
+    BitrateLimits limits_;
     const Duration lifetime_;
     uint32_t target_;
     /// The rate at which a full path last filled up; forgotten once the paths

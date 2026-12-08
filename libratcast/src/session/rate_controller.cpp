@@ -199,6 +199,11 @@ std::optional<uint32_t> RateController::restart() noexcept {
     return set_target(limits_.start);
 }
 
+std::optional<uint32_t> RateController::set_limits(BitrateLimits limits) noexcept {
+    limits_ = limits;
+    return set_target(target_);
+}
+
 std::optional<uint32_t> RateController::set_target(double bits_per_second) noexcept {
     const auto next = static_cast<uint32_t>(
         std::clamp(std::round(bits_per_second), double(limits_.min), double(limits_.max)));

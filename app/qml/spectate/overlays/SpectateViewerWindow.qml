@@ -16,6 +16,7 @@ Window {
     required property var cardArt
     required property bool upscaleClarity
     required property bool showFps
+    property bool presentsMarks: true
 
     readonly property alias video: picture
     readonly property bool frameAvailable: picture.pictureSize.width > 0
@@ -90,7 +91,8 @@ Window {
     }
 
     Connections {
-        target: viewerSurface.watching && viewerSurface.visible && viewerSurface.marks.pending.length
+        target: viewerSurface.presentsMarks && viewerSurface.watching && viewerSurface.visible &&
+            viewerSurface.marks.pending.length
             ? viewerSurface : null
 
         function onFrameSwapped() {

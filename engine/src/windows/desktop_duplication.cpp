@@ -169,6 +169,10 @@ std::optional<GameRegion> game_region(const GameWindow& game) {
             if (!GetWindowRect(above, &bounds)) return FALSE;
             if (!IntersectRect(&used, &bounds, &scan.client)) return TRUE;
             if (!companion_control(above, scan.game)) return FALSE;
+            DWORD affinity = WDA_NONE;
+            // Windows omits these companion windows when composing the duplicate.
+            if (GetWindowDisplayAffinity(above, &affinity) && affinity == WDA_EXCLUDEFROMCAPTURE)
+                return TRUE;
             OffsetRect(&used, -scan.client.left, -scan.client.top);
             scan.controls.push_back(used);
             return TRUE;
@@ -187,7 +191,8 @@ public:
           token_(std::move(token)),
           options_(options),
           clock_(clock),
-          game_(game) {}
+          game_(game),
+          rate_(options.max_frame_rate) {}
     ~Duplication() override { stop(); }
 
     Result<void> start(Sink sink, EndHandler ended) override {
@@ -210,6 +215,7 @@ public:
 
     // Made smaller by the GPU's video processor as it turns them into NV12.
     void limit_size(uint32_t lines) override { lines_.store(lines, std::memory_order_relaxed); }
+    void limit_frame_rate(uint32_t rate) override { rate_.store(rate, std::memory_order_relaxed); }
 
 private:
     /// What a run holds: the device of the output's adapter and the
@@ -260,11 +266,14 @@ private:
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         win::InputDesktop desktop;
         Session session;
-        FramePacer pacer(options_.max_frame_rate);
+        auto pacer_rate = rate_.load(std::memory_order_relaxed);
+        FramePacer pacer(pacer_rate);
         HRESULT last_failure = S_OK;
         std::optional<std::chrono::steady_clock::time_point> missing_since;
         bool game_paused = false;
         while (!stop.stop_requested()) {
+            const auto rate = rate_.load(std::memory_order_relaxed);
+            if (std::exchange(pacer_rate, rate) != rate) pacer = FramePacer(rate);
             if (game_ && !same_game_window(*game_)) {
                 if (ended) ended(Result<void>{});
                 return;
@@ -462,6 +471,7 @@ private:
     const ScreenCaptureOptions options_;
     Clock& clock_;
     const std::optional<GameWindow> game_;
+    std::atomic<uint32_t> rate_;
     std::atomic<uint32_t> lines_{0};  ///< limit_size()'s
     std::mutex mutex_;                ///< serialises start() and stop()
     std::jthread thread_;

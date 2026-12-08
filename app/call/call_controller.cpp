@@ -232,6 +232,14 @@ void CallController::setVideo(VideoView* video) {
     if (attach(video_, *pictures_, video)) Q_EMIT videoChanged();
 }
 
+void CallController::setObsVideo(VideoView* view) {
+    if (view == obs_video_) return;
+    pictures_->set_mirror(view ? view->sink() : VideoView::Sink{});
+    if (obs_video_) obs_video_->clear();
+    obs_video_ = view;
+    Q_EMIT obsVideoChanged();
+}
+
 void CallController::setPreview(VideoView* view) {
     if (attach(preview_, *preview_pictures_, view)) Q_EMIT previewChanged();
 }
@@ -538,6 +546,7 @@ void CallController::end(QString notice) {
         if (view) view->clear();
     }
     if (video_) video_->clear();
+    if (obs_video_) obs_video_->clear();
     if (preview_) preview_->clear();
     if (share_preview_view_) share_preview_view_->clear();
     share_preview_.reset();
@@ -866,6 +875,7 @@ CallHandlers CallController::handlers(uint64_t generation) {
                     }
                     if (id != watching_) return;
                     if (video_) video_->clear();
+                    if (obs_video_) obs_video_->clear();
                     set_watching({});
                 });
             },

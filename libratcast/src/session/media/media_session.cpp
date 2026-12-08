@@ -151,14 +151,20 @@ Result<void> MediaSession::add_stream(const StreamDescription& description,
     return {};
 }
 
-Result<void> MediaSession::update_stream(const StreamDescription& description) {
-    if (!is_valid(description)) return fail(Errc::InvalidArgument);
+Result<void> MediaSession::update_stream(const StreamDescription& description,
+                                         std::optional<BitrateLimits> bitrate) {
+    if (!is_valid(description) || (bitrate && !is_valid(*bitrate)))
+        return fail(Errc::InvalidArgument);
     const std::shared_ptr<OutgoingStream> stream = find_outgoing(description.id);
     if (!stream) return fail(Errc::InvalidArgument);
+    std::optional<uint32_t> target;
     {
         std::lock_guard lock(stream->mutex);
+        if (bitrate && !stream->rate) return fail(Errc::InvalidArgument);
         stream->description = description;
+        if (bitrate) target = stream->rate->set_limits(*bitrate);
     }
+    if (target) notify(handlers_.bitrate_changed, description.id, *target);
 
     const Buffer announce = wire::encode_control(wire::Announce{description});
     for (const PeerId& peer : connected_peers()) network_.send_reliable(peer, announce);

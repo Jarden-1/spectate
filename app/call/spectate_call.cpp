@@ -167,10 +167,8 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
     if (valid && GetWindowThreadProcessId(hwnd, &process)) {
         const ScreenShareConfig config =
             spectate_game_share_config(preferredLines, spectate_share_frame_rate_);
-        const ScreenCaptureOptions capture{.monitors = false,
-                                           .cursor = false,
-                                           .gpu = true,
-                                           .max_frame_rate = config.video.frame_rate_num};
+        const ScreenCaptureOptions capture{
+            .monitors = false, .cursor = false, .gpu = true, .max_frame_rate = 60};
         auto source = wgc::capture_window(hwnd, capture);
         if (!source) {
             LOG_WARN("app", "game window WGC unavailable: " << to_string(source.error()));
@@ -186,10 +184,12 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
         } else {
             LOG_INFO("app", "game window capture using WGC");
         }
+        (*source)->limit_frame_rate(config.video.frame_rate_num);
         share_opened(generation_, config, false,
                      ScreenShareSources{.pictures = std::move(*source)});
         if (sharing_) {
             active_spectate_frame_rate_ = int(config.video.frame_rate_num);
+            active_spectate_lines_ = int(config.max_lines);
             spectate_quality_hint_ = {};
             game_process_ = process;
             game_record_window_ = quintptr(hwnd);
@@ -199,6 +199,40 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
     }
 #endif
     set_notice(QStringLiteral("无法采集游戏窗口。"));
+}
+
+void CallController::changeSpectateShareFrameRate(int frame_rate) {
+    if ((frame_rate != 30 && frame_rate != 60) || frame_rate == spectate_share_frame_rate_ ||
+        spectate_frame_rate_pending_)
+        return;
+    if (!call_ || active_spectate_frame_rate_ == 0) {
+        Q_EMIT spectateShareFrameRateApplied(frame_rate);
+        return;
+    }
+
+    const auto profile = spectate_game_share_config(active_spectate_lines_, frame_rate);
+    const VideoCadence cadence{profile.video.frame_rate_num, profile.video.frame_rate_den,
+                               profile.video.bitrate, profile.size_adaptation_bitrate,
+                               profile.high_resolution_min_bitrate};
+    const auto generation = generation_;
+    const auto revision = spectate_share_revision_;
+    const auto requested = call_->set_video_cadence(
+        kScreenStream, cadence, [this, generation, revision, frame_rate](Result<void> outcome) {
+            post(generation, [this, revision, frame_rate, outcome] {
+                if (revision != spectate_share_revision_) return;
+                spectate_frame_rate_pending_ = false;
+                if (!outcome) {
+                    set_notice(QStringLiteral("切换共享帧率失败，继续使用当前帧率。"));
+                    return;
+                }
+                active_spectate_frame_rate_ = frame_rate;
+                spectate_quality_hint_ = {};
+                LOG_INFO("app", "game share switched to " << frame_rate << " FPS");
+                Q_EMIT spectateShareFrameRateApplied(frame_rate);
+            });
+        });
+    spectate_frame_rate_pending_ = bool(requested);
+    if (!requested) set_notice(QStringLiteral("切换共享帧率失败，继续使用当前帧率。"));
 }
 
 void CallController::setGameSound(bool enabled) {

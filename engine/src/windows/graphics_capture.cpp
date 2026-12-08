@@ -181,16 +181,18 @@ public:
     using EndHandler = VideoSource::EndHandler;
 
     Stream(capture::GraphicsCaptureItem item, HWND window, const ScreenCaptureOptions& options,
-           Clock& clock, std::shared_ptr<const std::atomic<uint32_t>> lines, Sink sink,
-           EndHandler ended)
+           Clock& clock, std::shared_ptr<const std::atomic<uint32_t>> lines,
+           std::shared_ptr<const std::atomic<uint32_t>> rate, Sink sink, EndHandler ended)
         : item_(std::move(item)),
           window_(window),
           options_(options),
           clock_(clock),
           lines_(std::move(lines)),
+          rate_(std::move(rate)),
           sink_(std::move(sink)),
           ended_(std::move(ended)),
-          pacer_(options.max_frame_rate) {}
+          pacer_rate_(rate_->load()),
+          pacer_(pacer_rate_) {}
 
     Result<void> open() {
         std::lock_guard lock(mutex_);
@@ -300,6 +302,8 @@ private:
                 pool_.Recreate(device_.winrt, kPixels, kFrames, size_);
                 if (window_) RedrawWindow(window_, nullptr, nullptr, RDW_INVALIDATE | RDW_FRAME);
             }
+            const auto rate = rate_->load(std::memory_order_relaxed);
+            if (std::exchange(pacer_rate_, rate) != rate) pacer_ = FramePacer(rate);
             if (!pacer_.admit(clock_.now())) return;
             // Stamped with when it is to be shown, which may be the coming
             // refresh: never later than now.
@@ -342,11 +346,13 @@ private:
     const ScreenCaptureOptions options_;
     Clock& clock_;
     const std::shared_ptr<const std::atomic<uint32_t>> lines_;  ///< GraphicsCapture's limit
+    const std::shared_ptr<const std::atomic<uint32_t>> rate_;
     const Sink sink_;
     const EndHandler ended_;
 
     std::mutex mutex_;  ///< everything below
     bool running_ = false;
+    uint32_t pacer_rate_;
     FramePacer pacer_;
     Device device_;
     winrt::Windows::Graphics::SizeInt32 size_{};  ///< of the frames the pool makes
@@ -367,13 +373,14 @@ public:
           window_(window),
           options_(options),
           token_(std::move(token)),
-          clock_(clock) {}
+          clock_(clock),
+          rate_(std::make_shared<std::atomic<uint32_t>>(options.max_frame_rate)) {}
     ~GraphicsCapture() override { stop(); }
 
     Result<void> start(Sink sink, EndHandler ended) override {
         std::lock_guard lock(mutex_);
         if (stream_) return fail(Errc::InvalidArgument);
-        auto stream = std::make_shared<Stream>(item_, window_, options_, clock_, lines_,
+        auto stream = std::make_shared<Stream>(item_, window_, options_, clock_, lines_, rate_,
                                                std::move(sink), std::move(ended));
         Result<void> opened = win::in_multithreaded_apartment([&] {
             Result<void> made = stream->open();
@@ -395,6 +402,7 @@ public:
 
     // Made smaller by the GPU's video processor as it turns them into NV12.
     void limit_size(uint32_t lines) override { lines_->store(lines, std::memory_order_relaxed); }
+    void limit_frame_rate(uint32_t rate) override { rate_->store(rate, std::memory_order_relaxed); }
 
 private:
     const capture::GraphicsCaptureItem item_;
@@ -406,6 +414,7 @@ private:
     std::shared_ptr<Stream> stream_;
     const std::shared_ptr<std::atomic<uint32_t>> lines_ =
         std::make_shared<std::atomic<uint32_t>>(0);
+    const std::shared_ptr<std::atomic<uint32_t>> rate_;
 };
 
 Result<std::unique_ptr<ScreenCapture>> pick_here(const ScreenCaptureOptions& options,

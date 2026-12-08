@@ -60,6 +60,14 @@
 
 namespace ratcast {
 
+struct VideoCadence {
+    uint32_t frame_rate_num;
+    uint32_t frame_rate_den;
+    uint32_t max_bitrate;
+    uint32_t size_adaptation_bitrate;
+    uint32_t high_resolution_min_bitrate;
+};
+
 struct VideoPublisherConfig {
     StreamId stream = 1;
     std::string label = "screen";
@@ -174,6 +182,10 @@ public:
     /// (VideoPublisherConfig::max_lines, adapt_size). Any thread.
     void set_size(uint32_t max_lines, bool adapt);
 
+    /// Replace the encoder and rate limits on the next picture. The previous
+    /// configuration stays active if opening the new encoder fails.
+    Result<void> set_cadence(VideoCadence cadence, EndHandler completed);
+
     VideoPublisherStats stats() const;
 
 private:
@@ -193,7 +205,8 @@ private:
     uint32_t encoder_bitrate(uint32_t width, uint32_t height) const;
     /// The pictures made no larger than `lines` from now on, the source told.
     void limit(uint32_t lines);
-    Result<void> open_encoder(const VideoFrame& picture);
+    Result<void> open_encoder(const VideoFrame& picture, bool changing_cadence = false);
+    bool change_cadence(const VideoFrame& picture);
     void follow_viewers(bool now);
     std::optional<BitrateLimits> bitrate_limits() const;
     void send(EncodedVideo&& frame);
@@ -209,11 +222,17 @@ private:
     EndHandler ended_;
     std::thread thread_;
 
+    struct CadenceChange {
+        VideoCadence value;
+        EndHandler completed;
+    };
+
     // The hand-over from the source to the encoder thread.
     std::mutex mutex_;
     std::condition_variable wake_;
     uint64_t current_ = 0;  ///< the source whose pictures are taken
     std::optional<VideoFrame> pending_;
+    std::optional<CadenceChange> cadence_change_;
     bool keyframe_requested_ = false;
     bool have_picture_ = false;  ///< the encoder thread has a last picture to repeat
     bool stopping_ = false;
@@ -224,6 +243,7 @@ private:
     std::atomic<uint32_t> bitrate_{0};  ///< the latest set_bitrate(), or where start() began
 
     // The encoder thread's own.
+    VideoCadence cadence_;
     std::unique_ptr<VideoEncoder> encoder_;
     VideoEncoderConfig encoder_config_;  ///< what encoder_ was opened with
     VideoFrame last_;

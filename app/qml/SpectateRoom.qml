@@ -212,7 +212,7 @@ ApplicationWindow {
 
     function viewFrame() {
         if (hosting) return call.annotationClock()
-        return viewerSurface.frameTime()
+        return (viewerVisible ? viewerSurface.frameTime() : 0) || obsSurface.frameTime()
     }
 
     function toggleLaser() {
@@ -322,11 +322,7 @@ ApplicationWindow {
     onLaserActiveChanged: {
         console.info("Spectate laser", laserActive ? (laserHold ? "hold" : "toggle") : "off",
                      hosting ? "host" : "viewer", "camera", call.camera)
-        if (!hosting) return
-        ++placementRevision
-        if (laserActive) Qt.callLater(function() {
-            if (root.laserActive && annotationSurface.visible) root.focusSurface(annotationSurface)
-        })
+        if (hosting) ++placementRevision
     }
     Shortcut {
         sequence: "Escape"
@@ -613,7 +609,7 @@ ApplicationWindow {
             break
         case "sharingFrameRate":
             if (shareFrameRates.some(choice => choice.id === request.value))
-                preferences.sharingFrameRate = request.value
+                call.changeSpectateShareFrameRate(Number(request.value))
             break
         case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
@@ -1046,17 +1042,19 @@ ApplicationWindow {
         id: call
         gameCompanion: true
         spectateShareFrameRate: Number(preferences.sharingFrameRate)
+        onSpectateShareFrameRateApplied: frameRate => preferences.sharingFrameRate = String(frameRate)
         onSpectateShareFrameRateChanged: {
             if (root.hosting && spectateShareFrameRate === 30) root.streamQualityNotice = ""
         }
         onSpectateQualityHintRequested: host => {
             if (root.practiceMode || host !== root.hosting) return
-            root.streamQualityNotice = host ? "共享链路持续拥塞，可在观战设置将下次共享改为 30 FPS"
+            root.streamQualityNotice = host ? "共享链路持续拥塞，可在观战设置将共享帧率改为 30 FPS"
                                             : "当前观战连接持续丢帧，播放可能卡顿"
             if (root.roomControlsVisible) qualityNoticeTimer.restart()
         }
         muted: true
         video: viewerSurface.video
+        obsVideo: obsSurface.visible ? obsSurface.video : null
         preview: camera && root.joined && root.speakerAvailable ? speakerDock.preview : null
         onCameraChanged: speakerDock.cameraChanged(camera)
         onStateChanged: {
@@ -1449,6 +1447,28 @@ ApplicationWindow {
             if (available) root.status = ""
             else if (root.joined) root.status = "等待房主画面…"
         }
+    }
+
+    SpectateViewerWindow {
+        id: obsSurface
+        objectName: "spectateObsOutput"
+        title: "Spectate 观战输出"
+        transientParent: null
+        flags: Qt.Window | Qt.WindowDoesNotAcceptFocus | Qt.WindowStaysOnBottomHint
+        width: 960
+        height: 600
+        visible: root.watching && root.embedded && !root.practiceMode && !root.quitting && !root.gameShutdown
+        watching: visible
+        routeCloseToRoom: visible
+        presentsMarks: !root.viewerVisible
+        marks: roomMarks
+        drawing: false
+        inspectCards: false
+        inspectEnchants: false
+        enchantShortcutLabel: ""
+        cardArt: ({})
+        upscaleClarity: preferences.textClarity
+        showFps: false
     }
 
     SpectateToolbarHint {

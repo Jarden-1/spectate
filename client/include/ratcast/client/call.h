@@ -407,6 +407,8 @@ public:
     /// (VideoPublisher::set_size()). Fails with InvalidArgument for no video
     /// stream so published.
     Result<void> set_video_size(StreamId stream, uint32_t max_lines, bool adapt);
+    Result<void> set_video_cadence(StreamId stream, VideoCadence cadence,
+                                   VideoPublisher::EndHandler completed);
     /// Stop the source and withdraw the stream.
     void unpublish(StreamId stream);
     /// Every stream published, by id.

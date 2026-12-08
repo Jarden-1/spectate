@@ -334,9 +334,10 @@ public:
             const bool sharing = event.hwnd == overlays_[kToolbar].handle &&
                                  room->property("hosting").toBool() &&
                                  !room->property("settingsOpen").toBool();
-            const bool drawing = event.hwnd == overlays_[kViewerOverlay].handle &&
+            const bool drawing = (event.hwnd == overlays_[kViewerOverlay].handle ||
+                                  event.hwnd == overlays_[kAnnotationOverlay].handle) &&
                                  room->property("laserActive").toBool();
-            // The viewer receives the stroke without activating its full-screen window.
+            // Neither drawing surface needs keyboard focus to receive the stroke.
             if (sharing || drawing || event.hwnd == overlays_[kSpeakerDock].handle) {
                 *result = MA_NOACTIVATE;
                 return true;
@@ -609,7 +610,7 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         {find("spectateQuickChat"), "quickChatAvailable"},
         {find("spectateCopyToast"), "toastAvailable"},
         {find("spectateToolbarHint"), "toolbarHintAvailable"},
-        {find("spectateAnnotation"), "annotationAvailable", true},
+        {find("spectateAnnotation"), "annotationAvailable"},
         {find("spectateViewerSurface"), "viewerAvailable", true},
     }};
     // Keep room controls in desktop recordings and out of captures of the game window.
@@ -640,11 +641,11 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     auto synchronize = [room, game, game_pid, overlays, practice, &window_focus, &placement_dirty,
                         &viewer_repaint_pending, &pointer, &practice_viewer, closing = false,
                         revision = -1, previous_game = RECT{}, previous_capture = RECT{},
-                        topmost = false, capture_revision = 0, previous_foreground = HWND{},
-                        previous_focus = HWND{},
+                        annotation_excluded = false, topmost = false, capture_revision = 0,
+                        previous_foreground = HWND{}, previous_focus = HWND{},
                         last_focus = std::chrono::steady_clock::time_point{},
-                        previous_cursor = POINT{}, laser_state = false, key_held = false,
-                        escape_held = false, pointer_states = std::array<bool, kOverlayCount>{},
+                        previous_cursor = POINT{}, key_held = false, escape_held = false,
+                        pointer_states = std::array<bool, kOverlayCount>{},
                         visible_layers = std::array<bool, kOverlayCount>{}]() mutable {
         DWORD owner_pid = 0;
         if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
@@ -708,12 +709,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                        [&](int modifier) { return down(modifier) && !keys.contains(modifier); });
         };
         const bool holding = chord_down(room->property("laserKeyCodes").toList());
-        if (std::exchange(key_held, holding) != holding) {
-            if (!holding && keyboard == overlays[kAnnotationOverlay].handle &&
-                room->property("laserHold").toBool())
-                window_focus.game();
+        if (std::exchange(key_held, holding) != holding)
             QMetaObject::invokeMethod(room, holding ? "beginLaserHold" : "endLaserHold");
-        }
         const bool inspect = !room->property("laserActive").toBool() &&
                              room->property("viewerVisible").toBool() &&
                              chord_down(room->property("enchantKeyCodes").toList());
@@ -774,7 +771,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         if (!ClientToScreen(game, &origin)) return;
         OffsetRect(&game_rect, origin.x, origin.y);
         RECT captured{};
-        if (room->property("gameCaptureCropped").toBool() ||
+        const bool cropped = room->property("gameCaptureCropped").toBool();
+        if (cropped ||
             FAILED(DwmGetWindowAttribute(game, DWMWA_EXTENDED_FRAME_BOUNDS, &captured,
                                          sizeof captured)) ||
             IsRectEmpty(&captured) || captured.left > game_rect.left ||
@@ -784,24 +782,41 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const LONG capture_width = captured.right - captured.left;
         const LONG capture_height = captured.bottom - captured.top;
         if (capture_width <= 0 || capture_height <= 0) return;
+        const auto fit_surface = [game](HWND handle, const RECT& target) {
+            RECT bounds{};
+            if (GetWindowRect(handle, &bounds) && EqualRect(&bounds, &target)) return;
+            POINT position{target.left, target.top};
+            if (IsChild(game, handle) && !ScreenToClient(game, &position)) return;
+            SetWindowPos(handle, nullptr, position.x, position.y, target.right - target.left,
+                         target.bottom - target.top,
+                         SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        };
         const auto annotation = overlays[kAnnotationOverlay].handle;
-        const bool laser = room->property("laserActive").toBool();
-        const bool laser_changed = std::exchange(laser_state, laser) != laser;
-        if (annotation && !laser && laser_changed && keyboard == annotation) window_focus.game();
-        if (annotation && IsWindowVisible(annotation)) {
+        if (annotation && (placement_dirty || !EqualRect(&previous_capture, &captured) ||
+                           room->property("laserActive").toBool()))
+            fit_surface(annotation, captured);
+        if (annotation) {
+            if (!practice && std::exchange(annotation_excluded, cropped) != cropped &&
+                !SetWindowDisplayAffinity(annotation,
+                                          cropped ? WDA_EXCLUDEFROMCAPTURE : WDA_NONE)) {
+                LOG_WARN("app", "could not change annotation capture affinity: " << GetLastError());
+            }
             const auto style = GetWindowLongPtrW(annotation, GWL_EXSTYLE);
-            const auto quiet = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE;
-            const auto next_style = laser ? style & ~LONG_PTR(quiet) : style | quiet;
+            const bool drawing =
+                foreground && IsWindowVisible(annotation) && room->property("laserActive").toBool();
+            const auto next_style =
+                drawing ? style & ~LONG_PTR(WS_EX_TRANSPARENT) : style | WS_EX_TRANSPARENT;
             if (style != next_style) {
                 SetWindowLongPtrW(annotation, GWL_EXSTYLE, next_style);
                 SetWindowPos(
                     annotation, nullptr, 0, 0, 0, 0,
                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
             }
-            if (laser && (laser_changed || keyboard == game))
-                window_focus.activate(overlays[kAnnotationOverlay].window);
-            const bool over_picture = on_top && have_cursor &&
-                                      (under_cursor == game || under_cursor == annotation) &&
+            const HWND current_hit = drawing && style != next_style && have_cursor
+                                         ? WindowFromPoint(cursor)
+                                         : under_cursor;
+            const bool over_picture = drawing && have_cursor &&
+                                      (current_hit == game || current_hit == annotation) &&
                                       PtInRect(&captured, cursor);
             const auto point = over_picture
                                    ? QPointF(double(cursor.x - captured.left) / capture_width,
@@ -834,16 +849,6 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                 SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
         }
         const bool layer_visibility_changed = std::exchange(visible_layers, visible) != visible;
-        const auto fit_surface = [game](HWND handle, const RECT& target) {
-            RECT bounds{};
-            if (GetWindowRect(handle, &bounds) && EqualRect(&bounds, &target)) return;
-            POINT position{target.left, target.top};
-            if (IsChild(game, handle) && !ScreenToClient(game, &position)) return;
-            SetWindowPos(handle, nullptr, position.x, position.y, target.right - target.left,
-                         target.bottom - target.top,
-                         SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER);
-        };
-        if (visible[kAnnotationOverlay]) fit_surface(annotation, captured);
         MONITORINFO monitor{sizeof(MONITORINFO)};
         RECT available = game_rect;
         const auto viewer = overlays[kViewerOverlay].handle;

@@ -25,11 +25,6 @@ constexpr auto kViewersEvery = std::chrono::seconds(1);
 /// for the GPU's. Those that come meanwhile are dropped.
 constexpr auto kSourceFollows = std::chrono::milliseconds(500);
 
-/// Frames a second the encoder is set to.
-uint32_t frame_rate_of(const VideoEncoderConfig& config) {
-    return config.frame_rate_num / std::max(config.frame_rate_den, 1u);
-}
-
 /// The GPU whose memory `picture` is in, if any.
 std::shared_ptr<GpuDevice> device_of(const VideoFrame& picture) {
     return picture.gpu() ? picture.gpu()->device() : nullptr;
@@ -61,6 +56,9 @@ VideoPublisher::VideoPublisher(MediaSession& session, VideoPublisherConfig confi
       clock_(clock),
       asked_lines_(config_.max_lines),
       asked_adapt_(config_.adapt_size),
+      cadence_{config_.encoder.frame_rate_num, std::max(config_.encoder.frame_rate_den, 1u),
+               config_.encoder.bitrate, config_.size_adaptation_bitrate,
+               config_.high_resolution_min_bitrate},
       codec_(config_.encoder.codec) {}
 
 VideoPublisher::~VideoPublisher() { stop(); }
@@ -140,14 +138,17 @@ void VideoPublisher::stop() {
         std::lock_guard source_lock(source_mutex_);
         source_ = nullptr;
     }
+    std::optional<CadenceChange> cancelled;
     {
         std::lock_guard lock(mutex_);
         stopping_ = true;
         pending_.reset();
+        cancelled = std::exchange(cadence_change_, std::nullopt);
     }
     wake_.notify_one();
     thread_.join();
 
+    if (cancelled && cancelled->completed) cancelled->completed(fail(Errc::Cancelled));
     if (announced_) session_.remove_stream(config_.stream);
     announced_.reset();
     encoder_.reset();
@@ -181,19 +182,35 @@ void VideoPublisher::set_size(uint32_t max_lines, bool adapt) {
     wake_.notify_one();
 }
 
+Result<void> VideoPublisher::set_cadence(VideoCadence cadence, EndHandler completed) {
+    if (cadence.frame_rate_num == 0 || cadence.frame_rate_den == 0 || cadence.max_bitrate == 0)
+        return fail(Errc::InvalidArgument);
+    {
+        std::lock_guard lock(mutex_);
+        if (current_ == 0 || stopping_ || finished_ || cadence_change_)
+            return fail(Errc::InvalidArgument);
+        cadence_change_ = CadenceChange{cadence, std::move(completed)};
+        keyframe_requested_ = true;  // a static screen may have no new picture
+    }
+    wake_.notify_one();
+    return {};
+}
+
 uint32_t VideoPublisher::encoder_bitrate(uint32_t width, uint32_t height) const {
-    const uint32_t bitrate = bitrate_.load(std::memory_order_relaxed);
-    if (!config_.bitrate_by_size) return bitrate;
-    return std::min(bitrate, bitrate_for_size(width, height, frame_rate_of(config_.encoder),
-                                              config_.encoder.bitrate));
+    const uint32_t rate = cadence_.frame_rate_num / cadence_.frame_rate_den;
+    const uint32_t max = config_.bitrate_by_size
+                             ? bitrate_for_size(width, height, rate, cadence_.max_bitrate)
+                             : cadence_.max_bitrate;
+    return config_.rate_control ? std::min(bitrate_.load(std::memory_order_relaxed), max) : max;
 }
 
 std::optional<BitrateLimits> VideoPublisher::bitrate_limits() const {
     if (!config_.rate_control) return std::nullopt;
     const uint32_t max =
         config_.bitrate_by_size
-            ? bitrate_for_size(3840, 2160, frame_rate_of(config_.encoder), config_.encoder.bitrate)
-            : config_.encoder.bitrate;
+            ? bitrate_for_size(3840, 2160, cadence_.frame_rate_num / cadence_.frame_rate_den,
+                               cadence_.max_bitrate)
+            : cadence_.max_bitrate;
     const uint32_t start = std::min(config_.start_bitrate, max);
     return BitrateLimits{.min = std::min(config_.min_bitrate, start), .start = start, .max = max};
 }
@@ -287,6 +304,7 @@ Result<void> VideoPublisher::publish(VideoFrame picture, bool keyframe) {
         }
         return {};
     }
+    if (change_cadence(picture)) keyframe = true;
     if (!encoder_ || picture.width() != encoder_config_.width ||
         picture.height() != encoder_config_.height ||
         picture.color_space() != encoder_config_.color_space ||
@@ -352,13 +370,14 @@ VideoFrame VideoPublisher::fit(VideoFrame picture) {
     }
     if (asked) {
         if (adapt) {
-            adapter_.emplace(SizeAdapterConfig{.max_lines = max_lines,
-                                               .frame_rate = frame_rate_of(config_.encoder),
-                                               .at_1080p60 = config_.encoder.bitrate,
-                                               .at_1080p = config_.size_adaptation_bitrate,
-                                               .high_resolution_min_bitrate =
-                                                   config_.high_resolution_min_bitrate},
-                             clock_.now());
+            adapter_.emplace(
+                SizeAdapterConfig{
+                    .max_lines = max_lines,
+                    .frame_rate = cadence_.frame_rate_num / cadence_.frame_rate_den,
+                    .at_1080p60 = cadence_.max_bitrate,
+                    .at_1080p = cadence_.size_adaptation_bitrate,
+                    .high_resolution_min_bitrate = cadence_.high_resolution_min_bitrate},
+                clock_.now());
         } else {
             adapter_.reset();
         }
@@ -448,14 +467,41 @@ void VideoPublisher::follow_viewers(bool now) {
     codec_ = codec;
 }
 
-Result<void> VideoPublisher::open_encoder(const VideoFrame& picture) {
-    if (encoder_) {
+bool VideoPublisher::change_cadence(const VideoFrame& picture) {
+    std::optional<CadenceChange> change;
+    {
+        std::lock_guard lock(mutex_);
+        change = std::exchange(cadence_change_, std::nullopt);
+    }
+    if (!change) return false;
+
+    const auto previous = std::exchange(cadence_, change->value);
+    const auto opened = open_encoder(picture, true);
+    if (opened) {
+        {
+            std::lock_guard lock(source_mutex_);
+            if (source_)
+                source_->limit_frame_rate(cadence_.frame_rate_num / cadence_.frame_rate_den);
+        }
+        std::lock_guard lock(mutex_);
+        size_asked_ = true;
+    } else {
+        cadence_ = previous;
+    }
+    if (change->completed) change->completed(opened);
+    return bool(opened);
+}
+
+Result<void> VideoPublisher::open_encoder(const VideoFrame& picture, bool changing_cadence) {
+    if (encoder_ && !changing_cadence) {
         // What the old encoder still holds belongs before the new one's frames.
         (void)encoder_->flush([this](EncodedVideo&& frame) { send(std::move(frame)); });
         encoder_.reset();
     }
 
     VideoEncoderConfig config = config_.encoder;
+    config.frame_rate_num = cadence_.frame_rate_num;
+    config.frame_rate_den = cadence_.frame_rate_den;
     config.codec = codec_;
     config.width = picture.width();
     config.height = picture.height();
@@ -468,12 +514,6 @@ Result<void> VideoPublisher::open_encoder(const VideoFrame& picture) {
                                      << config.height << ": " << to_string(encoder.error()));
         return fail(encoder.error());
     }
-    encoder_ = std::move(*encoder);
-    encoder_config_ = config;
-    number_offset_ = next_number_;
-    // Pictures that came while it opened were skipped: not for being slow.
-    if (adapter_) adapter_->encoder_started(clock_.now());
-
     StreamDescription description;
     description.id = config_.stream;
     description.codec = config.codec;
@@ -481,9 +521,17 @@ Result<void> VideoPublisher::open_encoder(const VideoFrame& picture) {
         VideoFormat{config.width, config.height, config.frame_rate_num, config.frame_rate_den};
     description.lifetime = config_.lifetime;
     description.label = config_.label;
-    const Result<void> announced = announced_ ? session_.update_stream(description)
-                                              : session_.add_stream(description, bitrate_limits());
+    const auto limits = changing_cadence || !announced_ ? bitrate_limits() : std::nullopt;
+    const Result<void> announced = announced_ ? session_.update_stream(description, limits)
+                                              : session_.add_stream(description, limits);
     if (!announced) return announced;
+
+    // When changing cadence, the old encoder stays alive until the replacement
+    // opens. Any buffered old-format pictures expire at the transition.
+    encoder_ = std::move(*encoder);
+    encoder_config_ = config;
+    number_offset_ = next_number_;
+    if (adapter_) adapter_->encoder_started(clock_.now());
     announced_ = std::move(description);
 
     std::lock_guard lock(stats_mutex_);

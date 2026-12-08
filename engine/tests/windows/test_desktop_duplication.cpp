@@ -277,6 +277,18 @@ TEST(DesktopDuplication, GameRegionPausesAndResumesWithoutSharingOtherWindows) {
             << "local control should be masked";
         EXPECT_TRUE(repaint(RGB(25, 190, 55), {55, 190, 25}))
             << "game remains visible beside controls";
+        const HWND annotation = control.window();
+        SetWindowLongPtrW(annotation, GWL_EXSTYLE,
+                          GetWindowLongPtrW(annotation, GWL_EXSTYLE) | WS_EX_LAYERED);
+        ASSERT_TRUE(SetLayeredWindowAttributes(annotation, 0, 255, LWA_ALPHA));
+        if (SetWindowDisplayAffinity(annotation, WDA_EXCLUDEFROMCAPTURE)) {
+            DWORD affinity = WDA_NONE;
+            ASSERT_TRUE(GetWindowDisplayAffinity(annotation, &affinity));
+            if (affinity == WDA_EXCLUDEFROMCAPTURE) {
+                EXPECT_TRUE(repaint(RGB(25, 190, 55), {55, 190, 25}, 35, 35))
+                    << "game remains visible under capture-excluded companion controls";
+            }
+        }
     }
     {
         Patch other({x + 30, y + 30, x + 170, y + 120}, RGB(220, 20, 35));

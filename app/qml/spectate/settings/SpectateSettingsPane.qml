@@ -229,15 +229,15 @@ Flickable {
         RowLayout {
             Layout.fillWidth: true
             spacing: 16
-            FieldLabel { text: "下次共享帧率" }
+            FieldLabel { text: "共享帧率" }
             Picker {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Accessible.name: "下次共享帧率"
+                Accessible.name: "共享帧率"
                 choices: settings.shareFrameRates
                 defaultChoice: "60"
                 selected: String(call.spectateShareFrameRate)
-                onChosen: id => preferences.sharingFrameRate = id
+                onChosen: id => call.changeSpectateShareFrameRate(Number(id))
             }
         }
         RowLayout {

@@ -231,6 +231,21 @@ TEST_F(CallControllerTest, WhatIsWatchedIsChosen) {
     EXPECT_EQ(g_screens_kept, 0) << "nothing watched once out of the room";
 }
 
+TEST_F(CallControllerTest, ObsOutputGetsTheSameStreamAndClearsWhenSharingStops) {
+    VideoView output;
+    bob_.setObsVideo(&output);
+    both_in();
+    ann_.share(false, false);
+    const auto size = QSize(320, 240);
+    ASSERT_TRUE(
+        wait_for([&] { return bob_view_.pictureSize() == size && output.pictureSize() == size; }));
+
+    ann_.stopSharing();
+    EXPECT_TRUE(wait_for(
+        [&] { return bob_view_.pictureSize().isEmpty() && output.pictureSize().isEmpty(); }));
+    bob_.setObsVideo(nullptr);
+}
+
 TEST_F(CallControllerTest, ViewerCameraDoesNotReplaceScreenVideo) {
     VideoView bob_preview;
     VideoView bob_at_ann;

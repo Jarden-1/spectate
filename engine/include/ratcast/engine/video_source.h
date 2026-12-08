@@ -50,6 +50,9 @@ public:
     /// them smaller looks at what comes. Any thread, started or not; it holds
     /// across a stop() and the next start().
     virtual void limit_size(uint32_t lines) { (void)lines; }
+
+    /// Request a new capture ceiling where supported, without restarting the source.
+    virtual void limit_frame_rate(uint32_t rate) { (void)rate; }
 };
 
 }  // namespace ratcast

@@ -286,7 +286,8 @@ public:
                             std::optional<BitrateLimits> bitrate = std::nullopt);
 
     /// Replace a stream's description and announce it again.
-    Result<void> update_stream(const StreamDescription& description);
+    Result<void> update_stream(const StreamDescription& description,
+                               std::optional<BitrateLimits> bitrate = std::nullopt);
 
     /// Stop offering a stream; its subscribers are told it is gone.
     void remove_stream(StreamId stream);

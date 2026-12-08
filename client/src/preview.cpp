@@ -24,6 +24,7 @@ public:
     }
     void stop() override { source_->stop(); }
     void limit_size(uint32_t lines) override { source_->limit_size(lines); }
+    void limit_frame_rate(uint32_t rate) override { source_->limit_frame_rate(rate); }
 
 private:
     std::unique_ptr<VideoSource> source_;

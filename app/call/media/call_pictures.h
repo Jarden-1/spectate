@@ -12,13 +12,19 @@ namespace ratcast::app {
 struct CallController::Pictures {
     std::mutex mutex;
     VideoView::Sink sink;
+    VideoView::Sink mirror;
 
     void set(VideoView::Sink to) {
         std::lock_guard lock(mutex);
         sink = std::move(to);
     }
+    void set_mirror(VideoView::Sink to) {
+        std::lock_guard lock(mutex);
+        mirror = std::move(to);
+    }
     void operator()(VideoFrame picture) {
         std::lock_guard lock(mutex);
+        if (mirror) mirror(picture);
         if (sink) sink(std::move(picture));
     }
 };

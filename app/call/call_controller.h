@@ -221,6 +221,8 @@ class CallController : public QObject {
     Q_PROPERTY(QVariantMap watched READ watched NOTIFY watchedChanged)
     /// Where the share watched is drawn, and this side's own camera.
     Q_PROPERTY(ratcast::app::VideoView* video READ video WRITE setVideo NOTIFY videoChanged)
+    Q_PROPERTY(
+        ratcast::app::VideoView* obsVideo READ obsVideo WRITE setObsVideo NOTIFY obsVideoChanged)
     Q_PROPERTY(ratcast::app::VideoView* preview READ preview WRITE setPreview NOTIFY previewChanged)
     /// Where this side's own share is seen while it shares; null: nowhere,
     /// and nothing is done for it (what the view shows stays: a preview
@@ -508,6 +510,8 @@ public:
     QVariantMap watched() const { return watched_; }
     VideoView* video() const { return video_; }
     void setVideo(VideoView* video);
+    VideoView* obsVideo() const { return obs_video_; }
+    void setObsVideo(VideoView* video);
     VideoView* preview() const { return preview_; }
     void setPreview(VideoView* view);
     VideoView* sharePreview() const { return share_preview_view_; }
@@ -518,6 +522,7 @@ public:
     int statsEvery() const { return stats_every_; }
     int spectateShareFrameRate() const { return spectate_share_frame_rate_; }
     void setSpectateShareFrameRate(int frame_rate);
+    Q_INVOKABLE void changeSpectateShareFrameRate(int frame_rate);
     void setStatsEvery(int seconds);
     PeopleController* people() const { return people_; }
     void setPeople(PeopleController* people);
@@ -555,11 +560,13 @@ Q_SIGNALS:
     void watchingChanged();
     void watchedChanged();
     void videoChanged();
+    void obsVideoChanged();
     void previewChanged();
     void sharePreviewChanged();
     void statsChanged();
     void statsEveryChanged();
     void spectateShareFrameRateChanged();
+    void spectateShareFrameRateApplied(int frameRate);
     void spectateQualityHintRequested(bool host);
     void peopleChanged();
     void draftFilesChanged();
@@ -773,10 +780,14 @@ private:
     int stats_every_ = 0;
     int spectate_share_frame_rate_ = 60;
     int active_spectate_frame_rate_ = 0;
+    int active_spectate_lines_ = 0;
+    uint64_t spectate_share_revision_ = 0;
+    bool spectate_frame_rate_pending_ = false;
     SpectateQualityHint spectate_quality_hint_;
     std::optional<PeerId> quality_watched_peer_;
     unsigned printed_seconds_ = 0;  ///< into the call, as printed
     QPointer<VideoView> video_;
+    QPointer<VideoView> obs_video_;
     QPointer<VideoView> preview_;
     QPointer<VideoView> share_preview_view_;
     /// Where the share watched goes, and this side's camera: each its view.

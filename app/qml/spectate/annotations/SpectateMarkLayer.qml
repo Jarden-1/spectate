@@ -14,6 +14,7 @@ Item {
     property string enchantShortcutLabel: "Ctrl"
     property var cardArt: ({})
     signal requestBoardArt(var ids)
+    property bool nativePointer: false
     property point cursor: Qt.point(-1, -1)
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
     readonly property bool monsterBoardOpen: monsterBoard.visible
@@ -192,10 +193,10 @@ Item {
         width: overlay.videoRect.width
         height: overlay.videoRect.height
         clip: true
-        visible: overlay.drawing && pointer.containsMouse
+        visible: overlay.drawing && (overlay.nativePointer ? overlay.inside(overlay.pointed) : pointer.containsMouse)
         Rectangle {
-            x: pointer.mouseX - width / 2
-            y: pointer.mouseY - height / 2
+            x: (overlay.nativePointer ? overlay.pointed.x * parent.width : pointer.mouseX) - width / 2
+            y: (overlay.nativePointer ? overlay.pointed.y * parent.height : pointer.mouseY) - height / 2
             width: 21
             height: width
             radius: width / 2

@@ -309,7 +309,8 @@ namespace BazaarSpectate
                 GUILayout.Label("共享", sectionLabel);
                 PickerRow("下次共享画质", state.shareResolutions, state.sharingResolution, "sharingResolution", false);
                 if (state.shareFrameRates.Length > 0)
-                    PickerRow("下次共享帧率", state.shareFrameRates, state.sharingFrameRate, "sharingFrameRate", false);
+                    PickerRow("共享帧率", state.shareFrameRates, state.sharingFrameRate,
+                              "sharingFrameRate", false);
                 GUILayout.Space(8);
             }
             GUILayout.Label("录制", sectionLabel);

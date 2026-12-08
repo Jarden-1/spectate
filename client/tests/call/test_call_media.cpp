@@ -4,6 +4,7 @@
 #include "ratcast/client/call_monitor.h"
 
 #include <filesystem>
+#include <future>
 
 using namespace ratcast;
 using namespace ratcast::test;
@@ -43,6 +44,64 @@ TEST_F(CallTest, AScreenShareGoesAsPicturesAndMusic) {
     EXPECT_FALSE(host->session().outgoing_stats(kScreenStream));
     EXPECT_FALSE(host->session().outgoing_stats(kScreenSoundStream));
     EXPECT_EQ(guest->peers().size(), 1u);
+}
+
+TEST_F(CallTest, ChangingShareCadenceKeepsViewersAndSound) {
+    VideoEncoderConfig probe;
+    probe.width = 320;
+    probe.height = 240;
+    if (!open_video_encoder(probe)) GTEST_SKIP() << "no AV1 encoder here";
+
+    Side host;
+    host.start(config());
+    ScreenShareConfig share{.window = true};
+    share.video.frame_rate_num = 60;
+    share.video.bitrate = 1'000'000;
+    share.bitrate_by_size = false;
+    ASSERT_TRUE(publish_screen_share(
+        *host,
+        {.pictures =
+             std::make_unique<PatternSource>(PatternConfig{PixelFormat::NV12, 320, 240, 60, 1}),
+         .sound = std::make_unique<ToneSource>(ToneConfig{.format = {48'000, 2}})},
+        share));
+    Side guest;
+    guest.start(config(RatsUrl{host.address()}));
+    ASSERT_TRUE(wait_for([&] { return guest.pictures() >= 10 && guest.heard() >= 10; }));
+
+    EXPECT_EQ(host->set_video_cadence(kScreenStream, {0, 1, 400'000, 0, 0}, {}).error(),
+              Errc::InvalidArgument);
+    EXPECT_EQ(host->set_video_cadence(kScreenSoundStream, {30, 1, 400'000, 0, 0}, {}).error(),
+              Errc::InvalidArgument);
+
+    for (auto [fps, cap] : {std::pair{30u, 400'000u}, std::pair{60u, 1'000'000u}}) {
+        std::promise<Result<void>> complete;
+        auto changed = complete.get_future();
+        const size_t pictures = guest.pictures();
+        const size_t heard = guest.heard();
+        auto requested = host->set_video_cadence(
+            kScreenStream, {fps, 1, cap, 0, 0},
+            [complete = std::make_shared<std::promise<Result<void>>>(std::move(complete))](
+                Result<void> outcome) { complete->set_value(outcome); });
+        ASSERT_TRUE(requested);
+        ASSERT_EQ(changed.wait_for(3s), std::future_status::ready);
+        ASSERT_TRUE(changed.get());
+        ASSERT_TRUE(wait_for([&] {
+            for (const auto& stream : guest->session().offered()) {
+                if (stream.description.id != kScreenStream) continue;
+                if (const auto* format = std::get_if<VideoFormat>(&stream.description.format))
+                    return format->frame_rate_num == fps;
+            }
+            return false;
+        }));
+        ASSERT_TRUE(wait_for([&] { return guest.pictures() >= pictures + 12; }));
+        ASSERT_TRUE(wait_for([&] { return guest.heard() >= heard + 10; }));
+        const auto sent = host->session().outgoing_stats(kScreenStream);
+        ASSERT_TRUE(sent);
+        EXPECT_LE(sent->bitrate, cap);
+        EXPECT_FALSE(guest.told("ended window"));
+        EXPECT_FALSE(guest.told("ended sound"));
+        EXPECT_EQ(guest.told_times("playing window"), 1u);
+    }
 }
 
 TEST_F(CallTest, EachSideRecordsTheShareAsItHasIt) {
