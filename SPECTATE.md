@@ -13,6 +13,10 @@
 
 源码以 ratcast 提交 `19d3897d10c990ebc2c70f0b7a11e5394f7963ac` 为起点。上游许可证和构建说明见 [LICENSE](LICENSE) 和 [README.md](README.md)。
 
+## OBS 录制观战画面
+
+观众入房后，Spectate 自动创建「Spectate 观战输出 - Bazaar Spectate」窗口。在 OBS 的「窗口采集」中选这个窗口，采集方式明确选 Windows Graphics Capture（部分界面显示「Windows 10（1903 及以上）」）。自动模式可能选中 BitBlt，出现整块白屏。切到 OBS 检查预览是否仍显示房主的动态画面，再开始录制。
+
 ## 本地联调
 
 1. 初始化依赖 `git submodule update --init --recursive`，按上游 Windows 构建说明安装 Qt、MSVC、CMake 和 vcpkg 依赖。
