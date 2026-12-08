@@ -171,12 +171,16 @@ jobs:
             & "$dir/$tool.exe" --help | Out-Null
             if ($LASTEXITCODE) { throw "$tool.exe --help: exit code $LASTEXITCODE" }
           }
-          # The app quits if its QML fails to load; still up, it found it all.
-          $env:QSG_RHI_PREFER_SOFTWARE_RENDERER = '1'  # no GPU on the runner: WARP
-          $app = Start-Process "$dir/ratcast.exe" -WorkingDirectory $env:RUNNER_TEMP -PassThru
-          Start-Sleep -Seconds 10
-          if ($app.HasExited) { throw "ratcast.exe quit at start: exit code $($app.ExitCode)" }
-          Stop-Process -Id $app.Id -Force
+          & (Get-Process -Id $PID).Path -NoProfile -Sta -File tools/tests/test-spectate-windows-package.ps1 `
+            -InstallDir $dir -LogDir "$env:RUNNER_TEMP/spectate-release-smoke"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Save package diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: spectate-windows-release-smoke-logs
+          path: ${{ runner.temp }}/spectate-release-smoke
+          if-no-files-found: ignore
 
       - name: Zip
         run: |

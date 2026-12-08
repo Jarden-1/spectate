@@ -13,6 +13,7 @@ description: Review and verify Spectate code changes before handoff, commit, mer
 | 改动 | 审查重点和入口 |
 | --- | --- |
 | Qt／游戏内界面 | 手册第 2、3、5 节。核对房主、观众和虚拟观众的入口及受影响的焦点、关闭、DPI、采集排除。运行适用的 `app/tests` 检查，按需记录游戏内验证。 |
+| 文件迁移、QML 导入／资源、Windows 部署 | 对照变更前后的路径更新构建清单、模块导入、资源 URL、测试发现和文档链接。Qt Quick 测试从 `app/tests` 递归发现。核对 CI 的 `Spectate Windows package` 实际执行结果；已有临时安装目录时复用 [Windows 安装产物检查](../../../tools/tests/test-spectate-windows-package.ps1)，验证桌面和观战入口及非致命的 QML 资源或绑定错误。真实游戏焦点与多机行为另按影响验证。 |
 | 房间服务／请求 | 手册第 4、5 节。沿 `SpectateRoomRequest.qml`、会话层与 `server/rooms` 确认权限、请求失效、租约与会话收尾。运行 `node --test server/rooms/annotations.test.mjs` 及涉及的 QML 测试。 |
 | Unity／Qt IPC、卡牌与批注 | 加读 [协议](../../../docs/SPECTATE-WIRE.md)。查消息两端、UTF-8 最终字节数、当前及旧版数据、共享夹具、视频内容区和时间戳。按 [CI](../../../.github/workflows/ci.yml) 选 C#、CTest、QML 或 Node 检查。 |
 | 媒体、采集、录制 | 手册第 2、4、5 节。核对目标依赖、生命周期、切换和回收。构建受影响目标并运行相关 CTest，按影响验证真实窗口、首帧、停流或录像音轨。 |

@@ -222,6 +222,85 @@ jobs:
           QML_XHR_ALLOW_FILE_READ: '1'
         run: xvfb-run -a qmltestrunner -input app/tests
 
+  windows-package:
+    name: Spectate Windows package
+    runs-on: windows-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Check review paths
+        id: scope
+        shell: pwsh
+        run: |
+          $event = Get-Content -LiteralPath $env:GITHUB_EVENT_PATH -Raw | ConvertFrom-Json
+          $base = if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $event.pull_request.base.sha } else { $event.before }
+          $runPackage = $true
+          if ($base -match '^[0-9a-f]{40}$' -and $base -ne ('0' * 40)) {
+            python tools/tests/check-spectate-links.py $base
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $packagePaths = @(
+              'app/', 'client/', 'engine/', 'libratcast/', 'server/', 'external/',
+              'cmake/', 'CMakeLists.txt', 'CMakePresets.json', '.gitmodules',
+              'game/bridge/', 'tools/build-game-mod.ps1', 'tools/release-spectate.ps1',
+              'tools/tests/test-spectate-windows-package.ps1',
+              '.github/workflows/ci.yml', '.github/workflows/release.yml'
+            )
+            git diff --quiet --no-renames $base HEAD -- @packagePaths
+            if ($LASTEXITCODE -notin 0, 1) { exit $LASTEXITCODE }
+            $runPackage = $LASTEXITCODE -eq 1
+          }
+          "package=$($runPackage.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
+          if (!$runPackage) { Write-Output 'No Windows package inputs changed.' }
+          exit 0
+      - name: Prepare submodules
+        if: steps.scope.outputs.package == 'true'
+        run: git submodule update --init --recursive
+      - uses: jurplel/install-qt-action@v4
+        if: steps.scope.outputs.package == 'true'
+        with:
+          version: '6.10.*'
+          arch: win64_msvc2022_64
+          modules: qtshadertools
+          cache: true
+      # A Qt/QML packaging check on PRs. The release job still builds and verifies
+      # the full codec package.
+      - name: Configure
+        if: steps.scope.outputs.package == 'true'
+        run: >
+          cmake -S . -B build/package-smoke -A x64
+          -DCMAKE_PREFIX_PATH="$env:QT_ROOT_DIR"
+          -DRATCAST_BUILD_APP=ON -DRATCAST_BUILD_TESTS=OFF -DRATCAST_BUILD_TOOLS=OFF
+          -DRATCAST_WITH_FFMPEG=OFF -DRATCAST_WITH_OPUS=OFF -DRATCAST_WITH_WEBRTC_APM=OFF
+          -DRATCAST_SERVERS=
+      - name: Build and install
+        if: steps.scope.outputs.package == 'true'
+        run: |
+          cmake --build build/package-smoke --config Release --parallel --target ratcast_app ratcast_server_tool
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cmake --install build/package-smoke --config Release --prefix "$env:RUNNER_TEMP/spectate-package"
+          exit $LASTEXITCODE
+      - name: Verify installed desktop and Spectate
+        if: steps.scope.outputs.package == 'true'
+        run: |
+          pwsh -NoProfile -Sta -File tools/tests/test-spectate-windows-package.ps1 `
+            -InstallDir "$env:RUNNER_TEMP/spectate-package" -LogDir "$env:RUNNER_TEMP/spectate-package-logs"
+          exit $LASTEXITCODE
+      - name: Save package diagnostics
+        if: failure() && steps.scope.outputs.package == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: spectate-windows-package-logs
+          path: ${{ runner.temp }}/spectate-package-logs
+          if-no-files-found: ignore
+
   spectate-contracts:
     name: Spectate room and installer contracts
     runs-on: windows-latest

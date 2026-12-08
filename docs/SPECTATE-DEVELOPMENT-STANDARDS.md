@@ -225,6 +225,13 @@ Windows 真实房主优先向能直连的观众发送游戏画面。连接已经
 
 ### CI 与实机证据
 
+| 门禁 | 触发及验收 |
+| --- | --- |
+| Windows 安装产物 | [CI 工作流](../.github/workflows/ci.yml)的 `Spectate Windows package` 检查 PR 和主分支变更。涉及界面、应用依赖、构建、部署脚本或 CI 时，构建轻量 Windows 应用并执行 `cmake --install`，用隔离配置分别启动桌面和观战入口。缺失运行库、QML 组件、图像资源和绑定错误会使检查失败。发布工作流复用同一脚本检查带完整编解码器的产物。 |
+| 文件迁移与文档 | 复核 CMake 注册、QML 导入、资源路径与测试发现。[`check-spectate-links.py`](../tools/tests/check-spectate-links.py) 比较基线和 `HEAD`，检查新增的坏链接和被文件移动或删除影响的相对链接。 |
+
+已有 Windows 临时安装目录时，可执行 `pwsh -NoProfile -Sta -File tools/tests/test-spectate-windows-package.ps1 -InstallDir <安装目录> -LogDir <诊断目录>`。观战入口使用空白 WinForms 窗口和真实 IPC 快照判定已启动。游戏内焦点、采集、播放和多机仍按各自的验证范围记录。
+
 [CI 工作流](../.github/workflows/ci.yml)提供 CMake／CTest、Linux Qt 和 QML、Windows 房间与安装契约，以及 clang-format 检查的命令。C# 测试跟随 CI 使用 Roslyn `csc.exe`。改安装和更新事务时，对照 CI 的参数运行 [安装事务测试](../tools/tests/test-spectate-install.ps1)。Windows 游戏内焦点、采集排除和跨设备音视频需单独记录实机结果。
 
 ### 按当前工作流选择证据
