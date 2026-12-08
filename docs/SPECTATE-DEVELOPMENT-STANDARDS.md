@@ -89,6 +89,12 @@ Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色�
 
 主窗口管理导航、托盘、房间连接和窗口布局。首页自己管理房间码与昵称输入。共享目标选择器接收待选项并回传索引。质量面板渲染控制器的统计读数。三个顶端提示由一个组件统一管理叠放与超时，通过信号请求托盘提醒或入房。移动桌面 QML 字符串时保留 `Main` 翻译上下文。[首页](../app/qml/DesktopStartPage.qml) · [共享目标选择器](../app/qml/DesktopScreenChooser.qml) · [质量面板](../app/qml/DesktopQualityPane.qml) · [通知](../app/qml/DesktopNotices.qml)
 
+桌面通话舞台管理画面、镜像、摄像头视图重挂接和共享预览。主窗口保留全屏状态和持久化的预览位置。普通／全屏控制栏通过信号请求主窗口开关侧栏、进入设置与退出全屏。邀请链接、成员静音和音量在房间侧栏维护。[通话舞台](../app/qml/DesktopCallStage.qml) · [房间侧栏](../app/qml/DesktopRoomSidebar.qml) · [普通控制](../app/qml/DesktopCallControls.qml) · [全屏控制](../app/qml/DesktopFullscreenControls.qml)
+
+游戏内成员面板只展示成员和发出限制人数、昵称、摄像头和移出请求，房间仍负责鉴权和请求。辅助设置页负责自己的草稿和提醒勾选，房间负责保存状态和执行更新动作。IPC 轮询先按顺序分发命令，再发布房间生成的完整快照。[成员面板](../app/qml/SpectateMemberRoster.qml) · [辅助设置](../app/qml/SpectateAuxiliarySettings.qml) · [游戏通信](../app/qml/SpectateGameBridge.qml)
+
+媒体在线状态与能力通告沿用会话的锁和网络对象，节点接入和断开时的状态更新仍由会话协调。媒体测试共用内存网络与虚拟时钟，按基础会话、转发、播放同步和密封场景组织。[在线状态](../libratcast/src/session/media_session_presence.cpp) · [媒体测试夹具](../libratcast/tests/media_session_fixture.h)
+
 ### 各层的编码要求
 
 | 层 | 开发要求 | 评审关注 |

@@ -205,6 +205,9 @@
 | [GroupsPanel.qml](../app/qml/GroupsPanel.qml) | 群组及群组操作面板 |
 | [ImageViewer.qml](../app/qml/ImageViewer.qml) | 聊天图片的预览界面 |
 | [Main.qml](../app/qml/Main.qml) | 通用桌面客户端的窗口和功能布局 |
+| [DesktopCallStage.qml](../app/qml/DesktopCallStage.qml) | 桌面通话舞台、摄像头挂接和共享预览 |
+| [DesktopRoomSidebar.qml](../app/qml/DesktopRoomSidebar.qml) | 桌面邀请、成员列表和成员操作 |
+| [DesktopCallControls.qml](../app/qml/DesktopCallControls.qml) · [DesktopFullscreenControls.qml](../app/qml/DesktopFullscreenControls.qml) | 普通通话和全屏控制栏 |
 | [DesktopChatPane.qml](../app/qml/DesktopChatPane.qml) | 桌面聊天侧栏、附件草稿、已读状态和输入键盘交互 |
 | [DesktopStartPage.qml](../app/qml/DesktopStartPage.qml) | 桌面首页的个人名称、房间码、近期房间与版本提示 |
 | [DesktopScreenChooser.qml](../app/qml/DesktopScreenChooser.qml) | 桌面共享的屏幕预览、窗口选择和取消回执 |
@@ -218,6 +221,9 @@
 | [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 视频坐标上的激光绘制、怪物阵容与悬停说明 |
 | [SpectateMarks.qml](../app/qml/SpectateMarks.qml) | 互动标记请求、长轮询、过期过滤和可见卡快照 |
 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、设置和观众窗口的装配入口 |
+| [SpectateMemberRoster.qml](../app/qml/SpectateMemberRoster.qml) · [SpectateRoomLimitPicker.qml](../app/qml/SpectateRoomLimitPicker.qml) | 游戏内成员操作面板及可复用的房间人数选择 |
+| [SpectateAuxiliarySettings.qml](../app/qml/SpectateAuxiliarySettings.qml) | 游戏内昵称、更新和卸载确认界面 |
+| [SpectateGameBridge.qml](../app/qml/SpectateGameBridge.qml) | 游戏通信命令顺序分发与完整快照发布 |
 | [SpectateViewerWindow.qml](../app/qml/SpectateViewerWindow.qml) | 观众视频、媒体帧时钟、观众批注与关闭委托 |
 | [SpectateChatWindow.qml](../app/qml/SpectateChatWindow.qml) | 游戏内完整聊天窗、关闭行为和消息定位入口 |
 | [SpectateQuickChat.qml](../app/qml/SpectateQuickChat.qml) | 游戏内快捷聊天浮窗、消息预览、拖动和收起行为 |
@@ -949,6 +955,7 @@
 | [common_delay.cpp](../libratcast/src/session/common_delay.cpp) | 房间播放的共享延迟估算 |
 | [media_service.cpp](../libratcast/src/session/media_service.cpp) | 创建和管理网络上的媒体会话及转发 |
 | [media_session_chat.cpp](../libratcast/src/session/media_session_chat.cpp) | 媒体会话内的聊天和附件控制消息 |
+| [media_session_presence.cpp](../libratcast/src/session/media_session_presence.cpp) | 成员在线状态和能力通告的读写与通知 |
 | [media_session.cpp](../libratcast/src/session/media_session.cpp) | 媒体会话订阅、传输、码率与拥塞协调 |
 | [peer_clock.cpp](../libratcast/src/session/peer_clock.cpp) | 对端时钟差估计 |
 | [plain_text.cpp](../libratcast/src/session/plain_text.cpp) | 传输文本的规范化辅助 |
@@ -1000,6 +1007,10 @@
 | [test_jitter_buffer.cpp](../libratcast/tests/test_jitter_buffer.cpp) | 测试网络抖动缓冲和输出重排 |
 | [test_media_service.cpp](../libratcast/tests/test_media_service.cpp) | 测试创建和管理网络上的媒体会话及转发 |
 | [test_media_session.cpp](../libratcast/tests/test_media_session.cpp) | 测试媒体会话订阅、传输、码率与拥塞协调 |
+| [media_session_fixture.h](../libratcast/tests/media_session_fixture.h) | 测试会话的内存网络、虚拟时钟输入和媒体样本 |
+| [test_media_session_forwarding.cpp](../libratcast/tests/test_media_session_forwarding.cpp) | 逐跳中继、转发树、SFU 与路由恢复 |
+| [test_media_session_playout.cpp](../libratcast/tests/test_media_session_playout.cpp) | 播放延迟协商与时钟探测 |
+| [test_media_session_sealing.cpp](../libratcast/tests/test_media_session_sealing.cpp) | 媒体密封、重发、密钥权限和退房后的密钥变化 |
 | [test_peer_clock.cpp](../libratcast/tests/test_peer_clock.cpp) | 测试对端时钟差估计 |
 | [test_presence.cpp](../libratcast/tests/test_presence.cpp) | 测试对端在场和状态同步 |
 | [test_rate_controller.cpp](../libratcast/tests/test_rate_controller.cpp) | 测试网络反馈驱动的码率控制 |
