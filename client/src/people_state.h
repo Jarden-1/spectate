@@ -111,8 +111,6 @@ struct People::State {
     /// The same to each of the group's members met: it changed.
     void tell_here(const GroupId& group);
 
-    /// The person handed to a device allowed: their key and all they know.
-    people_wire::Out grant() const;
     void update_keys();
     void send_presence(const PeerId& peer);
     void send_ring(const PeerId& peer, const Ring& ring);
@@ -170,6 +168,18 @@ struct People::State {
                        After& after);
     void receive_here(const PeerId& peer, const PersonId& person, people_wire::In& in,
                       After& after);
+
+    // Device pairing. The caller holds the same lock as contact and group operations.
+    void append_pairing_keys(std::vector<std::string>& keys) const;
+    void expire_device_link();
+    void finish_device_pairing(const PeerId& peer);
+    void device_pairing_disconnected(const PeerId& peer);
+    void send_pair_request(const PeerId& peer, const PersonId& person);
+    people_wire::Out grant() const;
+    void receive_pair_request(const PeerId& peer, const std::string& known_name,
+                              people_wire::In& in, After& after);
+    void receive_pair_grant(const PersonId& person, people_wire::In& in, After& after);
+    void receive_pair_refusal(const PersonId& person, After& after);
 
     void on_group(const PeerId& peer, const PersonId& person, const std::array<uint8_t, 32>& got,
                   std::span<const uint8_t> bytes, const std::vector<PersonId>& members,

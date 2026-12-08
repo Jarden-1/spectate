@@ -595,6 +595,20 @@ TEST_F(PeopleTest, ADeviceRefusedOrWithoutTheLinkBecomesNobody) {
     EXPECT_EQ(tablet->joined_.load(), -1);
 }
 
+TEST_F(PeopleTest, CancellingAnAskedDeviceRefusesIt) {
+    auto ann = device("Ann");
+    auto phone = device("Phone");
+    const PersonId original = phone->people->person();
+    ASSERT_TRUE(phone->people->join_as_device(ann->people->device_link()));
+    ASSERT_TRUE(wait_for([&] { return ann->asking().has_value(); }));
+
+    ann->people->cancel_device_link();
+    ann->people->allow_device(true);  // A delayed click must not grant the cancelled request.
+
+    ASSERT_TRUE(wait_for([&] { return phone->joined_.load() == 0; }));
+    EXPECT_EQ(phone->people->person(), original);
+}
+
 TEST_F(PeopleTest, ABackupBringsThePersonBack) {
     auto ann = device("Ann");
     auto bob = device("Bob");

@@ -23,6 +23,7 @@ add_library(ratcast_client STATIC
     src/known_servers.cpp
     src/people.cpp
     src/people_groups.cpp
+    src/people_pairing.cpp
     src/people_protocol.cpp
     src/log_file.cpp
     src/playback_meter.cpp

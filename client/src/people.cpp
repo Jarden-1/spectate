@@ -84,9 +84,7 @@ std::vector<std::string> People::State::keys() const {
     // The person's own first: a server keeping fewer keeps those.
     std::vector<std::string> keys = {meeting_key(key.id(), book.link),
                                      meeting_key(key.id(), book.card_secret), devices_key(key)};
-    if (pairing && Steady::now() < pairing->until)
-        keys.push_back(meeting_key(key.id(), pairing->secret));
-    if (joining) keys.push_back(meeting_key(joining->person, joining->secret));
+    append_pairing_keys(keys);
     for (const auto& [person, request] : book.requests) {
         if (!request.incoming && !request.declined && !request.gone)
             keys.push_back(meeting_key(person, request.secret));
@@ -131,15 +129,8 @@ std::vector<std::string> People::State::watched() const {
     return out;
 }
 
-Out People::State::grant() const {
-    Out out(Kind::Grant);
-    out.bytes(key.seed());
-    out.text32(to_json(book));
-    return out;
-}
-
 void People::State::update_keys() {
-    if (pairing && Steady::now() >= pairing->until && !pairing->asking) pairing.reset();
+    expire_device_link();
     if (rendezvous) {
         rendezvous->set_keys(server_keys());
         rendezvous->set_watched(watched());
@@ -420,49 +411,9 @@ void People::State::on_message(const PeerId& peer, std::span<const uint8_t> byte
         case Kind::Group: receive_group(peer, person, in, after); return;
         case Kind::Rekey: receive_rekey(peer, person, in, after); return;
         case Kind::Here: receive_here(peer, person, in, after); return;
-        case Kind::Pair: {
-            const auto got = in.array<32>();
-            const std::string name = told_name(in.text(in.u8()));
-            if (!in.ok()) return;
-            if (!pairing || Steady::now() >= pairing->until || pairing->asking) return;
-            if (!same_secret(got, proof(pairing->secret, "ratcast pair", peer, node.local_id())))
-                return;
-            if (pairing->granted) {
-                if (pairing->granted == peer) send(peer, grant());
-                return;
-            }
-            pairing->asking = peer;
-            LOG_INFO("people", "device " << peer.short_hex() << " asks to be this person");
-            after.device_asks = name.empty() ? who->second.name : name;
-            return;
-        }
-        case Kind::Grant: {
-            const auto seed = in.array<32>();
-            const size_t size = in.u32();
-            if (!in.ok() || size > kMostBook) return;
-            const std::string text = in.text(size);
-            if (!in.ok() || !joining || person != joining->person) return;
-            PersonKey granted = PersonKey::from_seed(seed);
-            const std::optional<Book> theirs = book_from(text);
-            if (granted.id() != joining->person || !theirs) return;
-            key = std::move(granted);
-            book = *theirs;
-            joining.reset();
-            save_key();
-            save();
-            update_keys();
-            LOG_INFO("people", "this device is " << key.id().tag() << " now");
-            tell_all_hello();
-            after.joined = true;
-            after.changed = true;
-            return;
-        }
-        case Kind::Refuse:
-            if (joining && person == joining->person) {
-                joining.reset();
-                after.joined = false;
-            }
-            return;
+        case Kind::Pair: receive_pair_request(peer, who->second.name, in, after); return;
+        case Kind::Grant: receive_pair_grant(person, in, after); return;
+        case Kind::Refuse: receive_pair_refusal(person, after); return;
         case Kind::Sync: {
             const size_t size = in.u32();
             if (!in.ok() || size > kMostBook || person != key.id()) return;
@@ -486,11 +437,7 @@ void People::State::on_hello(const PeerId& peer, const PersonId& person, const s
     met[peer] = Met{person, name};
     members_met.erase(peer);  // each says its part again
     if (person == key.id()) {
-        // The device given the person has it: the link's work is done.
-        if (pairing && pairing->granted == peer) {
-            pairing.reset();
-            update_keys();
-        }
+        finish_device_pairing(peer);
         send(peer, sync());
         return;
     }
@@ -528,12 +475,7 @@ void People::State::on_hello(const PeerId& peer, const PersonId& person, const s
         send_request(peer, person);
         delivered(person, after);
     }
-    if (joining && joining->person == person) {
-        Out out(Kind::Pair);
-        out.bytes(proof(joining->secret, "ratcast pair", node.local_id(), peer));
-        out.text8(config.device_name);
-        send(peer, out);
-    }
+    send_pair_request(peer, person);
 }
 
 void People::State::on_request(const PeerId& peer, const PersonId& person, Via via,
@@ -753,7 +695,7 @@ People::People(PeopleConfig config, PeopleHandlers handlers) {
                 s.met.erase(it);
                 gone = s.friends_with(person) && s.met_of(person).empty();
             }
-            if (s.pairing && s.pairing->asking == peer) s.pairing->asking.reset();
+            s.device_pairing_disconnected(peer);
             s.members_met.erase(peer);
             // Out of the rooms it was in, as far as is known here.
             for (auto it = s.here.begin(); it != s.here.end();) {
@@ -1037,61 +979,6 @@ std::vector<FriendRequest> People::requests() const {
 bool People::is_friend(const PersonId& person) const {
     std::lock_guard lock(state_->mutex);
     return state_->friends_with(person);
-}
-
-std::string People::device_link() {
-    State& s = *state_;
-    std::lock_guard lock(s.mutex);
-    s.pairing = State::Pairing{.secret = random_bytes<16>(),
-                               .until = Steady::now() + s.config.device_link_for};
-    s.update_keys();
-    return to_web_link(PersonLink{
-        .kind = PersonLink::Kind::Device, .person = s.key.id(), .secret = s.pairing->secret});
-}
-
-void People::cancel_device_link() {
-    State& s = *state_;
-    std::lock_guard lock(s.mutex);
-    if (s.pairing && s.pairing->asking) {
-        s.send(*s.pairing->asking, Out(Kind::Refuse));
-    }
-    s.pairing.reset();
-    s.update_keys();
-}
-
-void People::allow_device(bool allowed) {
-    State& s = *state_;
-    std::lock_guard lock(s.mutex);
-    if (!s.pairing || !s.pairing->asking) return;
-    const PeerId device = *s.pairing->asking;
-    if (allowed) {
-        s.send(device, s.grant());
-        LOG_INFO("people", "device " << device.short_hex() << " given the person");
-        // Kept until it is met as the person, to be given again if it asks.
-        s.pairing->asking.reset();
-        s.pairing->granted = device;
-        return;
-    }
-    s.send(device, Out(Kind::Refuse));
-    s.pairing.reset();
-    s.update_keys();
-}
-
-Result<void> People::join_as_device(std::string_view link) {
-    const std::optional<PersonLink> parsed = parse_person_link(link);
-    if (!parsed || parsed->kind != PersonLink::Kind::Device) return fail(Errc::InvalidArgument);
-    State& s = *state_;
-    std::lock_guard lock(s.mutex);
-    if (parsed->person == s.key.id()) return fail(Errc::InvalidArgument);
-    s.joining = parsed;
-    s.update_keys();
-    for (const PeerId& peer : s.met_of(parsed->person)) {
-        Out out(Kind::Pair);
-        out.bytes(proof(parsed->secret, "ratcast pair", s.node.local_id(), peer));
-        out.text8(s.config.device_name);
-        s.send(peer, out);
-    }
-    return {};
 }
 
 std::string People::backup() const {
