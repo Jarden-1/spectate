@@ -362,7 +362,8 @@ public:
     Q_INVOKABLE QString spectatePeerId() const;
     Q_INVOKABLE QString newSpectateClientKey() const;
     Q_INVOKABLE void setSpectatePeers(const QStringList& peers);
-    Q_INVOKABLE void shareGameWindow(const QString& window, int preferredLines);
+    Q_INVOKABLE void shareGameWindow(const QString& window, int preferredLines,
+                                     int preferredBitrateMbps = 8);
     Q_INVOKABLE void roomChime();
     Q_INVOKABLE double annotationClock() const;
     Q_INVOKABLE void checkTestUpdate();
@@ -781,6 +782,7 @@ private:
     int spectate_share_frame_rate_ = 60;
     int active_spectate_frame_rate_ = 0;
     int active_spectate_lines_ = 0;
+    int active_spectate_bitrate_mbps_ = 8;
     uint64_t spectate_share_revision_ = 0;
     bool spectate_frame_rate_pending_ = false;
     SpectateQualityHint spectate_quality_hint_;

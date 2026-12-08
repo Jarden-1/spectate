@@ -10,6 +10,8 @@
     "recordFileType": "mkv",
     "sharingResolution": "1080",
     "sharingFrameRate": "30",
+    "sharingBitrate": "16",
+    "shareBitrates": [],
     "shareFrameRates": [{"id": "60", "name": "60 FPS"}, {"id": "30", "name": "30 FPS"}],
     "shareResolutions": [{"id": "1440", "name": "1440p（2K）"}, {"id": "1080", "name": "1080p"}, {"id": "720", "name": "720p"}],
     "laserKeys": [16, 90],
@@ -18,7 +20,9 @@
   "legacyState": {
     "status": "房间已关闭",
     "roomLimit": null,
-    "mics": null
+    "mics": null,
+    "sharingBitrate": null,
+    "shareBitrates": null
   },
   "snapshot": {
     "frame": 123456,

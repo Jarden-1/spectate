@@ -24,6 +24,7 @@ Flickable {
     required property var recordResolutions
     required property var shareResolutions
     required property var shareFrameRates
+    required property var shareBitrates
     required property var recordFormats
     required property string testVersion
     required property bool canCheckUpdate
@@ -252,6 +253,21 @@ Flickable {
                 defaultChoice: "1440"
                 selected: preferences.sharingResolution
                 onChosen: id => preferences.sharingResolution = id
+            }
+        }
+        RowLayout {
+            visible: settings.shareBitrates.length > 0
+            Layout.fillWidth: true
+            spacing: 16
+            FieldLabel { text: "下次 2K 码率上限" }
+            Picker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: "下次 2K 码率上限"
+                choices: settings.shareBitrates
+                defaultChoice: "8"
+                selected: preferences.sharingBitrate
+                onChosen: id => preferences.sharingBitrate = id
             }
         }
         SettingsHeading { text: "录制" }

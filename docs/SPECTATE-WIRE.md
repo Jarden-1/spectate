@@ -28,6 +28,8 @@ Qt 通过 `sharingResolution` 和 `shareResolutions` 传递下一次游戏共享
 
 同一快照通过 `sharingFrameRate` 和 `shareFrameRates` 传递当前共享帧率或开房前的帧率偏好及选项。Unity 用 `sharingFrameRate` 动作发送字符串 `"30"` 或 `"60"`，Qt 忽略其他值。旧快照字段缺失或为 null 时保留 60 FPS 默认值，选项缺失时 Unity 隐藏帧率设置。
 
+`sharingBitrate` 是下次 2K、60 FPS 共享的码率上限偏好，`shareBitrates` 列出当前可选项。Unity 以 `sharingBitrate` 动作发送字符串 `"8"`、`"12"` 或 `"16"`，单位为 Mbps。Qt 只接受当前选项列表中的值。其他分辨率或帧率的选项为空。缺失或为 null 的旧快照沿用 8 Mbps 偏好并隐藏该选择。
+
 跨端夹具 [spectate-wire.json](../app/tests/spectate-wire.json) 包含中文怪物阵容与简化旧卡片。Qt 回归覆盖内层解析和坏数据，C# 回归覆盖实际 UTF-8 大小，Node 回归覆盖 HTTP 大小、字段传输和扩展字段。
 
 `state` 和 `legacyState` 分别覆盖当前与旧版的状态。Qt 测试读取通过实际 IPC 写盘后的完整快照。Unity 保留缺失或空值字段的默认值，忽略新增字段，收到畸形 JSON 时继续使用最近一次成功读取的状态。

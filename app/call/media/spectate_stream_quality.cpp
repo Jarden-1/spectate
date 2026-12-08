@@ -14,7 +14,7 @@ constexpr auto kCongestedQueue = 100ms;
 
 }  // namespace
 
-ScreenShareConfig spectate_game_share_config(int lines, int frame_rate) {
+ScreenShareConfig spectate_game_share_config(int lines, int frame_rate, int bitrate_mbps) {
     const bool reduced = frame_rate == 30;
     ScreenShareConfig config;
     config.window = true;
@@ -33,6 +33,8 @@ ScreenShareConfig spectate_game_share_config(int lines, int frame_rate) {
         default:
             config.max_lines = 1440;
             config.video.bitrate = reduced ? 4'500'000 : 8'000'000;
+            if (!reduced && (bitrate_mbps == 12 || bitrate_mbps == 16))
+                config.video.bitrate = uint32_t(bitrate_mbps) * 1'000'000;
             break;
     }
     config.size_adaptation_bitrate = reduced ? 2'800'000 : 5'000'000;

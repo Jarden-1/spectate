@@ -91,6 +91,10 @@ ApplicationWindow {
         { id: "1440", name: "1440p（2K）" }, { id: "1080", name: "1080p" }, { id: "720", name: "720p" }
     ]
     readonly property var shareFrameRates: [{ id: "60", name: "60 FPS" }, { id: "30", name: "30 FPS" }]
+    readonly property var shareBitrates: preferences.sharingResolution === "1440" &&
+        call.spectateShareFrameRate === 60 ? [
+            { id: "8", name: "8 Mbps（默认）" }, { id: "12", name: "12 Mbps" }, { id: "16", name: "16 Mbps" }
+        ] : []
     readonly property var recordResolutions: [
         { id: "720", name: "720p" }, { id: "1080", name: "1080p" }, { id: "1440", name: "1440p" }
     ]
@@ -188,6 +192,7 @@ ApplicationWindow {
         property string skippedTestVersion
         property string recordingResolution: "1080"
         property string sharingResolution: "1440"
+        property string sharingBitrate: "8"
         property string recordingFileType: "mp4"
         property string sharingFrameRate: "60"
         property point speakerPosition: Qt.point(1, .2)
@@ -486,7 +491,8 @@ ApplicationWindow {
             hosting = false
             status = call.notice || "加入房间失败"
         } else if (asHost) {
-            call.shareGameWindow(gameWindow, Number(preferences.sharingResolution))
+            call.shareGameWindow(gameWindow, Number(preferences.sharingResolution),
+                                 Number(preferences.sharingBitrate))
             if (!call.sharing) {
                 const reason = call.notice
                 call.leave()
@@ -610,6 +616,10 @@ ApplicationWindow {
         case "sharingFrameRate":
             if (shareFrameRates.some(choice => choice.id === request.value))
                 call.changeSpectateShareFrameRate(Number(request.value))
+            break
+        case "sharingBitrate":
+            if (shareBitrates.some(choice => choice.id === request.value))
+                preferences.sharingBitrate = request.value
             break
         case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
@@ -755,6 +765,7 @@ ApplicationWindow {
             recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
             sharingResolution: preferences.sharingResolution, shareResolutions: root.shareResolutions,
             sharingFrameRate: String(call.spectateShareFrameRate), shareFrameRates: root.shareFrameRates,
+            sharingBitrate: preferences.sharingBitrate, shareBitrates: root.shareBitrates,
             maxGameVolume: root.maxGameVolume, version: root.testVersion
         }
     }
@@ -1620,6 +1631,7 @@ ApplicationWindow {
         recordResolutions: root.recordResolutions
         shareResolutions: root.shareResolutions
         shareFrameRates: root.shareFrameRates
+        shareBitrates: root.shareBitrates
         recordFormats: root.recordFormats
         testVersion: root.testVersion
         canCheckUpdate: maintenance.canCheckUpdate

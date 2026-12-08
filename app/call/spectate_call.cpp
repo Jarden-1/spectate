@@ -43,6 +43,7 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"((?:\[(?:stats|quality|session)\] |)"
         R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$|)"
         R"(game window capture using (?:WGC|guarded DXGI viewport)$|)"
+        R"(game share (?:video limit \d+p |switched to )\d+ FPS \d+(?:\.\d+)? Mbit/s$|)"
         R"(game window (?:WGC|DXGI) unavailable: [A-Za-z ]+$)|)"
         R"(\[node\] Peer [0-9a-f]{8} (?:connected|disconnected) \([a-zA-Z ]+\)$|)"
         R"(\[direct\] Room peer [0-9a-f]{8} path (?:relay|direct(?: IPv[46])?)$|)"
@@ -157,7 +158,8 @@ void CallController::setSpectatePeers(const QStringList& peers) {
     update_members();
 }
 
-void CallController::shareGameWindow(const QString& window, int preferredLines) {
+void CallController::shareGameWindow(const QString& window, int preferredLines,
+                                     int preferredBitrateMbps) {
     if (state_ != State::InRoom || sharing_ || choosing_) return;
     game_capture_cropped_ = false;
 #ifdef Q_OS_WIN
@@ -165,8 +167,8 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
     const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
     DWORD process = 0;
     if (valid && GetWindowThreadProcessId(hwnd, &process)) {
-        const ScreenShareConfig config =
-            spectate_game_share_config(preferredLines, spectate_share_frame_rate_);
+        const ScreenShareConfig config = spectate_game_share_config(
+            preferredLines, spectate_share_frame_rate_, preferredBitrateMbps);
         const ScreenCaptureOptions capture{
             .monitors = false, .cursor = false, .gpu = true, .max_frame_rate = 60};
         auto source = wgc::capture_window(hwnd, capture);
@@ -190,9 +192,13 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
         if (sharing_) {
             active_spectate_frame_rate_ = int(config.video.frame_rate_num);
             active_spectate_lines_ = int(config.max_lines);
+            active_spectate_bitrate_mbps_ = preferredBitrateMbps;
             spectate_quality_hint_ = {};
             game_process_ = process;
             game_record_window_ = quintptr(hwnd);
+            LOG_INFO("app", "game share video limit "
+                                << config.max_lines << "p " << config.video.frame_rate_num
+                                << " FPS " << config.video.bitrate / 1'000'000.0 << " Mbit/s");
             setGameSound(true);
         }
         return;
@@ -210,25 +216,28 @@ void CallController::changeSpectateShareFrameRate(int frame_rate) {
         return;
     }
 
-    const auto profile = spectate_game_share_config(active_spectate_lines_, frame_rate);
+    const auto profile = spectate_game_share_config(active_spectate_lines_, frame_rate,
+                                                    active_spectate_bitrate_mbps_);
     const VideoCadence cadence{profile.video.frame_rate_num, profile.video.frame_rate_den,
                                profile.video.bitrate, profile.size_adaptation_bitrate,
                                profile.high_resolution_min_bitrate};
     const auto generation = generation_;
     const auto revision = spectate_share_revision_;
     const auto requested = call_->set_video_cadence(
-        kScreenStream, cadence, [this, generation, revision, frame_rate](Result<void> outcome) {
-            post(generation, [this, revision, frame_rate, outcome] {
+        kScreenStream, cadence, [this, generation, revision, cadence](Result<void> outcome) {
+            post(generation, [this, revision, cadence, outcome] {
                 if (revision != spectate_share_revision_) return;
                 spectate_frame_rate_pending_ = false;
                 if (!outcome) {
                     set_notice(QStringLiteral("切换共享帧率失败，继续使用当前帧率。"));
                     return;
                 }
-                active_spectate_frame_rate_ = frame_rate;
+                active_spectate_frame_rate_ = int(cadence.frame_rate_num);
                 spectate_quality_hint_ = {};
-                LOG_INFO("app", "game share switched to " << frame_rate << " FPS");
-                Q_EMIT spectateShareFrameRateApplied(frame_rate);
+                LOG_INFO("app", "game share switched to " << active_spectate_frame_rate_ << " FPS "
+                                                          << cadence.max_bitrate / 1'000'000.0
+                                                          << " Mbit/s");
+                Q_EMIT spectateShareFrameRateApplied(active_spectate_frame_rate_);
             });
         });
     spectate_frame_rate_pending_ = bool(requested);

@@ -6,7 +6,7 @@
 namespace ratcast::app {
 
 /// One profile configures both the game capture ceiling and the video encoder.
-ScreenShareConfig spectate_game_share_config(int lines, int frame_rate);
+ScreenShareConfig spectate_game_share_config(int lines, int frame_rate, int bitrate_mbps = 8);
 
 bool spectate_shared_path_congested(const SentStreamReport& video,
                                     const std::vector<PathReport>& paths);

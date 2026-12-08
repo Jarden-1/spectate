@@ -28,6 +28,22 @@ TEST(SpectateStreamQuality, MatchesFrameRateBitrateAndResolution) {
     EXPECT_EQ(spectate_game_share_config(0, 55).video.bitrate, original.video.bitrate);
 }
 
+TEST(SpectateStreamQuality, HigherBitrateCapsApplyOnlyTo1440pAt60Fps) {
+    for (const int cap : {12, 16}) {
+        const auto profile = spectate_game_share_config(1440, 60, cap);
+        EXPECT_EQ(profile.video.bitrate, uint32_t(cap) * 1'000'000u);
+        EXPECT_EQ(profile.max_lines, 1440u);
+        EXPECT_EQ(profile.video.frame_rate_num, 60u);
+        EXPECT_EQ(profile.high_resolution_min_bitrate, 5'000'000u);
+        EXPECT_FALSE(profile.bitrate_by_size);
+        EXPECT_EQ(spectate_game_share_config(1440, 30, cap).video.bitrate, 4'500'000u);
+        EXPECT_EQ(spectate_game_share_config(1080, 60, cap).video.bitrate, 4'000'000u);
+        EXPECT_EQ(spectate_game_share_config(720, 60, cap).video.bitrate, 2'500'000u);
+    }
+    EXPECT_EQ(spectate_game_share_config(1440, 60, -1).video.bitrate, 8'000'000u);
+    EXPECT_EQ(spectate_game_share_config(1440, 60, 100).video.bitrate, 8'000'000u);
+}
+
 TEST(SpectateStreamQuality, ReducedProfileCanRetainOrRecover1440pWithinFourMegabits) {
     const auto resolution_at = [](int fps) {
         const auto profile = spectate_game_share_config(1440, fps);

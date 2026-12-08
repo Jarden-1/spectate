@@ -102,6 +102,7 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[direct] Room peer 123456ab path direct IPv6");
     record("[direct] Room peer 123456ab path direct IPv6 2001:db8::1");
     record("[qml] Spectate game-video submission FPS 85 1728 1080");
+    record("[app] game share video limit 1440p 60 FPS 16 Mbit/s");
     record("[qml] Spectate game-video submission FPS 0 1728 1080 hidden");
     record("[qml] Spectate laser hold viewer camera true");
     record("[qml] Spectate sharing toolbar collapsed false");
@@ -125,6 +126,7 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     EXPECT_TRUE(result.contains("4.03 Mbit/s lost 32 late 32"));
     EXPECT_TRUE(result.contains("[direct] Room peer <peer> path direct IPv6"));
     EXPECT_TRUE(result.contains("game-video submission FPS 85 1728 1080"));
+    EXPECT_TRUE(result.contains("game share video limit 1440p 60 FPS 16 Mbit/s"));
     EXPECT_TRUE(result.contains("game-video submission FPS 0 1728 1080 hidden"));
     EXPECT_TRUE(result.contains("Spectate laser hold viewer camera true"));
     EXPECT_TRUE(result.contains("sharing toolbar collapsed false"));

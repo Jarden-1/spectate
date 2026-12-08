@@ -228,6 +228,7 @@ void CallController::set_sharing(bool sharing) {
     if (!sharing_) {
         active_spectate_frame_rate_ = 0;
         active_spectate_lines_ = 0;
+        active_spectate_bitrate_mbps_ = 8;
         ++spectate_share_revision_;
         spectate_frame_rate_pending_ = false;
         spectate_quality_hint_ = {};
