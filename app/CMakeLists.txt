@@ -168,8 +168,11 @@ qt_add_qml_module(ratcast_app
         qml/GroupsPanel.qml
         qml/ImageViewer.qml
         qml/Main.qml
+        qml/DesktopChatPane.qml
         qml/SpectateRoom.qml
         qml/SpectateSpeakerDock.qml
+        qml/SpectateChatWindow.qml
+        qml/SpectateQuickChat.qml
         qml/SpectatePanelGrip.qml
         qml/SpectateRoomIcon.qml
         qml/SpectateRoomRequest.qml

@@ -921,7 +921,6 @@ ApplicationWindow {
         positionRoom()
     }
     onToolbarShouldCollapseChanged: updateToolbar()
-    onQuickPointerInsideChanged: quickChat.scheduleCollapse()
     onGameWidthChanged: if (hosting || watching || settingsOpen) positionRoom()
     onPlacementAreaChanged: if (watching || settingsOpen) positionRoom()
     onExpandedWidthChanged: if ((hosting || watching) && !collapsed && !settingsOpen) positionRoom()
@@ -1113,6 +1112,11 @@ ApplicationWindow {
 
     function validChatText(text) {
         return text.length <= 500 && text.trim().length > 0
+    }
+
+    function updateChatDraft(text) {
+        chatDraft = text
+        chatError = ""
     }
 
     function sendChat() {
@@ -1903,327 +1907,57 @@ ApplicationWindow {
         }
     }
 
-    Window {
+    SpectateChatWindow {
         id: chatWindow
-        objectName: "spectateChat"
-        flags: Qt.Tool | Qt.FramelessWindowHint
         visible: root.roomControlsVisible && root.chatAvailable && root.chatVisible
-        title: "房间聊天"
-        color: "transparent"
         width: Math.min(468, root.screen.width - 36)
         height: Math.min(410, root.screen.height - 100)
-        Material.theme: Material.Dark
-        Material.accent: "#d5a355"
-        Material.foreground: "#f4dec1"
-        onActiveChanged: if (active) hostChat.focusMessage()
-        onClosing: {
+        chat: call.chat
+        eventLog: events
+        draftText: root.chatDraft
+        jump: root.chatJump
+        draftError: root.chatError
+        canSend: root.validChatText(root.chatDraft)
+        motionEnabled: root.motionEnabled
+        onEditDraft: text => root.updateChatDraft(text)
+        onSendRequested: root.sendChat()
+        onHideRequested: root.chatVisible = false
+        onCloseRequested: {
             root.chatVisible = false
             root.chatJump = ""
         }
-        Shortcut { sequence: "Esc"; onActivated: root.chatVisible = false }
-
-        GamePlate {
-            anchors.fill: parent
-            corner: 12
-        }
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 14
-            spacing: 9
-            opacity: chatWindow.visible ? 1 : 0
-            Behavior on opacity {
-                enabled: root.motionEnabled
-                NumberAnimation { duration: 145; easing.type: Easing.OutCubic }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                Label { Layout.fillWidth: true; text: "房间聊天"; font.pixelSize: 18; font.bold: true }
-                RoomIcon {
-                    glyph: "x"
-                    text: "关闭聊天"
-                    compactIcon: true
-                    onClicked: root.chatVisible = false
-                }
-            }
-            Rectangle { Layout.fillWidth: true; implicitHeight: 1; color: "#553c2a" }
-            SpectateChatBody {
-                id: hostChat
-                chat: call.chat
-                eventLog: events
-                draft: root.chatDraft
-                jump: root.chatJump
-                error: root.chatError
-                onEditDraft: message => {
-                    root.chatDraft = message
-                    root.chatError = ""
-                }
-                onSend: root.sendChat()
-                sendButton: RoomIcon {
-                    glyph: "send"
-                    text: "发送消息"
-                    compactIcon: true
-                    enabled: !!root.chatDraft.trim() && root.chatDraft.length <= 500
-                    onClicked: root.sendChat()
-                }
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-            }
-        }
     }
 
-    component PanelGrip: SpectatePanelGrip {
-        placementArea: root.placementArea
-        motionEnabled: root.motionEnabled
-    }
-
-    Window {
+    SpectateQuickChat {
         id: quickChat
-        objectName: "spectateQuickChat"
-        property bool expanded: false
-        property bool dragging: quickGrip.pressed
-        property point dockPoint: preferences.quickChatPosition
-        readonly property bool onRight: preferences.quickChatPosition.x >= .5
-        Behavior on dockPoint {
-            enabled: root.motionEnabled && !quickChat.dragging
-            PropertyAnimation { duration: 155; easing.type: Easing.OutCubic }
-        }
-        onDockPointChanged: ++root.placementRevision
-        onDraggingChanged: scheduleCollapse()
-        readonly property bool showingMessage: previews.count > 0
-        flags: Qt.Tool | Qt.FramelessWindowHint
         visible: root.roomControlsVisible && root.quickChatAvailable
-        width: Math.min(root.gameWidth, expanded ? 280 : quickContent.implicitWidth)
-        height: quickContent.implicitHeight
-        color: "transparent"
-        title: "弹幕"
-        Material.theme: Material.Dark
-        Material.accent: "#d5a355"
-        Material.foreground: "#f4dec1"
-
-        function reset() {
-            expanded = false
-            previews.clear()
-            recentMessage.stop()
+        chat: call.chat
+        localName: call.name
+        draftText: root.chatDraft
+        draftError: root.chatError
+        canSend: root.validChatText(root.chatDraft)
+        joined: root.joined
+        pointerInside: root.quickPointerInside
+        motionEnabled: root.motionEnabled
+        gameWidth: root.gameWidth
+        placementArea: root.placementArea
+        savedPosition: preferences.quickChatPosition
+        fontFamily: root.font.family
+        gameField: root.gameField
+        gameGold: root.gameGold
+        gameHover: root.gameHover
+        gameInk: root.gameInk
+        gameEdge: root.gameEdge
+        onEditDraft: text => root.updateChatDraft(text)
+        onSendRequested: root.sendChat()
+        onMessageRequested: key => {
+            root.chatJump = key
+            root.chatVisible = true
+            Qt.callLater(chatWindow.showMessage)
         }
-        function scheduleCollapse() {
-            if (expanded && !root.quickPointerInside && !dragging) {
-                if (!quickIdle.running) quickIdle.start()
-            } else quickIdle.stop()
-        }
-        onExpandedChanged: scheduleCollapse()
-        Timer {
-            id: quickIdle
-            interval: 680
-            onTriggered: if (!root.quickPointerInside && !quickChat.dragging) quickChat.expanded = false
-        }
-
-        Connections {
-            target: call.chat
-            function onMessageAdded(name, text, key, mine) {
-                if (!root.joined)
-                    return
-                if (previews.count === 3) previews.remove(0)
-                previews.append({ sender: mine ? (call.name || "我") : name, previewText: text.replace(/\s+/g, " ").trim(),
-                                  previewKey: key, until: Date.now() + 5000 })
-                recentMessage.start()
-            }
-        }
-        ListModel { id: previews }
-        Timer {
-            id: recentMessage
-            interval: 250
-            repeat: true
-            onTriggered: {
-                while (previews.count && previews.get(0).until <= Date.now()) previews.remove(0)
-                if (!previews.count) stop()
-            }
-        }
-        Shortcut {
-            sequence: "Esc"
-            enabled: quickChat.expanded
-            onActivated: quickChat.expanded = false
-        }
-        ColumnLayout {
-            id: quickContent
-            anchors.fill: parent
-            spacing: 5
-            clip: true
-            Repeater {
-                model: quickChat.showingMessage ? previews : null
-                delegate: Button {
-                    required property string sender
-                    required property string previewText
-                    required property string previewKey
-                    Layout.alignment: quickChat.onRight ? Qt.AlignRight : Qt.AlignLeft
-                    Layout.minimumWidth: 0
-                    Layout.preferredWidth: Math.min(280, root.gameWidth,
-                        Math.min(86, senderMeasure.advanceWidth) + bodyMeasure.advanceWidth + leftPadding + rightPadding + 7)
-                    padding: 8
-                    Accessible.name: sender + "：" + previewText
-                    TextMetrics { id: senderMeasure; font: senderLabel.font; text: senderLabel.text }
-                    TextMetrics { id: bodyMeasure; font: bodyLabel.font; text: bodyLabel.text }
-                    background: GamePlate {
-                        corner: 7
-                        flushLeft: quickChat.dockPoint.x === 0
-                        flushRight: quickChat.dockPoint.x === 1
-                        faceLight: root.gameField
-                        lit: parent.visualFocus || parent.hovered
-                    }
-                    contentItem: RowLayout {
-                        spacing: 7
-                        Label {
-                            id: senderLabel
-                            Layout.maximumWidth: 86
-                            Layout.alignment: Qt.AlignVCenter
-                            text: sender + "："
-                            color: root.gameGold
-                            font.pixelSize: 12
-                            textFormat: Text.PlainText
-                            elide: Text.ElideRight
-                        }
-                        Label {
-                            id: bodyLabel
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.alignment: Qt.AlignVCenter
-                            text: previewText
-                            textFormat: Text.PlainText
-                            maximumLineCount: 2
-                            wrapMode: Text.Wrap
-                            elide: Text.ElideRight
-                        }
-                    }
-                    onClicked: {
-                        root.chatJump = previewKey
-                        root.chatVisible = true
-                        Qt.callLater(hostChat.showMessage)
-                    }
-                }
-            }
-            Item {
-                Layout.alignment: quickChat.onRight ? Qt.AlignRight : Qt.AlignLeft
-                Layout.preferredWidth: quickDisclosure.implicitWidth
-                Layout.preferredHeight: quickDisclosure.implicitHeight
-                GamePlate {
-                    anchors.fill: parent
-                    corner: 6
-                    flushLeft: quickChat.dockPoint.x === 0
-                    flushRight: quickChat.dockPoint.x === 1
-                    flushBottom: !quickChat.expanded && quickChat.dockPoint.y === 1
-                    lit: disclosure.visualFocus
-                    faceLight: disclosure.hovered ? root.gameHover : root.gameField
-                }
-                RowLayout {
-                    id: quickDisclosure
-                    anchors.fill: parent
-                    spacing: 0
-                    layoutDirection: quickChat.onRight ? Qt.RightToLeft : Qt.LeftToRight
-                    PanelGrip {
-                        id: quickGrip
-                        Layout.fillHeight: true
-                        dockPoint: quickChat.dockPoint
-                        panelWindow: quickChat
-                        revealed: root.quickPointerInside
-                        onMoved: next => preferences.quickChatPosition = next
-                    }
-                    SpectateButton {
-                        id: disclosure
-                        Layout.preferredWidth: quickChat.expanded || root.quickPointerInside || visualFocus ? 113 : 32
-                        Layout.preferredHeight: 36
-                        padding: 0
-                        text: quickChat.expanded ? "收起弹幕" : "展开弹幕"
-                        Accessible.name: text
-                        background: Item {}
-                        contentItem: Item {
-                            Row {
-                                anchors.centerIn: parent
-                                spacing: 4
-                                IconImage {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    width: 16
-                                    height: 16
-                                    source: Qt.resolvedUrl("icons/chevron.svg")
-                                    sourceSize.width: 16
-                                    sourceSize.height: 16
-                                    rotation: (quickChat.expanded ? 90 : -90) * (quickChat.onRight ? -1 : 1)
-                                    color: disclosure.hovered ? "#fff0b2" : "#eed0a2"
-                                }
-                                Label {
-                                    anchors.verticalCenter: parent.verticalCenter
-                                    visible: disclosure.width > 40
-                                    text: disclosure.text
-                                }
-                            }
-                        }
-                        onClicked: {
-                            quickChat.expanded = !quickChat.expanded
-                            if (quickChat.expanded) {
-                                root.focusSurface(quickChat)
-                                Qt.callLater(function() { if (quickChat.expanded) draft.forceActiveFocus() })
-                            }
-                        }
-                    }
-                }
-            }
-            Label {
-                visible: quickChat.expanded && (!!root.chatError || root.chatDraft.length >= 450)
-                text: root.chatError || root.chatDraft.length + " / 500 字"
-                color: root.chatError || root.chatDraft.length > 500 ? "#ffc098" : "#ddbd95"
-            }
-            RowLayout {
-                visible: quickChat.expanded
-                Layout.fillWidth: true
-                spacing: 4
-                opacity: quickChat.expanded ? 1 : 0
-                Behavior on opacity {
-                    enabled: root.motionEnabled
-                    NumberAnimation { duration: 115; easing.type: Easing.OutQuad }
-                }
-                TextField {
-                    id: draft
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 40
-                    font.family: root.font.family
-                    font.pixelSize: 15
-                    verticalAlignment: Text.AlignVCenter
-                    topPadding: 0
-                    bottomPadding: 0
-                    leftPadding: 12
-                    rightPadding: 10
-                    topInset: 0
-                    bottomInset: 0
-                    leftInset: 0
-                    rightInset: 0
-                    clip: true
-                    text: root.chatDraft
-                    placeholderText: activeFocus ? "" : "说点什么…"
-                    Accessible.name: "快捷房间消息"
-                    onTextEdited: { root.chatDraft = text; root.chatError = "" }
-                    onAccepted: root.sendChat()
-                    background: Rectangle {
-                        radius: 7
-                        topLeftRadius: 0
-                        bottomLeftRadius: 0
-                        bottomRightRadius: 0
-                        color: draft.activeFocus ? root.gameInk : draft.hovered ? root.gameHover : root.gameField
-                        border.color: draft.activeFocus ? root.gameGold : root.gameEdge
-                    }
-                }
-                RoomIcon {
-                    glyph: "send"
-                    text: "发送消息"
-                    compactIcon: true
-                    Layout.alignment: Qt.AlignVCenter
-                    Layout.preferredWidth: 40
-                    Layout.preferredHeight: 40
-                    padding: 0
-                    opacity: root.quickPointerInside || draft.activeFocus || visualFocus ? 1 : 0
-                    enabled: opacity > 0 && !!root.chatDraft.trim() && root.chatDraft.length <= 500
-                    background: Rectangle { radius: 9; color: "#f039291f" }
-                    onClicked: root.sendChat()
-                }
-            }
-        }
+        onPositionRequested: next => preferences.quickChatPosition = next
+        onPlacementChanged: ++root.placementRevision
+        onFocusRequested: root.focusSurface(quickChat)
     }
 
     Window {
