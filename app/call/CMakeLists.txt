@@ -15,6 +15,8 @@ qt_add_library(ratcast_call STATIC
     media/call_statistics.cpp
     media/call_recording.cpp
     media/call_sharing.cpp
+    media/spectate_stream_quality.cpp
+    media/spectate_stream_quality.h
     spectate_call.cpp
     chat/chat_model.cpp
     chat/chat_model.h

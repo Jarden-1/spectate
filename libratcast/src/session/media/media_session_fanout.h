@@ -72,6 +72,7 @@ struct MediaSession::Copy {
     /// Its relay's least round trip to it, as the relay last told
     /// (wire::RelayedPath).
     std::optional<Duration> relayed_rtt;
+    std::optional<Timestamp> relay_congestion;
 
     /// Its frames are sent to it from here.
     bool direct() const noexcept { return relay == nullptr; }
@@ -87,6 +88,7 @@ struct MediaSession::Copy {
         joined = false;
         joining.reset();
         relayed_rtt.reset();
+        relay_congestion.reset();
     }
 };
 

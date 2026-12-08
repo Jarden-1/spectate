@@ -187,6 +187,7 @@ SentStreamReport sent_stream(const SentStreamStats& now, const SentStreamStats* 
     sent.label = now.label;
     sent.viewers = now.session.subscribers;
     sent.relayed = now.session.relayed;
+    sent.viewer_paths = now.session.viewer_paths;
     return sent;
 }
 
@@ -539,11 +540,21 @@ CallSnapshot snapshot(const Call& call, Timestamp now) {
     snapshot.voices = call.voice_stats();
     snapshot.feed = call.feed_stats();
     snapshot.sync = call.sync_stats();
-    for (const PeerId& peer : call.peers()) {
+    const auto record_path = [&](const PeerId& peer) {
         const std::optional<librats::PathStats> path = call.path(peer);
-        if (!path || !path->valid) continue;
+        if (!path || !path->valid) return;
         snapshot.paths.emplace_back(peer, *path);
         if (call.relayed(peer)) snapshot.relayed.push_back(peer);
+    };
+    for (const PeerId& peer : call.peers()) record_path(peer);
+    // Call::peers excludes media servers even if they carry the published video.
+    for (const auto& sent : snapshot.sent) {
+        for (const auto& viewer : sent.session.viewer_paths) {
+            const PeerId& next_hop = viewer.next_hop;
+            const auto recorded = std::ranges::find_if(
+                snapshot.paths, [&](const auto& path) { return path.first == next_hop; });
+            if (recorded == snapshot.paths.end()) record_path(next_hop);
+        }
     }
     return snapshot;
 }

@@ -166,9 +166,14 @@ TEST_F(RelayTest, RateControlHearsAViewersPathFromItsRelay) {
     hub.deliver_all();
     EXPECT_EQ(hub.delivered[wire::MessageKind::RelayedPath], 2);
     EXPECT_EQ(sender.bitrates, Bitrates{1'700'000});
+    const auto recent = sender.session.outgoing_stats(2);
+    ASSERT_EQ(recent->viewer_paths.size(), 2u);
+    EXPECT_EQ(std::ranges::count_if(recent->viewer_paths, &OutgoingViewerPath::relay_congested), 1);
 
     // Not from the sender's own path to the viewer: no copy of it goes there.
     clock.advance(2s);
+    const auto stale = sender.session.outgoing_stats(2);
+    EXPECT_FALSE(std::ranges::any_of(stale->viewer_paths, &OutgoingViewerPath::relay_congested));
     sender.session.on_peer_path(viewer.id, path(1));
     clock.advance(100ms);
     sender.session.on_peer_path(viewer.id, path(5));
@@ -631,6 +636,9 @@ TEST_F(DirectWindowTest, UsesDirectVideoWhenTheViewerCanBeReached) {
     hub.deliver_all();
     EXPECT_EQ(a.frames, (Frames{0}));
     EXPECT_EQ(sender.session.outgoing_stats(2)->relayed, 0u);
+    const auto stats = sender.session.outgoing_stats(2);
+    ASSERT_EQ(stats->viewer_paths.size(), 1u);
+    EXPECT_EQ(stats->viewer_paths.front().next_hop, a.id);
 }
 
 TEST_F(DirectWindowTest, ReturnsToDirectAfterTheTransportRecovers) {
@@ -710,6 +718,9 @@ TEST_F(BudgetedForwarderTest, SharesTheBudgetAndReturnsItWhenViewersLeave) {
 TEST_F(FixedForwarderTest, UsesOneServerCopyWithoutDirectFallback) {
     watch({&a, &b});
     ASSERT_EQ(relaying_to(server), 2u);
+    const auto stats = sender.session.outgoing_stats(2);
+    ASSERT_EQ(stats->viewer_paths.size(), 2u);
+    for (const auto& viewer : stats->viewer_paths) EXPECT_EQ(viewer.next_hop, server.id);
     ASSERT_TRUE(send(0, true));
     hub.deliver_all();
     EXPECT_EQ(sender.session.outgoing_stats(2)->messages, 1u);

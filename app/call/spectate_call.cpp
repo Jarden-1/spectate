@@ -85,7 +85,6 @@ bool CallController::copySpectateDiagnostics(const QString& version, bool hostin
 namespace {
 
 constexpr auto kSpectateDeliveryWindow = std::chrono::milliseconds(300);
-constexpr uint32_t kSpectateGameFrameRate = 60;
 // Older hosts may still send at a high refresh rate.
 // A repaired frame can unblock 72 pictures at 240 Hz within that window.
 constexpr size_t kSpectatePictureQueue = 96;
@@ -161,40 +160,18 @@ void CallController::shareGameWindow(const QString& window, int preferredLines) 
     const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
     DWORD process = 0;
     if (valid && GetWindowThreadProcessId(hwnd, &process)) {
-        ScreenShareConfig config;
-        config.window = true;
-        config.sound = false;
-        // Spend the available bandwidth on picture detail at 60 FPS.
-        config.bitrate_by_size = false;
-        switch (preferredLines) {
-        case 720:
-            config.max_lines = 720;
-            config.video.bitrate = 2'500'000;
-            break;
-        case 1080:
-            config.max_lines = 1080;
-            config.video.bitrate = 4'000'000;
-            break;
-        default:
-            config.max_lines = 1440;
-            config.video.bitrate = 8'000'000;
-            break;
-        }
-        config.size_adaptation_bitrate = 5'000'000;
-        config.high_resolution_min_bitrate = 5'000'000;
-        // Allow another repair round on a relayed connection before a frame expires.
-        config.latency = kSpectateDeliveryWindow;
-        // MediaSession retries recovery until a keyframe arrives. Leave the encoder's
-        // periodic keyframes disabled to avoid the quality dips measured on AMF and NVENC.
-        config.video.frame_rate_num = kSpectateGameFrameRate;
+        const ScreenShareConfig config =
+            spectate_game_share_config(preferredLines, spectate_share_frame_rate_);
         auto source = wgc::capture_window(hwnd, {.monitors = false,
                                                  .cursor = false,
                                                  .gpu = true,
-                                                 .max_frame_rate = kSpectateGameFrameRate});
+                                                 .max_frame_rate = config.video.frame_rate_num});
         if (source) {
             share_opened(generation_, config, false,
                          ScreenShareSources{.pictures = std::move(*source)});
             if (sharing_) {
+                active_spectate_frame_rate_ = int(config.video.frame_rate_num);
+                spectate_quality_hint_ = {};
                 game_process_ = process;
                 game_record_window_ = quintptr(hwnd);
                 setGameSound(true);

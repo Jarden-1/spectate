@@ -225,6 +225,10 @@ void CallController::stopSharing() {
 void CallController::set_sharing(bool sharing) {
     if (sharing == sharing_) return;
     sharing_ = sharing;
+    if (!sharing_) {
+        active_spectate_frame_rate_ = 0;
+        spectate_quality_hint_ = {};
+    }
     tell_in_room();
     Q_EMIT sharingChanged();
 }

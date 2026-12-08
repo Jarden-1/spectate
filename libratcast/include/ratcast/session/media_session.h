@@ -215,6 +215,12 @@ struct SessionHandlers {
     std::function<void(const PeerId& peer, const FileId& id)> no_file = {};
 };
 
+struct OutgoingViewerPath {
+    PeerId next_hop;
+    bool relay_congested =
+        false;  ///< recent backpressure or expiration on the relay-to-viewer copy
+};
+
 struct OutgoingStreamStats {
     size_t subscribers = 0;
     uint64_t frames = 0;              ///< frames given to send_frame()
@@ -229,6 +235,8 @@ struct OutgoingStreamStats {
     uint64_t bitrate_cuts = 0;        ///< times rate control lowered the bitrate
     uint64_t bitrate_raises = 0;      ///< and raised it
     size_t relayed = 0;               ///< of the subscribers, those a relay passes it on to
+    /// Actual outgoing next hop per viewer. Multiple viewers may share a relay.
+    std::vector<OutgoingViewerPath> viewer_paths = {};
 };
 
 struct IncomingStreamStats {

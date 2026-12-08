@@ -306,8 +306,16 @@ std::optional<OutgoingStreamStats> MediaSession::outgoing_stats(StreamId stream_
     std::lock_guard lock(stream->mutex);
     OutgoingStreamStats stats = stream->stats;
     const Fanout& fanout = stream->fanout;
-    stats.subscribers = static_cast<size_t>(std::ranges::count_if(
-        fanout.copies, [](const Copy& copy) { return !copy.peer->is_forwarder(); }));
+    // Relay path reports normally arrive during the transport's path sampling.
+    // Stop using a congestion observation if the relay goes quiet.
+    const auto recent = clock_.now() - std::chrono::milliseconds(1500);
+    for (const Copy& copy : fanout.copies) {
+        if (copy.peer->is_forwarder()) continue;
+        const bool relay_congested = copy.relay_congestion && *copy.relay_congestion >= recent;
+        stats.viewer_paths.push_back({.next_hop = copy.relay ? copy.relay->id : copy.peer->id,
+                                      .relay_congested = relay_congested});
+    }
+    stats.subscribers = stats.viewer_paths.size();
     stats.relayed = static_cast<size_t>(
         std::ranges::count_if(fanout.copies, [](const Copy& copy) { return !copy.direct(); }));
     stats.messages = fanout.messages;

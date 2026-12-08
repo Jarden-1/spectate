@@ -90,6 +90,7 @@ ApplicationWindow {
     readonly property var shareResolutions: [
         { id: "1440", name: "1440p（2K）" }, { id: "1080", name: "1080p" }, { id: "720", name: "720p" }
     ]
+    readonly property var shareFrameRates: [{ id: "60", name: "60 FPS" }, { id: "30", name: "30 FPS" }]
     readonly property var recordResolutions: [
         { id: "720", name: "720p" }, { id: "1080", name: "1080p" }, { id: "1440", name: "1440p" }
     ]
@@ -104,6 +105,7 @@ ApplicationWindow {
     property bool chatSent: false
     property string chatJump: ""
     property string arrivalNotice: ""
+    property string streamQualityNotice: ""
     readonly property bool opening: roomSession.opening
     property bool discardOpening: false
     property bool hosting: false
@@ -136,9 +138,10 @@ ApplicationWindow {
         (!hosting || annotationAvailable) &&
         (hosting ? call.sharing : viewerVisible && viewFrame() > 0)
     readonly property string roomNotice: (!toastAvailable && copied ? "房间号已复制" : "")
-        || arrivalNotice || status || call.notice
+        || arrivalNotice || streamQualityNotice || status || call.notice
     readonly property bool hostControlsVisible: gameFocused && hosting && joined && call.sharing
     readonly property bool roomControlsVisible: hostControlsVisible || viewerVisible
+    onRoomControlsVisibleChanged: if (roomControlsVisible && streamQualityNotice) qualityNoticeTimer.restart()
     readonly property bool toolbarEngaged: toolbarPointerInside || (toolbarKeyboard && active)
     readonly property bool toolbarShouldCollapse: roomControlsVisible && !collapsed && !settingsOpen &&
         !membersVisible && !toolbarEngaged
@@ -185,6 +188,7 @@ ApplicationWindow {
         property string recordingResolution: "1080"
         property string sharingResolution: "1440"
         property string recordingFileType: "mp4"
+        property string sharingFrameRate: "60"
         property point speakerPosition: Qt.point(1, .2)
         property point quickChatPosition: Qt.point(0, 1)
         property string roomClientKey
@@ -602,6 +606,10 @@ ApplicationWindow {
             if (shareResolutions.some(choice => choice.id === request.value))
                 preferences.sharingResolution = request.value
             break
+        case "sharingFrameRate":
+            if (shareFrameRates.some(choice => choice.id === request.value))
+                preferences.sharingFrameRate = request.value
+            break
         case "recordVoice": preferences.recordRoomVoice = !preferences.recordRoomVoice; break
         case "recordSound": preferences.recordGameSound = !preferences.recordGameSound; break
         case "recordingResolution":
@@ -745,6 +753,7 @@ ApplicationWindow {
             recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
             recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
             sharingResolution: preferences.sharingResolution, shareResolutions: root.shareResolutions,
+            sharingFrameRate: String(call.spectateShareFrameRate), shareFrameRates: root.shareFrameRates,
             maxGameVolume: root.maxGameVolume, version: root.testVersion
         }
     }
@@ -1009,6 +1018,11 @@ ApplicationWindow {
     }
 
     Timer { id: noticeTimer; interval: 4500; onTriggered: root.arrivalNotice = "" }
+    Timer {
+        id: qualityNoticeTimer
+        interval: 9000
+        onTriggered: root.streamQualityNotice = ""
+    }
     Timer { id: copyTimer; interval: 1600; onTriggered: root.copied = false }
     Timer {
         id: toolbarTimer
@@ -1026,6 +1040,16 @@ ApplicationWindow {
     CallController {
         id: call
         gameCompanion: true
+        spectateShareFrameRate: Number(preferences.sharingFrameRate)
+        onSpectateShareFrameRateChanged: {
+            if (root.hosting && spectateShareFrameRate === 30) root.streamQualityNotice = ""
+        }
+        onSpectateQualityHintRequested: host => {
+            if (root.practiceMode || host !== root.hosting) return
+            root.streamQualityNotice = host ? "共享链路持续拥塞，可在观战设置将下次共享改为 30 FPS"
+                                            : "当前观战连接持续丢帧，播放可能卡顿"
+            if (root.roomControlsVisible) qualityNoticeTimer.restart()
+        }
         muted: true
         video: viewerSurface.video
         preview: camera && root.joined && root.speakerAvailable ? speakerDock.preview : null
@@ -1054,6 +1078,8 @@ ApplicationWindow {
             toolbarTimer.stop()
             root.watchedPeer = ""
             root.arrivalNotice = ""
+            root.streamQualityNotice = ""
+            qualityNoticeTimer.stop()
             root.copied = false
             copyTimer.stop()
             events.clear()
@@ -1062,6 +1088,7 @@ ApplicationWindow {
         }
         onWatchingChanged: {
             if (watching.length) root.watchedPeer = watching
+            if (!root.hosting) root.streamQualityNotice = ""
         }
         onSharingChanged: {
             Qt.callLater(function() {
@@ -1567,6 +1594,7 @@ ApplicationWindow {
         maxGameVolume: root.maxGameVolume
         recordResolutions: root.recordResolutions
         shareResolutions: root.shareResolutions
+        shareFrameRates: root.shareFrameRates
         recordFormats: root.recordFormats
         testVersion: root.testVersion
         canCheckUpdate: maintenance.canCheckUpdate

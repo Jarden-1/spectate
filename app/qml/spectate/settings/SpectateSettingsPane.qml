@@ -23,6 +23,7 @@ Flickable {
     required property real maxGameVolume
     required property var recordResolutions
     required property var shareResolutions
+    required property var shareFrameRates
     required property var recordFormats
     required property string testVersion
     required property bool canCheckUpdate
@@ -225,6 +226,20 @@ Flickable {
             onToggled: next => preferences.mirrorSelf = next
         }
         SettingsHeading { text: "共享" }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 16
+            FieldLabel { text: "下次共享帧率" }
+            Picker {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Accessible.name: "下次共享帧率"
+                choices: settings.shareFrameRates
+                defaultChoice: "60"
+                selected: String(call.spectateShareFrameRate)
+                onChosen: id => preferences.sharingFrameRate = id
+            }
+        }
         RowLayout {
             Layout.fillWidth: true
             spacing: 16

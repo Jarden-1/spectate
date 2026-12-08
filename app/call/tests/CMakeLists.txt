@@ -6,6 +6,7 @@ ratcast_add_test(call_controller_tests
         controller/test_call_controller_people.cpp
         test_chat_model.cpp
         test_members_model.cpp
+        test_spectate_stream_quality.cpp
     LIBS
         ratcast_call
 )

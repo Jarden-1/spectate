@@ -83,6 +83,7 @@
 #include <vector>
 
 #include "chat/chat_model.h"
+#include "media/spectate_stream_quality.h"
 #include "members_model.h"
 #include "people_controller.h"
 #include "ratcast/client/call.h"
@@ -236,6 +237,8 @@ class CallController : public QObject {
     /// Print the monitor's report on standard output every so many seconds
     /// while in a room; 0: never.
     Q_PROPERTY(int statsEvery READ statsEvery WRITE setStatsEvery NOTIFY statsEveryChanged)
+    Q_PROPERTY(int spectateShareFrameRate READ spectateShareFrameRate WRITE
+                   setSpectateShareFrameRate NOTIFY spectateShareFrameRateChanged)
     /// The people this side knows (PeopleController): its rooms certified as
     /// the person's, its members told apart by whose they are and asked to be
     /// friends, its name the person's. Null: a room of nobody's.
@@ -511,6 +514,8 @@ public:
     QString quality() const { return quality_; }
     QString qualityReason() const { return quality_reason_; }
     int statsEvery() const { return stats_every_; }
+    int spectateShareFrameRate() const { return spectate_share_frame_rate_; }
+    void setSpectateShareFrameRate(int frame_rate);
     void setStatsEvery(int seconds);
     PeopleController* people() const { return people_; }
     void setPeople(PeopleController* people);
@@ -552,6 +557,8 @@ Q_SIGNALS:
     void sharePreviewChanged();
     void statsChanged();
     void statsEveryChanged();
+    void spectateShareFrameRateChanged();
+    void spectateQualityHintRequested(bool host);
     void peopleChanged();
     void draftFilesChanged();
     void recordingChanged();
@@ -670,6 +677,7 @@ private:
     void start_monitoring();
     void stop_monitoring();
     void update_stats();
+    void check_spectate_quality(const CallReport& report);
     void print_stats();
     void log_stats();
     /// Poor as a warning, the rest as information.
@@ -760,6 +768,10 @@ private:
     QString share_size_ = QStringLiteral("auto");
     int share_frame_rate_ = 60;
     int stats_every_ = 0;
+    int spectate_share_frame_rate_ = 60;
+    int active_spectate_frame_rate_ = 0;
+    SpectateQualityHint spectate_quality_hint_;
+    std::optional<PeerId> quality_watched_peer_;
     unsigned printed_seconds_ = 0;  ///< into the call, as printed
     QPointer<VideoView> video_;
     QPointer<VideoView> preview_;

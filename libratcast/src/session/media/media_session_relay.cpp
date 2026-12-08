@@ -331,6 +331,8 @@ void MediaSession::on_relayed_path(const PeerId& relay, const wire::RelayedPath&
         const Copy* through = s.subscriber_of(relay);
         // From the relay its frames go through, while they do.
         if (!copy || !through || !copy->relay || copy->relay->id != relay) return;
+        const Timestamp now = clock_.now();
+        if (report.backpressured || report.signal.expired) copy->relay_congestion = now;
         copy->backpressured = copy->backpressured || report.backpressured;
         copy->relayed_rtt = report.signal.rtt - report.signal.queue_rise;
         const bool fixed = config_.window_forwarder && !config_.prefer_direct_window &&
@@ -338,7 +340,7 @@ void MediaSession::on_relayed_path(const PeerId& relay, const wire::RelayedPath&
         too_far = !fixed && !in_time(s.reach(*through), *copy->relayed_rtt, s.description.lifetime);
         forwarder = through->peer->is_forwarder();
         copy->forwarding_budget = forwarder ? report.forwarding_budget : std::nullopt;
-        bitrate = s.follow(*copy, report.signal, std::nullopt, clock_.now());
+        bitrate = s.follow(*copy, report.signal, std::nullopt, now);
         notes.swap(s.notes);
     }
     log_notes(notes);

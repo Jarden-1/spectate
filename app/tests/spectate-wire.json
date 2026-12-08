@@ -9,6 +9,8 @@
     "recordSound": false,
     "recordFileType": "mkv",
     "sharingResolution": "1080",
+    "sharingFrameRate": "30",
+    "shareFrameRates": [{"id": "60", "name": "60 FPS"}, {"id": "30", "name": "30 FPS"}],
     "shareResolutions": [{"id": "1440", "name": "1440p（2K）"}, {"id": "1080", "name": "1080p"}, {"id": "720", "name": "720p"}],
     "laserKeys": [16, 90],
     "mics": [{"id": "mic-1", "name": "麦克风", "missing": false}]

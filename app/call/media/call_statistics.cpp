@@ -66,6 +66,8 @@ void CallController::stop_monitoring() {
     monitor_.reset();
     printer_.reset();
     logger_.reset();
+    spectate_quality_hint_ = {};
+    quality_watched_peer_.reset();
     if (stats_.isEmpty() && quality_.isEmpty()) return;
     stats_.clear();
     quality_.clear();
@@ -80,7 +82,42 @@ void CallController::update_stats() {
     stats_ = to_variant(report_sections(report));
     quality_ = QString::fromLatin1(to_string(report.verdict.quality));
     quality_reason_ = QString::fromStdString(report.verdict.reason);
+    check_spectate_quality(report);
     Q_EMIT statsChanged();
+}
+
+void CallController::setSpectateShareFrameRate(int frame_rate) {
+    frame_rate = frame_rate == 30 ? 30 : 60;
+    if (spectate_share_frame_rate_ == frame_rate) return;
+    spectate_share_frame_rate_ = frame_rate;
+    Q_EMIT spectateShareFrameRateChanged();
+}
+
+void CallController::check_spectate_quality(const CallReport& report) {
+    if (!game_companion_ || state_ != State::InRoom) return;
+    if (sharing_ && active_spectate_frame_rate_ > 0) {
+        if (active_spectate_frame_rate_ != 60) return;
+        const auto screen =
+            std::ranges::find(report.sent, kScreenStream, &SentStreamReport::stream);
+        const bool congested = spectate_share_frame_rate_ == 60 && screen != report.sent.end() &&
+                               spectate_shared_path_congested(*screen, report.paths);
+        if (spectate_quality_hint_.sample(report.interval, congested))
+            Q_EMIT spectateQualityHintRequested(true);
+        return;
+    }
+    if (!report.video || watching_.isEmpty()) {
+        quality_watched_peer_.reset();
+        spectate_quality_hint_ = {};
+        return;
+    }
+    if (quality_watched_peer_ != report.video->peer) {
+        quality_watched_peer_ = report.video->peer;
+        spectate_quality_hint_ = {};
+        return;
+    }
+    if (spectate_quality_hint_.sample(report.interval,
+                                      spectate_viewer_missing_pictures(*report.video)))
+        Q_EMIT spectateQualityHintRequested(false);
 }
 
 void CallController::print_stats() {
