@@ -100,6 +100,7 @@ namespace BazaarSpectate
                     {
                         WorkingDirectory = folder,
                         UseShellExecute = false,
+                        RedirectStandardError = true,
                         CreateNoWindow = true
                     };
                     launch.EnvironmentVariables["SPECTATE_ROOM_API"] = Config.Bind("Room", "Api", DefaultApi).Value.TrimEnd('/');
@@ -110,6 +111,12 @@ namespace BazaarSpectate
                     launch.EnvironmentVariables.Remove("QT_PLUGIN_PATH");
                     launch.EnvironmentVariables.Remove("QT_QPA_PLATFORM_PLUGIN_PATH");
                     companion = Process.Start(launch);
+                    companion.ErrorDataReceived += (_, entry) =>
+                    {
+                        if (!string.IsNullOrEmpty(entry.Data))
+                            Logger.LogInfo("Spectate bridge: " + entry.Data);
+                    };
+                    companion.BeginErrorReadLine();
                     StartCoroutine(NativeCardArt.Load(art, message => Logger.LogDebug("Spectate card art: " + message)));
                     StartCoroutine(NativeCardArt.LoadRequestedPortraits(art,
                         message => Logger.LogWarning("Spectate board art: " + message)));
