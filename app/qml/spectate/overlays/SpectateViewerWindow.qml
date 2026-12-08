@@ -45,6 +45,7 @@ Window {
         property bool pictureReady: false
         property int fps: 0
         property real lastFrames: 0
+        property real lastMarkFrames: 0
         property real lastSample: 0
         property real lastFrame: 0
         property bool hasPicture: false
@@ -56,6 +57,7 @@ Window {
         repeat: true
         onRunningChanged: {
             frameSamples.lastFrames = picture.submittedFrames()
+            frameSamples.lastMarkFrames = frameSamples.lastFrames
             frameSamples.lastSample = Date.now()
             frameSamples.lastFrame = 0
             frameSamples.hasPicture = false
@@ -84,6 +86,18 @@ Window {
                              viewerSurface.visible ? "visible" : "hidden")
             if (frameSamples.hasPicture || viewerSurface.frameAvailable)
                 viewerSurface.frameStatusReported(viewerSurface.frameAvailable)
+        }
+    }
+
+    Connections {
+        target: viewerSurface.watching && viewerSurface.visible && viewerSurface.marks.pending.length
+            ? viewerSurface : null
+
+        function onFrameSwapped() {
+            const frames = picture.submittedFrames()
+            if (frames === frameSamples.lastMarkFrames) return
+            frameSamples.lastMarkFrames = frames
+            viewerSurface.marks.renderMarks(picture.submittedCaptureMs())
         }
     }
 

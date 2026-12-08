@@ -45,6 +45,7 @@ Rectangle {
             layer.cardArt = ({})
             marks.cardSnapshots = []
             marks.visibleMarks = []
+            marks.pending = []
         }
 
         function test_releasingShortcutFinishesAnActiveStroke() {
@@ -104,6 +105,32 @@ Rectangle {
             compare(marks.cursor, 0)
             current.finish(4)
             compare(marks.cursor, 4)
+        }
+
+        function receiveTrail(frame) {
+            marks.finishPoll({ status: 200, responseText: JSON.stringify({
+                cursor: 1, selfColor: 0, peers: ["host"], events: [
+                    { kind: "trail", peer: "host", color: 1, frame, stroke: 1, age: 0,
+                      points: [[0.2, 0.3], [0.4, 0.5]] }
+                ]
+            }) }, false)
+        }
+
+        function test_alignedTrailIsVisibleOnReceipt() {
+            receiveTrail(2200)
+            compare(marks.visibleMarks.length, 1)
+            compare(marks.pending.length, 0)
+        }
+
+        function test_waitingTrailIsVisibleWhenSubmittedFrameCatchesUp() {
+            receiveTrail(2300)
+            compare(marks.pending.length, 1)
+            compare(marks.visibleMarks.length, 0)
+            marks.renderMarks(2219)
+            compare(marks.pending.length, 1)
+            marks.renderMarks(2220)
+            compare(marks.visibleMarks.length, 1)
+            compare(marks.pending.length, 0)
         }
 
         function test_dragPaintsBeforeNetworkAndFades() {

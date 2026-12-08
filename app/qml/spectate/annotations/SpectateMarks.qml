@@ -129,6 +129,7 @@ Item {
         } catch (_) {
             ready = false
         }
+        if (ready && pending.length) renderMarks()
         schedulePoll(ready ? 0 : pollRetryMs)
     }
 
@@ -170,10 +171,9 @@ Item {
         return null
     }
 
-    function renderMarks() {
+    function renderMarks(frame = frameNow()) {
         now = Date.now()
         if (!visibleMarks.length && !pending.length) return
-        const frame = frameNow()
         const next = visibleMarks.filter(mark => mark.until > now &&
             (mark.local || (frame > 0 && !(layoutSince > mark.frame && frame >= layoutSince))))
         const waiting = []

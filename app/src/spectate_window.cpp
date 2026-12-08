@@ -636,10 +636,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
     QTimer place_after_resize;
     place_after_resize.setSingleShot(true);
     bool placement_dirty = true;
+    bool viewer_repaint_pending = false;
     auto synchronize = [room, game, game_pid, overlays, practice, &window_focus, &placement_dirty,
-                        &pointer, &practice_viewer, closing = false, revision = -1,
-                        previous_game = RECT{}, previous_capture = RECT{}, topmost = false,
-                        capture_revision = 0, previous_foreground = HWND{}, previous_focus = HWND{},
+                        &viewer_repaint_pending, &pointer, &practice_viewer, closing = false,
+                        revision = -1, previous_game = RECT{}, previous_capture = RECT{},
+                        topmost = false, capture_revision = 0, previous_foreground = HWND{},
+                        previous_focus = HWND{},
                         last_focus = std::chrono::steady_clock::time_point{},
                         previous_cursor = POINT{}, laser_state = false, key_held = false,
                         escape_held = false, pointer_states = std::array<bool, kOverlayCount>{},
@@ -878,6 +880,11 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
             }
         }
         place_room_overlays(room, game, overlays, available, viewing);
+        // Showing the embedded child at the same bounds can leave Qt without a paint event.
+        if (viewing && viewer_repaint_pending && IsChild(game, viewer)) {
+            viewer_repaint_pending = false;
+            InvalidateRect(viewer, nullptr, FALSE);
+        }
     };
     QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
     QObject::connect(&place_after_resize, &QTimer::timeout, room, [&] { synchronize(); });
@@ -887,6 +894,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         placement_dirty = true;
         if (!place_after_resize.isActive()) place_after_resize.start(0);
     };
+    if (const auto* viewer_window = overlays[kViewerOverlay].window; viewer_window && !practice) {
+        viewer_repaint_pending = viewer_window->isVisible();
+        QObject::connect(
+            viewer_window, &QWindow::visibleChanged, &place_after_resize,
+            [&viewer_repaint_pending](bool visible) { viewer_repaint_pending = visible; });
+    }
     for (const auto& surface : overlays) {
         if (!surface.window) continue;
         QObject::connect(surface.window, &QWindow::widthChanged, &place_after_resize,
