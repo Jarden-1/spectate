@@ -79,9 +79,13 @@
 
 Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色和原生挂接策略。[Windows 入口](../app/src/spectate_window.cpp)
 
+工具栏操作组接收原有通话控制器与房间角色，向房间回传悬停和录制请求。提示窗负责悬停延时，复制提示窗负责文案、宽度和退出动画，房间接收显示或尺寸反馈后更新原生窗口位置。房主批注窗接收批注模型及取帧时间的函数，将轨迹可见性反馈给房间快照。保留其原生窗口名和附着关系。[工具栏操作](../app/qml/SpectateRoomActions.qml) · [工具栏提示](../app/qml/SpectateToolbarHint.qml) · [房间提示](../app/qml/SpectateRoomToast.qml) · [房主批注窗](../app/qml/SpectateAnnotationSurface.qml) · [浮层组件测试](../app/tests/tst_spectate_native_surfaces.qml)
+
 游戏内完整聊天和快捷聊天接收同一个模型、草稿和错误。输入和发送通过信号交给房间根组件。快捷聊天自己维护预览队列和收起计时，点击预览时发出消息键。房间负责切换窗口和设定跳转目标，再调用完整聊天窗定位消息。[完整聊天](../app/qml/SpectateChatWindow.qml) · [快捷聊天](../app/qml/SpectateQuickChat.qml)
 
 桌面客户端负责聊天侧栏的摆放、全屏与进房条件。侧栏根据自身可见性和主窗口激活状态设置已读，管理消息滚动、草稿输入和附件，并通过信号请求主窗口打开图片。原有译文继续使用 `Main` 上下文。[桌面聊天侧栏](../app/qml/DesktopChatPane.qml)
+
+设备授权与来电弹窗共用桌面窗口的 Overlay，调用成员和通话控制器提交决定，通过信号请求主窗口提醒。移动这两类弹窗时沿用 `Main` 翻译上下文，并核对弹窗模态、首个待接来电和允许／拒绝的入口。[桌面身份弹窗](../app/qml/DesktopIdentityDialogs.qml)
 
 桌面共享的选屏、切换、预览和画质设置使用通话控制器的原接口。实现集中后仍由同一个控制器管理共享请求的代次和取消，观战捕获通过原入口接入。[桌面共享实现](../app/call/call_sharing.cpp)
 
@@ -93,7 +97,9 @@ Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色�
 
 游戏内成员面板只展示成员和发出限制人数、昵称、摄像头和移出请求，房间仍负责鉴权和请求。辅助设置页负责自己的草稿和提醒勾选，房间负责保存状态和执行更新动作。IPC 轮询先按顺序分发命令，再发布房间生成的完整快照。[成员面板](../app/qml/SpectateMemberRoster.qml) · [辅助设置](../app/qml/SpectateAuxiliarySettings.qml) · [游戏通信](../app/qml/SpectateGameBridge.qml)
 
-媒体在线状态与能力通告沿用会话的锁和网络对象，节点接入和断开时的状态更新仍由会话协调。媒体测试共用内存网络与虚拟时钟，按基础会话、转发、播放同步和密封场景组织。[在线状态](../libratcast/src/session/media_session_presence.cpp) · [媒体测试夹具](../libratcast/tests/media_session_fixture.h)
+媒体会话持有流、节点和计时器。消息入口负责解析和分发，密封负责密钥的分发、轮转与开封，收帧负责帧处理与顺序交付，转发负责中继分配及路径反馈，播放同步负责汇合时钟和进度。流私有定义标明各对象的锁范围。修改共享状态时，沿所有使用者核对加锁顺序、时间基准和锁外回调。媒体测试共用内存网络与虚拟时钟，按基础会话、聊天与附件、转发、播放同步和密封组织。[消息入口](../libratcast/src/session/media_session_wire.cpp) · [密封](../libratcast/src/session/media_session_sealing.cpp) · [收帧](../libratcast/src/session/media_session_receive.cpp) · [转发](../libratcast/src/session/media_session_relay.cpp) · [播放同步](../libratcast/src/session/media_session_playout.cpp) · [流状态](../libratcast/src/session/media_session_stream.h) · [媒体测试夹具](../libratcast/tests/media_session_fixture.h)
+
+客户端通话的连接和发布仍从 `Call` 进入，观看选择、接收订阅和声音混合在播放实现处理。Qt 控制器持有通话状态，通过同一接口提供设备、成员音量和统计。联系人协议实现集中编码、链接和密钥派生，成员状态由 `People` 管理。通话测试按连接与媒体场景分文件，共用夹具和现有用例名。[客户端播放](../client/src/call_playback.cpp) · [Qt 设备](../app/call/call_devices.cpp) · [Qt 成员音量](../app/call/call_hearing.cpp) · [Qt 统计](../app/call/call_statistics.cpp) · [联系人协议](../client/src/people_protocol.cpp)
 
 ### 各层的编码要求
 

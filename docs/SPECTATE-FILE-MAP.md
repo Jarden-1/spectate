@@ -136,6 +136,10 @@
 | [call_chat.cpp](../app/call/call_chat.cpp) | Qt 通话的聊天和附件操作 |
 | [call_sharing.cpp](../app/call/call_sharing.cpp) | Qt 桌面共享的选择、切换、预览和画质设置 |
 | [call_controller.cpp](../app/call/call_controller.cpp) | 把通话、设备、录制、观战与状态暴露给 Qt 界面 |
+| [call_devices.cpp](../app/call/call_devices.cpp) | 设备列表、权限处理、切换与重开 |
+| [call_hearing.cpp](../app/call/call_hearing.cpp) | 成员音量、静音和相关偏好 |
+| [call_pictures.h](../app/call/call_pictures.h) | 设备选择与 Qt 画面输出共用的私有视频接收适配 |
+| [call_statistics.cpp](../app/call/call_statistics.cpp) | 媒体统计、监测与通话质量日志 |
 | [call_controller.h](../app/call/call_controller.h) | 把通话、设备、录制、观战与状态暴露给 Qt 界面相关声明与类型 |
 | [chat_model.cpp](../app/call/chat_model.cpp) | Qt 聊天消息列表模型 |
 | [chat_model.h](../app/call/chat_model.h) | Qt 聊天消息列表模型相关声明与类型 |
@@ -152,6 +156,9 @@
 | --- | --- |
 | [CMakeLists.txt](../app/call/tests/CMakeLists.txt) | 定义本目录的测试目标与依赖 |
 | [test_call_controller.cpp](../app/call/tests/test_call_controller.cpp) | 测试把通话、设备、录制、观战与状态暴露给 Qt 界面 |
+| [call_controller_fixture.h](../app/call/tests/call_controller_fixture.h) | Qt 通话测试夹具及可控设备 |
+| [test_call_controller_media.cpp](../app/call/tests/test_call_controller_media.cpp) | Qt 通话媒体设备、共享与切换测试 |
+| [test_call_controller_people.cpp](../app/call/tests/test_call_controller_people.cpp) | 经本地会合服务验证联系人身份、好友和群组房间 |
 | [test_chat_model.cpp](../app/call/tests/test_chat_model.cpp) | 测试Qt 聊天消息列表模型 |
 | [test_members_model.cpp](../app/call/tests/test_members_model.cpp) | 测试Qt 房间成员列表模型 |
 
@@ -205,6 +212,7 @@
 | [GroupsPanel.qml](../app/qml/GroupsPanel.qml) | 群组及群组操作面板 |
 | [ImageViewer.qml](../app/qml/ImageViewer.qml) | 聊天图片的预览界面 |
 | [Main.qml](../app/qml/Main.qml) | 通用桌面客户端的窗口和功能布局 |
+| [DesktopIdentityDialogs.qml](../app/qml/DesktopIdentityDialogs.qml) | 通用桌面客户端的设备授权与来电弹窗 |
 | [DesktopCallStage.qml](../app/qml/DesktopCallStage.qml) | 桌面通话舞台、摄像头挂接和共享预览 |
 | [DesktopRoomSidebar.qml](../app/qml/DesktopRoomSidebar.qml) | 桌面邀请、成员列表和成员操作 |
 | [DesktopCallControls.qml](../app/qml/DesktopCallControls.qml) · [DesktopFullscreenControls.qml](../app/qml/DesktopFullscreenControls.qml) | 普通通话和全屏控制栏 |
@@ -221,6 +229,10 @@
 | [SpectateMarkLayer.qml](../app/qml/SpectateMarkLayer.qml) | 视频坐标上的激光绘制、怪物阵容与悬停说明 |
 | [SpectateMarks.qml](../app/qml/SpectateMarks.qml) | 互动标记请求、长轮询、过期过滤和可见卡快照 |
 | [SpectateRoom.qml](../app/qml/SpectateRoom.qml) | 游戏内房间、工具栏、聊天、设置和观众窗口的装配入口 |
+| [SpectateAnnotationSurface.qml](../app/qml/SpectateAnnotationSurface.qml) | 房主原生批注窗口与轨迹可见性 |
+| [SpectateRoomActions.qml](../app/qml/SpectateRoomActions.qml) | 游戏内工具栏的通话、共享音频与录制操作 |
+| [SpectateToolbarHint.qml](../app/qml/SpectateToolbarHint.qml) | 工具栏悬停延时与提示窗口 |
+| [SpectateRoomToast.qml](../app/qml/SpectateRoomToast.qml) | 复制反馈与房间消息提示窗口 |
 | [SpectateMemberRoster.qml](../app/qml/SpectateMemberRoster.qml) · [SpectateRoomLimitPicker.qml](../app/qml/SpectateRoomLimitPicker.qml) | 游戏内成员操作面板及可复用的房间人数选择 |
 | [SpectateAuxiliarySettings.qml](../app/qml/SpectateAuxiliarySettings.qml) | 游戏内昵称、更新和卸载确认界面 |
 | [SpectateGameBridge.qml](../app/qml/SpectateGameBridge.qml) | 游戏通信命令顺序分发与完整快照发布 |
@@ -335,6 +347,7 @@
 | --- | --- |
 | [tst_spectate_marks.qml](../app/tests/tst_spectate_marks.qml) | Spectate 激光、查卡、阵容和视频区域的 Qt Quick 回归 |
 | [spectate_game_channel_test.cpp](../app/tests/spectate_game_channel_test.cpp) | 通过实际 Qt IPC 写盘路径复核新版与旧版的状态快照 |
+| [tst_spectate_native_surfaces.qml](../app/tests/tst_spectate_native_surfaces.qml) | 复核工具栏提示延时、复制反馈和房主批注窗显示 |
 | [CMakeLists.txt](../app/tests/CMakeLists.txt) | 注册 Qt 状态快照写入测试 |
 
 ### `app/update/`
@@ -484,6 +497,7 @@
 | [book.h](../client/src/book.h) | 联系人和群组记录的内部管理相关声明与类型 |
 | [bytes.h](../client/src/bytes.h) | 二进制字节读写辅助相关声明与类型 |
 | [call.cpp](../client/src/call.cpp) | 负责通话、轨道和媒体发布／订阅生命周期 |
+| [call_playback.cpp](../client/src/call_playback.cpp) | 收流订阅、观看选择、声音混合和播放统计 |
 | [call_monitor.cpp](../client/src/call_monitor.cpp) | 汇总通话质量和媒体状态 |
 | [camera.cpp](../client/src/camera.cpp) | 组织摄像头采集及发布 |
 | [camera_choice.cpp](../client/src/camera_choice.cpp) | 摄像设备和采集模式选择 |
@@ -500,6 +514,8 @@
 | [known_servers.cpp](../client/src/known_servers.cpp) | 已知服务器列表及更新 |
 | [log_file.cpp](../client/src/log_file.cpp) | 本地日志文件读写管理 |
 | [people.cpp](../client/src/people.cpp) | 联系人、设备与在线状态 |
+| [people_protocol.h](../client/src/people_protocol.h) | 联系人协议的消息标记、字段及定宽读写 |
+| [people_protocol.cpp](../client/src/people_protocol.cpp) | 成员链接、证明及会合密钥派生 |
 | [playback_meter.cpp](../client/src/playback_meter.cpp) | 播放吞吐和帧率度量 |
 | [playout_clock.cpp](../client/src/playout_clock.cpp) | 播放时间基准和校准 |
 | [playout_schedule.cpp](../client/src/playout_schedule.cpp) | 构造同步播放计划 |
@@ -524,6 +540,8 @@
 | [loopback.h](../client/tests/loopback.h) | 客户端测试中构建本地回环设备／会话相关声明与类型 |
 | [test_audio_pipeline.cpp](../client/tests/test_audio_pipeline.cpp) | 测试音频采集、编解码和播放的串联行为 |
 | [test_call.cpp](../client/tests/test_call.cpp) | 测试负责通话、轨道和媒体发布／订阅生命周期 |
+| [call_fixture.h](../client/tests/call_fixture.h) | 共享通话夹具与测试数据源 |
+| [test_call_media.cpp](../client/tests/test_call_media.cpp) | 适用于通话的共享、摄像头、声音和播放回归 |
 | [test_call_monitor.cpp](../client/tests/test_call_monitor.cpp) | 测试汇总通话质量和媒体状态 |
 | [test_camera_choice.cpp](../client/tests/test_camera_choice.cpp) | 测试摄像设备和采集模式选择 |
 | [test_chat_files.cpp](../client/tests/test_chat_files.cpp) | 测试聊天附件与本地文件的管理 |
@@ -957,6 +975,15 @@
 | [media_session_chat.cpp](../libratcast/src/session/media_session_chat.cpp) | 媒体会话内的聊天和附件控制消息 |
 | [media_session_presence.cpp](../libratcast/src/session/media_session_presence.cpp) | 成员在线状态和能力通告的读写与通知 |
 | [media_session.cpp](../libratcast/src/session/media_session.cpp) | 媒体会话订阅、传输、码率与拥塞协调 |
+| [media_session_fanout.h](../libratcast/src/session/media_session_fanout.h) | 同一媒体流的多副本状态、排队与首关键帧调度 |
+| [media_session_stream.h](../libratcast/src/session/media_session_stream.h) | 接收与发送流的私有状态和锁 |
+| [media_session_peer.h](../libratcast/src/session/media_session_peer.h) | 会话中节点的私有状态 |
+| [media_session_wire.cpp](../libratcast/src/session/media_session_wire.cpp) | 会话协议消息解析与分发 |
+| [media_session_receive.cpp](../libratcast/src/session/media_session_receive.cpp) | 媒体收帧、顺序交付和流公告 |
+| [media_session_relay.cpp](../libratcast/src/session/media_session_relay.cpp) | 会话转发、路径分配及反馈 |
+| [media_session_sealing.cpp](../libratcast/src/session/media_session_sealing.cpp) | 帧密封与会话密钥生命周期 |
+| [media_session_sealing.h](../libratcast/src/session/media_session_sealing.h) | 会话密封私有状态 |
+| [media_session_playout.cpp](../libratcast/src/session/media_session_playout.cpp) | 播放同步、时钟和进度反馈 |
 | [peer_clock.cpp](../libratcast/src/session/peer_clock.cpp) | 对端时钟差估计 |
 | [plain_text.cpp](../libratcast/src/session/plain_text.cpp) | 传输文本的规范化辅助 |
 | [plain_text.h](../libratcast/src/session/plain_text.h) | 传输文本的规范化辅助相关声明与类型 |
@@ -1007,6 +1034,8 @@
 | [test_jitter_buffer.cpp](../libratcast/tests/test_jitter_buffer.cpp) | 测试网络抖动缓冲和输出重排 |
 | [test_media_service.cpp](../libratcast/tests/test_media_service.cpp) | 测试创建和管理网络上的媒体会话及转发 |
 | [test_media_session.cpp](../libratcast/tests/test_media_session.cpp) | 测试媒体会话订阅、传输、码率与拥塞协调 |
+| [media_session_test_case.h](../libratcast/tests/media_session_test_case.h) | 聊天和基础会话场景共用的测试会话 |
+| [test_media_session_chat.cpp](../libratcast/tests/test_media_session_chat.cpp) | 媒体聊天、历史及附件测试 |
 | [media_session_fixture.h](../libratcast/tests/media_session_fixture.h) | 测试会话的内存网络、虚拟时钟输入和媒体样本 |
 | [test_media_session_forwarding.cpp](../libratcast/tests/test_media_session_forwarding.cpp) | 逐跳中继、转发树、SFU 与路由恢复 |
 | [test_media_session_playout.cpp](../libratcast/tests/test_media_session_playout.cpp) | 播放延迟协商与时钟探测 |
