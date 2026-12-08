@@ -99,11 +99,15 @@ Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色�
 
 入房表单接收当前昵称、人数和请求状态，发出加入、开房、昵称确认和人数变更信号。房间根组件负责房号规范化、可用性检查和会话生命周期。个人昵称校验由桌面表单、游戏 IPC 和成员面板的个人名字入口共用，负责草稿防抖、回包有效性和错误提示。成员面板提交的个人校验优先于普通草稿，离房时取消属于该面板的请求。房内昵称仍走房间会话并独立记录进行状态，避免其他房间操作的回包完成个人校验。[入房表单](../app/qml/SpectateRoomEntry.qml) · [昵称校验](../app/qml/SpectateNicknameValidation.qml) · [回归测试](../app/tests/tst_spectate_room_entry.qml)
 
+房间维护组件统一处理自动与手动检查、版本提示、进度轮询和卸载互斥。通过信号向房间请求打开提示或进度页、保存或清除跳过提醒。设置页和游戏 IPC 共用同一流程；安装器仍通过通话控制器启动，并在游戏退出后应用。修改这条路径时用模拟更新器验证页面状态、过期状态和启动失败，再用隔离安装事务验证实际文件替换和退出时机。[房间维护](../app/qml/SpectateRoomMaintenance.qml) · [通话控制器的更新入口](../app/call/spectate_call.cpp) · [维护组件测试](../app/tests/tst_spectate_room_maintenance.qml)
+
 媒体会话持有流、节点和计时器。消息入口负责解析和分发，密封负责密钥的分发、轮转与开封，收帧负责帧处理与顺序交付，转发负责中继分配及路径反馈，播放同步负责汇合时钟和进度。流私有定义标明各对象的锁范围。修改共享状态时，沿所有使用者核对加锁顺序、时间基准和锁外回调。媒体测试共用内存网络与虚拟时钟，按基础会话、聊天与附件、转发、播放同步和密封组织。[消息入口](../libratcast/src/session/media_session_wire.cpp) · [密封](../libratcast/src/session/media_session_sealing.cpp) · [收帧](../libratcast/src/session/media_session_receive.cpp) · [转发](../libratcast/src/session/media_session_relay.cpp) · [播放同步](../libratcast/src/session/media_session_playout.cpp) · [流状态](../libratcast/src/session/media_session_stream.h) · [媒体测试夹具](../libratcast/tests/media_session_fixture.h)
 
 客户端通话的连接和发布仍从 `Call` 进入，观看选择、接收订阅和声音混合在播放实现处理。Qt 控制器持有通话状态，通过同一接口提供设备、成员音量和统计。联系人协议实现集中编码、链接和密钥派生，成员状态由 `People` 管理。通话测试按连接与媒体场景分文件，共用夹具和现有用例名。[客户端播放](../client/src/call_playback.cpp) · [Qt 设备](../app/call/call_devices.cpp) · [Qt 成员音量](../app/call/call_hearing.cpp) · [Qt 统计](../app/call/call_statistics.cpp) · [联系人协议](../client/src/people_protocol.cpp)
 
 群组的公开操作、群组消息和出席状态集中在群组实现里，继续使用 `People::State` 中的同一份账本和同一把锁。调整群组协议或状态时同时检查重置前后密钥、成员记录、跨设备同步及会合键更新。网络消息在锁内积累回调结果，释放锁后通知应用。[群组实现](../client/src/people_groups.cpp) · [联系人私有状态](../client/src/people_state.h) · [成员与群组回归](../client/tests/test_people.cpp)
+
+设备配对实现集中管理设备链接、等待授权、身份接收和拒绝。它与联系人及群组共用账本、锁和锁外回调，主文件在刷新会合键、收到节点问候和断开时调用配对入口。配对的回归范围包括已请求后取消、迟到的授权、授权设备重新连接后的身份确认及落盘恢复。[设备配对](../client/src/people_pairing.cpp) · [配对回归](../client/tests/test_people.cpp)
 
 ### 各层的编码要求
 
