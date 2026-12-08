@@ -90,15 +90,6 @@ ApplicationWindow {
     readonly property var recordFormats: [{ id: "mkv", name: "MKV" }, { id: "mp4", name: "MP4" }]
     property string settingsPage: "main"
     property bool returnToSettings: false
-    property string offeredVersion: ""
-    property string updateMessage: ""
-    property real updateCheckAt: 0
-    property bool updateChecking: false
-    property bool uninstallPending: false
-    readonly property bool canUninstall: !practiceMode && !uninstallPending &&
-        !updateChecking && !updateCheckAt && !stagedVersion.length
-    property string stagedVersion: ""
-    property bool autoChecked: false
     property string pendingHostLink: ""
     property string status: ""
     property string chatDraft: ""
@@ -596,13 +587,9 @@ ApplicationWindow {
             break
         }
         case "folder": chooseRecordingDirectory(); break
-        case "update": checkUpdate(true); break
-        case "uninstall": startUninstall(); break
-        case "applyUpdate":
-            if (embedded && !overlayAvailable && offeredVersion && offeredVersion !== stagedVersion &&
-                    !updateChecking && !updateCheckAt)
-                startOfferedUpdate()
-            break
+        case "update": maintenance.checkUpdate(true); break
+        case "uninstall": maintenance.startUninstall(); break
+        case "applyUpdate": maintenance.applyFallbackUpdate(updatePanel.skipUpdateReminder); break
         case "recordFolder": call.showRecorded(); break
         case "roomLimit": setRoomLimit(Number(request.value)); break
         case "sharingResolution":
@@ -671,7 +658,7 @@ ApplicationWindow {
 
     function closeSettingsPage() {
         if (settingsPage === "update" && updatePanel.skipUpdateReminder)
-            preferences.skippedTestVersion = offeredVersion
+            preferences.skippedTestVersion = maintenance.offeredVersion
         if (settingsPage !== "main" && returnToSettings) {
             settingsPage = "main"
             positionRoom()
@@ -681,114 +668,23 @@ ApplicationWindow {
         }
     }
 
-    function checkUpdate(manual) {
-        if (uninstallPending) return
-        if (manual) manualUpdateCheck = true
-        if (updateChecking) {
-            if (manual) updateMessage = "正在检查测试版…"
-            return
+    SpectateRoomMaintenance {
+        id: maintenance
+        backend: call
+        gameFocused: root.gameFocused
+        practiceMode: root.practiceMode
+        embedded: root.embedded
+        overlayAvailable: root.overlayAvailable
+        inRoom: root.roomToken.length > 0
+        settingsPage: root.settingsPage
+        skippedVersion: preferences.skippedTestVersion
+        onUpdatePromptRequested: root.openAuxiliarySettings("update")
+        onProgressPageRequested: page => {
+            root.settingsPage = page
+            root.positionRoom()
         }
-        if (updateCheckAt) {
-            manualUpdateCheck = false
-            return
-        }
-        updateChecking = true
-        if (manual) updateMessage = "正在检查测试版…"
-        call.checkTestUpdate()
-    }
-
-    function startOfferedUpdate() {
-        if (uninstallPending) return
-        if (updatePanel.skipUpdateReminder) preferences.skippedTestVersion = offeredVersion
-        updatePanel.skipUpdateReminder = false
-        if (settingsPage === "update") {
-            settingsPage = "update-progress"
-            positionRoom()
-        }
-        updateCheckAt = Date.now() - 1
-        if (call.launchTestUpdater()) {
-            updateMessage = "正在下载 " + offeredVersion + "…"
-        } else {
-            updateCheckAt = 0
-            updateMessage = "更新器无法启动，请稍后重试。"
-        }
-    }
-
-    function startUninstall() {
-        if (!canUninstall) return
-        uninstallPending = true
-        updateCheckAt = Date.now() - 1
-        if (settingsPage === "uninstall") {
-            settingsPage = "uninstall-progress"
-            positionRoom()
-        }
-        if (call.launchSpectateUninstaller()) {
-            updateMessage = "正在准备卸载…"
-        } else {
-            uninstallPending = false
-            updateCheckAt = 0
-            updateMessage = "无法启动卸载程序，请稍后重试。"
-        }
-    }
-
-    property bool manualUpdateCheck: false
-    Timer {
-        interval: 1000
-        running: root.gameFocused && !root.practiceMode && !root.autoChecked
-        onTriggered: {
-            root.autoChecked = true
-            if (!root.embedded || root.overlayAvailable) root.checkUpdate(false)
-        }
-    }
-
-    Connections {
-        target: call
-        function onTestUpdateChecked(result) {
-            const manual = root.manualUpdateCheck
-            root.manualUpdateCheck = false
-            root.updateChecking = false
-            const available = /^available\|(\d+\.\d+\.\d+-dev\.\d+)$/.exec(result)
-            root.offeredVersion = available ? available[1] : ""
-            if (!available) {
-                if (manual) root.updateMessage = result
-                return
-            }
-            if (root.offeredVersion === root.stagedVersion) {
-                if (manual) root.updateMessage = root.stagedVersion + " 已下载，退出游戏后自动应用。"
-                return
-            }
-            if (manual || (root.offeredVersion !== preferences.skippedTestVersion &&
-                           !root.roomToken && root.settingsPage === "main")) {
-                root.updateMessage = "发现新版本 " + root.offeredVersion
-                if (!root.embedded || root.overlayAvailable) {
-                    updatePanel.skipUpdateReminder = false
-                    root.openAuxiliarySettings("update")
-                }
-            }
-        }
-    }
-
-    Timer {
-        interval: 250
-        repeat: true
-        running: root.updateCheckAt > 0
-        onTriggered: {
-            const status = call.testUpdateStatus(root.updateCheckAt)
-            if (!status.length) {
-                if (root.uninstallPending && Date.now() - root.updateCheckAt > 10000) {
-                    root.updateMessage = "卸载程序未返回状态，请检查安装目录。"
-                    root.uninstallPending = false
-                    root.updateCheckAt = 0
-                }
-                return
-            }
-            root.updateMessage = status
-            if (status.startsWith("正在")) return
-            if (root.uninstallPending) root.uninstallPending = status.startsWith("已确认卸载")
-            const staged = /^(\d+\.\d+\.\d+-dev\.\d+) 已下载/.exec(status)
-            if (staged) root.stagedVersion = staged[1]
-            root.updateCheckAt = 0
-        }
+        onSkipVersionRequested: version => preferences.skippedTestVersion = version
+        onClearSkipReminderRequested: updatePanel.skipUpdateReminder = false
     }
 
     SpectateGameBridge {
@@ -837,9 +733,8 @@ ApplicationWindow {
             mirror: preferences.mirrorSelf, showFps: preferences.showFps, recorded: call.recorded,
             recording: call.recording.length > 0, recordingFolder: preferences.recordingFolder.toString(),
             recordSound: preferences.recordGameSound, recordVoice: preferences.recordRoomVoice,
-            updateMessage: root.updateMessage,
-            updateAvailable: !root.overlayAvailable && !!root.offeredVersion && !root.updateChecking &&
-                             !root.updateCheckAt && root.offeredVersion !== root.stagedVersion,
+            updateMessage: maintenance.message,
+            updateAvailable: maintenance.fallbackUpdateAvailable,
             copied: root.copied,
             recordFileType: preferences.recordingFileType, recordResolution: preferences.recordingResolution,
             recordResolutions: root.recordResolutions, recordFormats: root.recordFormats,
@@ -1628,8 +1523,8 @@ ApplicationWindow {
         page: root.settingsPage
         settingsInk: root.settingsInk
         testVersion: root.testVersion
-        offeredVersion: root.offeredVersion
-        updateMessage: root.updateMessage
+        offeredVersion: maintenance.offeredVersion
+        updateMessage: maintenance.message
         editingOwnNickname: root.editingOwnNickname
         nicknamePending: root.nicknamePending
         nicknameError: root.nicknameError
@@ -1638,8 +1533,8 @@ ApplicationWindow {
         onNicknameSubmitted: nickname => root.commitMemberNickname(nickname)
         onNicknameEdited: root.nicknameError = ""
         onCloseRequested: root.closeSettingsPage()
-        onUpdateRequested: root.startOfferedUpdate()
-        onUninstallRequested: root.startUninstall()
+        onUpdateRequested: maintenance.startOfferedUpdate(updatePanel.skipUpdateReminder)
+        onUninstallRequested: maintenance.startUninstall()
     }
 
     SpectateSettingsPane {
@@ -1668,10 +1563,10 @@ ApplicationWindow {
         shareResolutions: root.shareResolutions
         recordFormats: root.recordFormats
         testVersion: root.testVersion
-        canCheckUpdate: !root.updateChecking && !root.updateCheckAt && !root.uninstallPending
+        canCheckUpdate: maintenance.canCheckUpdate
         showUninstall: !root.practiceMode
-        canUninstall: root.canUninstall
-        updateMessage: root.updateMessage
+        canUninstall: maintenance.canUninstall
+        updateMessage: maintenance.message
         call: root.callController
         preferences: root.spectatePreferences
         nicknameStatus: nicknameValidation.status
@@ -1684,7 +1579,7 @@ ApplicationWindow {
             root.shortcutCapture = root.shortcutCapture === kind ? "" : kind
             root.shortcutCaptureError = ""
         }
-        onCheckUpdate: root.checkUpdate(true)
+        onCheckUpdate: maintenance.checkUpdate(true)
         onRequestUninstall: root.openAuxiliarySettings("uninstall")
         onChooseRecordingFolder: root.chooseRecordingDirectory()
     }

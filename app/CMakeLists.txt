@@ -185,6 +185,7 @@ qt_add_qml_module(ratcast_app
         qml/DesktopStartPage.qml
         qml/DesktopStatusDot.qml
         qml/SpectateRoom.qml
+        qml/SpectateRoomMaintenance.qml
         qml/SpectateGameBridge.qml
         qml/SpectateMemberRoster.qml
         qml/SpectateRoomLimitPicker.qml
