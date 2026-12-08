@@ -489,7 +489,6 @@ ApplicationWindow {
 
     // Another device opened this person's device link: it may become them.
     Dialog {
-        id: deviceAsks
 
         title: qsTr("A device asks to become you")
         modal: true
@@ -1008,7 +1007,6 @@ ApplicationWindow {
             }
 
             ListView {
-                id: windowList
 
                 Layout.fillWidth: true
                 implicitHeight: Math.min(contentHeight, 320)
@@ -3184,7 +3182,6 @@ ApplicationWindow {
                 onClicked: call.camera = !call.camera
             }
             CallButton {
-                id: shareButton
                 visible: !root.compact
                 text: call.choosing ? qsTr("Choosing…")
                                     : call.sharing ? qsTr("Sharing") : qsTr("Share")
@@ -3251,7 +3248,6 @@ ApplicationWindow {
             // recording of the screen keeps them, or the sound alone; red
             // while it goes, its time beside it.
             CallButton {
-                id: recordButton
                 visible: !root.compact
                 text: call.recording.length > 0 ? qsTr("Stop recording") : qsTr("Record")
                 tip: call.recording.length > 0

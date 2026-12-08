@@ -18,6 +18,8 @@
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPainter>
 #include <QPainterPath>
 #include <QProcess>
@@ -48,17 +50,91 @@
 namespace ratcast::app {
 namespace {
 
+// Front-to-back stacking order. Mounting policy belongs to each surface.
+enum OverlayIndex : size_t {
+    kToolbar,
+    kSpeakerDock,
+    kChat,
+    kQuickChat,
+    kCopyToast,
+    kToolbarHint,
+    kAnnotationOverlay,
+    kViewerOverlay,
+    kOverlayCount,
+};
+
 struct SpectateOverlay {
     QQuickWindow* window;
     const char* availability;
+    bool game_child = false;
     HWND handle = nullptr;
 };
 
-// The toolbar, speaker dock and quick chat have supporting popups of their own.
-constexpr size_t kRoomControlCount = 6;
-constexpr size_t kAnnotationOverlay = kRoomControlCount;
-constexpr size_t kViewerOverlay = 7;
-using SpectateOverlays = std::array<SpectateOverlay, 8>;
+using SpectateOverlays = std::array<SpectateOverlay, kOverlayCount>;
+
+void place_room_overlays(QQuickWindow* room, HWND game, const SpectateOverlays& overlays,
+                         const RECT& available, bool viewing) {
+    const auto pixels = static_cast<qreal>(available.right - available.left);
+    const LONG height = available.bottom - available.top;
+    const bool hosting = room->property("hosting").toBool();
+    const auto place = [&](const SpectateOverlay& surface, const auto& anchor) {
+        RECT bounds{};
+        if (!IsWindowVisible(surface.handle) || !GetWindowRect(surface.handle, &bounds)) return;
+        const LONG width = bounds.right - bounds.left;
+        const LONG window_height = bounds.bottom - bounds.top;
+        const auto [x, y] = anchor(width, window_height);
+        const LONG left =
+            std::clamp(x, available.left, std::max(available.left, available.right - width));
+        const LONG top =
+            std::clamp(y, available.top, std::max(available.top, available.bottom - window_height));
+        if (left != bounds.left || top != bounds.top) {
+            POINT position{left, top};
+            if (IsChild(game, surface.handle) && !ScreenToClient(game, &position)) return;
+            SetWindowPos(surface.handle, nullptr, position.x, position.y, 0, 0,
+                         SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    };
+    const auto center = [&](LONG width, LONG window_height) {
+        return POINT{(available.right + available.left - width) / 2,
+                     (available.bottom + available.top - window_height) / 2};
+    };
+    place(overlays[kToolbar], [&](LONG width, LONG window_height) {
+        POINT point = center(width, window_height);
+        if ((hosting || viewing) && !room->property("settingsOpen").toBool())
+            point.y = available.top;
+        return point;
+    });
+    const auto place_dock = [&](const SpectateOverlay& surface) {
+        if (!surface.window) return;
+        const auto point = surface.window->property("dockPoint").toPointF();
+        place(surface, [&](LONG width, LONG window_height) {
+            return POINT{
+                available.left + std::lround(std::max(0.0, pixels - width) * point.x()),
+                available.top + std::lround(std::max(0L, height - window_height) * point.y())};
+        });
+    };
+    place_dock(overlays[kSpeakerDock]);
+    place(overlays[kChat], center);
+    place_dock(overlays[kQuickChat]);
+    place(overlays[kCopyToast], [&](LONG width, LONG window_height) {
+        POINT point = center(width, window_height);
+        if (room->property("chatVisible").toBool()) point.y = available.top + height / 10;
+        return point;
+    });
+    place(overlays[kToolbarHint], [&](LONG width, LONG window_height) {
+        RECT toolbar{};
+        if (!GetWindowRect(overlays[kToolbar].handle, &toolbar))
+            return center(width, window_height);
+        return POINT{toolbar.left +
+                         std::lround(room->property("toolbarHintCenter").toReal() *
+                                     room->devicePixelRatio()) -
+                         width / 2,
+                     toolbar.top +
+                         std::lround(room->property("toolbarHintBottom").toReal() *
+                                     room->devicePixelRatio()) +
+                         4};
+    });
+}
 
 class SpectateWindowFocus final : public QObject {
     Q_OBJECT
@@ -183,8 +259,11 @@ private:
             QDir(seat.channel->path())
                 .filePath(QStringLiteral("command-%1.json").arg(++seat.command, 10, 10, u'0')));
         if (!file.open(QIODevice::WriteOnly)) return;
-        file.write("{\"action\":\"" + action + "\"}");
-        file.commit();
+        const auto payload =
+            QJsonDocument(QJsonObject{{QStringLiteral("action"), QString::fromLatin1(action)},
+                                      {QStringLiteral("value"), QString()}})
+                .toJson(QJsonDocument::Compact);
+        if (file.write(payload) == payload.size()) file.commit();
     }
 
     std::array<Seat, 3> seats_;
@@ -206,12 +285,12 @@ public:
     bool nativeEventFilter(const QByteArray& type, void* message, qintptr* result) override {
         if (type != "windows_generic_MSG") return false;
         const auto& event = *static_cast<MSG*>(message);
-        auto* room = overlays_[0].window;
+        auto* room = overlays_[kToolbar].window;
         const bool binding = room->property("laserCaptureArmed").toBool();
         if (!binding) {
             binding_down_.clear();
             binding_peak_.clear();
-        } else if (event.hwnd == overlays_[0].handle) {
+        } else if (event.hwnd == overlays_[kToolbar].handle) {
             const bool pressed = event.message == WM_KEYDOWN || event.message == WM_SYSKEYDOWN;
             const bool released = event.message == WM_KEYUP || event.message == WM_SYSKEYUP;
             const auto key = static_cast<int>(event.wParam);
@@ -252,13 +331,13 @@ public:
             }
         }
         if (event.message == WM_MOUSEACTIVATE) {
-            const bool sharing = event.hwnd == overlays_[0].handle &&
+            const bool sharing = event.hwnd == overlays_[kToolbar].handle &&
                                  room->property("hosting").toBool() &&
                                  !room->property("settingsOpen").toBool();
             const bool drawing = event.hwnd == overlays_[kViewerOverlay].handle &&
                                  room->property("laserActive").toBool();
             // The viewer receives the stroke without activating its full-screen window.
-            if (sharing || drawing || event.hwnd == overlays_[1].handle) {
+            if (sharing || drawing || event.hwnd == overlays_[kSpeakerDock].handle) {
                 *result = MA_NOACTIVATE;
                 return true;
             }
@@ -530,14 +609,14 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         {find("spectateQuickChat"), "quickChatAvailable"},
         {find("spectateCopyToast"), "toastAvailable"},
         {find("spectateToolbarHint"), "toolbarHintAvailable"},
-        {find("spectateAnnotation"), "annotationAvailable"},
-        {find("spectateViewerSurface"), "viewerAvailable"},
+        {find("spectateAnnotation"), "annotationAvailable", true},
+        {find("spectateViewerSurface"), "viewerAvailable", true},
     }};
     // Keep room controls in desktop recordings and out of captures of the game window.
     // Set the native window kind once, so room transitions never replace render surfaces.
-    for (size_t index = 0; index < overlays.size(); ++index)
-        mount(overlays[index], index < kRoomControlCount ? nullptr : game_parent.get());
-    if (practice && (!overlays[0].handle || !overlays[kViewerOverlay].handle)) return EXIT_FAILURE;
+    for (auto& surface : overlays) mount(surface, surface.game_child ? game_parent.get() : nullptr);
+    if (practice && (!overlays[kToolbar].handle || !overlays[kViewerOverlay].handle))
+        return EXIT_FAILURE;
     SpectatePointer pointer(overlays);
 #ifdef SPECTATE_LOCAL_CARD_ART
     if (!native_art_path.isEmpty()) {
@@ -563,8 +642,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
                         capture_revision = 0, previous_foreground = HWND{}, previous_focus = HWND{},
                         last_focus = std::chrono::steady_clock::time_point{},
                         previous_cursor = POINT{}, laser_state = false, key_held = false,
-                        escape_held = false, pointer_states = std::array<bool, 3>{},
-                        visible_layers = std::array<bool, kViewerOverlay + 1>{}]() mutable {
+                        escape_held = false, pointer_states = std::array<bool, kOverlayCount>{},
+                        visible_layers = std::array<bool, kOverlayCount>{}]() mutable {
         DWORD owner_pid = 0;
         if (!GetWindowThreadProcessId(game, &owner_pid) || owner_pid != game_pid) {
             if (!std::exchange(closing, true)) {
@@ -644,19 +723,21 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         const HWND hit = have_cursor ? WindowFromPoint(cursor) : nullptr;
         const HWND under_cursor = practice ? GetAncestor(hit, GA_ROOT) : hit;
         if (on_top && under_cursor == game) pointer.observeGameCursor();
-        constexpr std::array watched_surfaces{0, 1, 3};
-        constexpr std::array pointer_properties{"toolbarPointerInside", "speakerPointerInside",
-                                                "quickPointerInside"};
-        for (size_t i = 0; i < watched_surfaces.size(); ++i) {
-            const HWND handle = overlays[watched_surfaces[i]].handle;
+        constexpr std::array watched_surfaces{
+            std::pair{kToolbar, "toolbarPointerInside"},
+            std::pair{kSpeakerDock, "speakerPointerInside"},
+            std::pair{kQuickChat, "quickPointerInside"},
+        };
+        for (const auto& [surface, property] : watched_surfaces) {
+            const HWND handle = overlays[surface].handle;
             RECT bounds{};
             const bool inside = foreground && have_cursor && IsWindowVisible(handle) &&
                                 GetWindowRect(handle, &bounds) && PtInRect(&bounds, cursor) &&
                                 (under_cursor == handle || under_cursor == game ||
                                  under_cursor == overlays[kViewerOverlay].handle ||
                                  under_cursor == overlays[kAnnotationOverlay].handle);
-            if (std::exchange(pointer_states[i], inside) != inside)
-                room->setProperty(pointer_properties[i], inside);
+            if (std::exchange(pointer_states[surface], inside) != inside)
+                room->setProperty(property, inside);
         }
         if (have_cursor && (cursor.x != previous_cursor.x || cursor.y != previous_cursor.y)) {
             previous_cursor = cursor;
@@ -664,8 +745,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
             // to hover, including motion that first enters the expanded toolbar.
             if (room->property("toolbarKeyboard").toBool())
                 room->setProperty("toolbarKeyboard", false);
-            if (!pointer_states[1] && overlays[1].window)
-                overlays[1].window->setProperty("keyboardInUse", false);
+            if (!pointer_states[kSpeakerDock] && overlays[kSpeakerDock].window)
+                overlays[kSpeakerDock].window->setProperty("keyboardInUse", false);
         }
         const int capture = room->property("panelCaptureRevision").toInt();
         if (std::exchange(capture_revision, capture) != capture && on_top) {
@@ -745,7 +826,7 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
             const HWND handle = overlays[index].handle;
             visible[index] = IsWindowVisible(handle);
             // Qt refreshes the owner from transientParent when showing a top-level window.
-            if (visible[index] && !practice && index < kRoomControlCount &&
+            if (visible[index] && !practice && !overlays[index].game_child &&
                 GetWindow(handle, GW_OWNER) != game)
                 SetWindowLongPtrW(handle, GWLP_HWNDPARENT, reinterpret_cast<LONG_PTR>(game));
         }
@@ -781,7 +862,6 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
             std::max(1, static_cast<int>(pixels / room->devicePixelRatio()) - 16);
         if (room->property("gameWidth").toInt() != game_width)
             room->setProperty("gameWidth", game_width);
-        const bool hosting = room->property("hosting").toBool();
         const LONG height = available.bottom - available.top;
         const QSizeF area(pixels / room->devicePixelRatio(), height / room->devicePixelRatio());
         if (room->property("placementArea").toSizeF() != area)
@@ -792,67 +872,12 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         if (on_top && (layer_visibility_changed || focus_changed)) {
             for (size_t index = visible.size(); index-- > 0;) {
                 if (!visible[index]) continue;
-                const bool owned = practice || index < kRoomControlCount;
+                const bool owned = practice || !overlays[index].game_child;
                 SetWindowPos(overlays[index].handle, owned ? HWND_TOPMOST : HWND_TOP, 0, 0, 0, 0,
                              SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_NOMOVE | SWP_NOSIZE);
             }
         }
-        const auto place = [&](const SpectateOverlay& surface, const auto& anchor) {
-            RECT bounds{};
-            if (!IsWindowVisible(surface.handle) || !GetWindowRect(surface.handle, &bounds)) return;
-            const LONG width = bounds.right - bounds.left;
-            const LONG window_height = bounds.bottom - bounds.top;
-            const auto [x, y] = anchor(width, window_height);
-            const LONG left =
-                std::clamp(x, available.left, std::max(available.left, available.right - width));
-            const LONG top = std::clamp(y, available.top,
-                                        std::max(available.top, available.bottom - window_height));
-            if (left != bounds.left || top != bounds.top) {
-                POINT position{left, top};
-                if (IsChild(game, surface.handle) && !ScreenToClient(game, &position)) return;
-                SetWindowPos(surface.handle, nullptr, position.x, position.y, 0, 0,
-                             SWP_NOZORDER | SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-        };
-        const auto center = [&](LONG width, LONG window_height) {
-            return POINT{(available.right + available.left - width) / 2,
-                         (available.bottom + available.top - window_height) / 2};
-        };
-        place(overlays[0], [&](LONG width, LONG window_height) {
-            POINT point = center(width, window_height);
-            if ((hosting || viewing) && !room->property("settingsOpen").toBool())
-                point.y = available.top;
-            return point;
-        });
-        const auto place_dock = [&](const SpectateOverlay& surface) {
-            if (!surface.window) return;
-            const auto point = surface.window->property("dockPoint").toPointF();
-            place(surface, [&](LONG width, LONG window_height) {
-                return POINT{
-                    available.left + std::lround(std::max(0.0, pixels - width) * point.x()),
-                    available.top + std::lround(std::max(0L, height - window_height) * point.y())};
-            });
-        };
-        place_dock(overlays[1]);
-        place(overlays[2], center);
-        place_dock(overlays[3]);
-        place(overlays[4], [&](LONG width, LONG window_height) {
-            POINT point = center(width, window_height);
-            if (room->property("chatVisible").toBool()) point.y = available.top + height / 10;
-            return point;
-        });
-        place(overlays[5], [&](LONG width, LONG window_height) {
-            RECT toolbar{};
-            if (!GetWindowRect(overlays[0].handle, &toolbar)) return center(width, window_height);
-            return POINT{toolbar.left +
-                             std::lround(room->property("toolbarHintCenter").toReal() *
-                                         room->devicePixelRatio()) -
-                             width / 2,
-                         toolbar.top +
-                             std::lround(room->property("toolbarHintBottom").toReal() *
-                                         room->devicePixelRatio()) +
-                             4};
-        });
+        place_room_overlays(room, game, overlays, available, viewing);
     };
     QObject::connect(&follow, &QTimer::timeout, room, [&] { synchronize(); });
     QObject::connect(&place_after_resize, &QTimer::timeout, room, [&] { synchronize(); });

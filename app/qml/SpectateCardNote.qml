@@ -300,7 +300,6 @@ Item {
                     fillMode: Image.PreserveAspectFit
                 }
                 Item {
-                    id: clockDial
                     readonly property real diskSize: clockFace.visible ? Math.min(clockFace.paintedWidth, clockFace.paintedHeight)
                         : cooldownBadge.height
                     width: diskSize

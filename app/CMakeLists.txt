@@ -169,6 +169,9 @@ qt_add_qml_module(ratcast_app
         qml/ImageViewer.qml
         qml/Main.qml
         qml/SpectateRoom.qml
+        qml/SpectateSpeakerDock.qml
+        qml/SpectatePanelGrip.qml
+        qml/SpectateRoomIcon.qml
         qml/SpectateRoomRequest.qml
         qml/SpectateMarks.qml
         qml/SpectateMarkLayer.qml

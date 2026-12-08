@@ -540,8 +540,6 @@ ApplicationWindow {
 
     function command(request) {
         switch (request.action) {
-        case "toggleLaser": toggleLaser(); break
-        case "practiceViewer": if (hosting) openPracticeViewer(Number(request.value) || 1); break
         case "practiceShow":
             if (practiceMode) {
                 practiceShown = true
@@ -549,7 +547,6 @@ ApplicationWindow {
                 root.focusSurface(root)
             }
             break
-        case "practiceReturn": if (practiceMode) returnFromPractice(); break
         case "practiceStop":
             if (practiceMode) {
                 practiceExiting = true
@@ -575,7 +572,6 @@ ApplicationWindow {
             break
         case "focusToolbar": focusToolbar(); break
         case "focusSpeaker": focusSpeaker(); break
-        case "members": toggleMembers(); break
         case "copyPanel":
             if (root.hostControlsVisible || root.watching || root.settingsOpen) ++root.panelCaptureRevision
             break
@@ -605,12 +601,6 @@ ApplicationWindow {
         case "name": saveNickname(request.value); break
         case "nameDraft": queueNickname(request.value); break
         case "openSettings": openSharedSettings(); break
-        case "mic": call.muted = !call.muted; break
-        case "camera": call.camera = !call.camera; break
-        case "chat":
-            chatSent = request.value.trim().length > 0 && request.value.length <= 500 && call.say(request.value)
-            ++chatReply
-            break
         case "micDevice": call.microphoneDevice = request.value; break
         case "speakerDevice": call.speakerDevice = request.value; break
         case "cameraDevice": call.cameraDevice = request.value; break
@@ -620,7 +610,6 @@ ApplicationWindow {
             break
         case "mirror": preferences.mirrorSelf = !preferences.mirrorSelf; break
         case "fps": preferences.showFps = !preferences.showFps; break
-        case "textClarity": preferences.textClarity = request.value === "true"; break
         case "gameVolume": call.shareVolume = Number(request.value); break
         case "roomVoiceVolume": {
             const volume = Number(request.value)
@@ -636,11 +625,6 @@ ApplicationWindow {
                 startOfferedUpdate()
             break
         case "recordFolder": call.showRecorded(); break
-        case "record":
-            if (call.recording.length) call.stopRecording()
-            else if (root.watching) recordGame()
-            break
-        case "copyRoom": copyRoomCode(); break
         case "roomLimit": setRoomLimit(Number(request.value)); break
         case "sharingResolution":
             if (shareResolutions.some(choice => choice.id === request.value))
@@ -662,6 +646,26 @@ ApplicationWindow {
             if (!opening && !hostReady && !roomSession.closing && call.state === CallController.Idle) Qt.quit()
             else root.close()
             break
+        default: handleLegacyCommand(request); break
+        }
+    }
+
+    // Compatibility for the early Unity in-game toolbar. The current controls use direct UI calls.
+    function handleLegacyCommand(request) {
+        switch (request.action) {
+        case "toggleLaser": toggleLaser(); break
+        case "practiceViewer": if (hosting) openPracticeViewer(Number(request.value) || 1); break
+        case "mic": call.muted = !call.muted; break
+        case "camera": call.camera = !call.camera; break
+        case "chat":
+            chatSent = typeof request.value === "string" && validChatText(request.value) && call.say(request.value)
+            ++chatReply
+            break
+        case "record":
+            if (call.recording.length) call.stopRecording()
+            else if (root.watching) recordGame()
+            break
+        case "copyRoom": copyRoomCode(); break
         }
     }
 
@@ -1075,10 +1079,7 @@ ApplicationWindow {
         if (speakerDock.mode === "tab") speakerDock.mode = "summary"
         speakerDock.keyboardInUse = true
         root.focusSurface(speakerDock)
-        Qt.callLater(function() {
-            const control = speakerDock.showingCamera ? cameraMic : dockMic
-            control.forceActiveFocus(Qt.ShortcutFocusReason)
-        })
+        Qt.callLater(speakerDock.focusMicrophone)
     }
 
     function panelCopied() {
@@ -1105,25 +1106,18 @@ ApplicationWindow {
         const next = selected || (previous && previous.speaking ? previous
             : available.find(person => person.speaking) || previous || available[0])
         const candidate = next ? next.peerId : ""
-        if (!previous) {
-            cameraSwitch.stop()
-            speakerDock.cameraPeer = candidate
-            speakerDock.cameraName = next ? roomDisplayName(candidate, next.name || next.peer) : ""
-        } else if (candidate !== speakerDock.cameraPeer) {
-            if (!cameraSwitch.running || cameraSwitch.peer !== candidate) {
-                cameraSwitch.peer = candidate
-                cameraSwitch.name = roomDisplayName(candidate, next.name || next.peer)
-                cameraSwitch.restart()
-            }
-        } else {
-            cameraSwitch.stop()
-            speakerDock.cameraName = roomDisplayName(previous.peerId, previous.name || previous.peer)
-        }
+        speakerDock.updateCamera(candidate,
+            next ? roomDisplayName(candidate, next.name || next.peer) : "",
+            !!previous && candidate !== speakerDock.cameraPeer)
+    }
+
+    function validChatText(text) {
+        return text.length <= 500 && text.trim().length > 0
     }
 
     function sendChat() {
+        if (!validChatText(chatDraft)) return
         const text = chatDraft.trim()
-        if (!text.length || chatDraft.length > 500) return
         if (call.say(text)) {
             chatDraft = ""
             chatError = ""
@@ -1192,17 +1186,6 @@ ApplicationWindow {
         onTriggered: if (root.toolbarShouldCollapse) root.collapsed = true
     }
     Timer {
-        id: cameraSwitch
-        interval: 750
-        property string peer
-        property string name
-        onTriggered: {
-            speakerDock.cameraPeer = peer
-            speakerDock.cameraName = name
-            if (root.joined) root.refreshMembers()
-        }
-    }
-    Timer {
         running: call.state === CallController.Joining
         interval: 20000
         onTriggered: {
@@ -1254,18 +1237,8 @@ ApplicationWindow {
         gameCompanion: true
         muted: true
         video: picture
-        preview: camera && root.joined && root.speakerAvailable ? dockSelf : null
-        onCameraChanged: {
-            if (camera && root.roomControlsVisible && root.speakerAvailable) {
-                speakerDock.selfPinned = true
-                speakerDock.mode = "camera"
-                selfPreviewTimer.restart()
-            } else if (!camera) {
-                speakerDock.selfPinned = false
-                selfPreviewTimer.stop()
-                dockSelf.clear()
-            }
-        }
+        preview: camera && root.joined && root.speakerAvailable ? speakerDock.preview : null
+        onCameraChanged: speakerDock.cameraChanged(camera)
         onStateChanged: {
             if (state === CallController.InRoom && !root.hosting) {
                 root.status = "等待房主画面…"
@@ -1285,14 +1258,8 @@ ApplicationWindow {
             root.chatError = ""
             root.chatJump = ""
             root.settingsOpen = false
-            speakerDock.fold()
-            speakerDock.cameraPeer = ""
-            speakerDock.cameraName = ""
-            speakerDock.selfPinned = false
-            selfPreviewTimer.stop()
-            speakerDock.namesExpanded = false
+            speakerDock.reset()
             root.speakerNames = []
-            cameraSwitch.stop()
             toolbarTimer.stop()
             root.watchedPeer = ""
             root.arrivalNotice = ""
@@ -1426,136 +1393,11 @@ ApplicationWindow {
         }
     }
 
-    component RoomIcon: SpectateButton {
+    component RoomIcon: SpectateRoomIcon {
         id: shortcut
-        required property string glyph
-        property real glyphRotation: 0
-        property bool selected: false
-        property string caption: text
-        property bool compactIcon: false
-        property bool toolbarAction: false
-        property bool showHint: false
-        property real microphoneLevel: 0
-        property int unread: 0
-        highlighted: selected
-        implicitWidth: compactIcon ? 40 : 56
-        implicitHeight: compactIcon ? 40 : 48
-        padding: compactIcon ? 0 : 5
-        leftInset: 0
-        rightInset: 0
-        topInset: 0
-        bottomInset: 0
-        focusPolicy: Qt.TabFocus
-        Accessible.name: text
-        Accessible.description: text
-        readonly property bool wantsToolbarHint: toolbarAction && showHint && enabled && visible && (hovered || visualFocus)
+        motionEnabled: root.motionEnabled
         onWantsToolbarHintChanged: if (wantsToolbarHint) root.hoveredCommand = shortcut
             else if (root.hoveredCommand === shortcut) root.hoveredCommand = null
-        transform: Scale {
-            origin.x: shortcut.width / 2
-            origin.y: shortcut.height / 2
-            xScale: shortcut.down ? .96 : 1
-            yScale: xScale
-            Behavior on xScale {
-                enabled: root.motionEnabled
-                NumberAnimation { duration: 90; easing.type: Easing.OutQuad }
-            }
-        }
-        background: Item {
-            GamePlate {
-                anchors.fill: parent
-                corner: 6
-                lit: shortcut.visualFocus || shortcut.hovered
-                enamel: shortcut.selected
-                pressed: shortcut.down
-                warmHover: !enamel && shortcut.enabled && shortcut.hovered && !shortcut.down
-                faceLight: "#402b1c"
-                faceDark: shortcut.down ? "#1b120d" : "#2b1b11"
-                opacity: shortcut.enabled && (shortcut.selected || shortcut.visualFocus || shortcut.hovered) ? 1 : 0
-                visible: opacity > 0
-                Behavior on opacity {
-                    enabled: root.motionEnabled
-                    NumberAnimation { duration: 100; easing.type: Easing.OutQuad }
-                }
-            }
-        }
-        contentItem: Item {
-          ColumnLayout {
-            anchors.centerIn: parent
-            spacing: 1
-            Item {
-                id: iconBox
-                readonly property int size: shortcut.compactIcon ? 20 : 24
-                Layout.preferredWidth: size
-                Layout.preferredHeight: size
-                Layout.alignment: Qt.AlignHCenter
-                implicitWidth: size
-                implicitHeight: size
-                Rectangle {
-                    id: micFill
-                    visible: shortcut.glyph === "mic" && shortcut.microphoneLevel > 0
-                    property real fillLevel: shortcut.microphoneLevel
-                    x: iconBox.size * 9 / 24
-                    y: iconBox.size * 2 / 24
-                    width: iconBox.size * 6 / 24
-                    height: iconBox.size * 13 / 24
-                    radius: width / 2
-                    Behavior on fillLevel {
-                        enabled: root.motionEnabled
-                        NumberAnimation { duration: 115; easing.type: Easing.OutQuad }
-                    }
-                    gradient: Gradient {
-                        GradientStop { position: Math.max(0, 1 - micFill.fillLevel - .05); color: "transparent" }
-                        GradientStop { position: 1 - micFill.fillLevel; color: "#76e9b0" }
-                    }
-                }
-                IconImage {
-                    anchors.centerIn: parent
-                    width: iconBox.size
-                    height: iconBox.size
-                    source: Qt.resolvedUrl("icons/" + shortcut.glyph + ".svg")
-                    color: !shortcut.enabled ? "#907c68" : shortcut.down ? "#d6984f"
-                        : shortcut.hovered || shortcut.visualFocus ? "#fff0b2"
-                        : shortcut.selected ? "#ffe8b8" : "#e7c497"
-                    Behavior on color {
-                        enabled: root.motionEnabled
-                        ColorAnimation { duration: 100 }
-                    }
-                    sourceSize.width: shortcut.compactIcon ? 20 : 24
-                    sourceSize.height: shortcut.compactIcon ? 20 : 24
-                    rotation: shortcut.glyphRotation
-                }
-                Rectangle {
-                    visible: shortcut.unread > 0
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.rightMargin: -8
-                    anchors.topMargin: -7
-                    radius: height / 2
-                    height: 14
-                    width: Math.max(14, unreadCount.implicitWidth + 6)
-                    color: "#edd2a9"
-                    Text {
-                        id: unreadCount
-                        anchors.centerIn: parent
-                        text: shortcut.unread > 9 ? "9+" : shortcut.unread
-                        color: "#332419"
-                        font.pixelSize: 10
-                        font.bold: true
-                    }
-                }
-            }
-            Label {
-                visible: !shortcut.compactIcon
-                Layout.fillWidth: true
-                horizontalAlignment: Text.AlignHCenter
-                elide: Text.ElideRight
-                font.pixelSize: 12
-                text: shortcut.caption
-                color: "#f4d4a0"
-            }
-          }
-        }
     }
 
     Instantiator {
@@ -2129,56 +1971,9 @@ ApplicationWindow {
         }
     }
 
-    component PanelGrip: MouseArea {
-        id: grip
-        required property point dockPoint
-        required property Window panelWindow
-        required property bool revealed
-        signal moved(point next)
-        implicitWidth: 24
-        implicitHeight: 36
-        hoverEnabled: true
-        cursorShape: pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor
-        preventStealing: true
-        Accessible.name: "拖动面板"
-        property point originPointer
-        property point originDock
-        onPressed: mouse => {
-            originPointer = mapToGlobal(mouse.x, mouse.y)
-            originDock = dockPoint
-        }
-        onPositionChanged: mouse => {
-            if (!pressed) return
-            const pointer = mapToGlobal(mouse.x, mouse.y)
-            const area = root.placementArea
-            const horizontalTravel = Math.max(1, area.width - panelWindow.width)
-            const verticalTravel = Math.max(1, area.height - panelWindow.height)
-            moved(Qt.point(Math.max(0, Math.min(1, originDock.x + (pointer.x - originPointer.x) / horizontalTravel)),
-                           Math.max(0, Math.min(1, originDock.y + (pointer.y - originPointer.y) / verticalTravel))))
-        }
-        function snap() { moved(Qt.point(dockPoint.x < .5 ? 0 : 1, dockPoint.y)) }
-        onReleased: Qt.callLater(grip.snap)
-        onCanceled: Qt.callLater(grip.snap)
-        Grid {
-            anchors.centerIn: parent
-            columns: 2
-            spacing: 3
-            opacity: grip.revealed || grip.pressed ? 1 : 0
-            visible: opacity > 0
-            Behavior on opacity {
-                enabled: root.motionEnabled
-                NumberAnimation { duration: 110; easing.type: Easing.OutQuad }
-            }
-            Repeater {
-                model: 6
-                Rectangle {
-                    width: 2
-                    height: 2
-                    radius: 1
-                    color: grip.containsMouse || grip.pressed ? "#ffda96" : "#ac8451"
-                }
-            }
-        }
+    component PanelGrip: SpectatePanelGrip {
+        placementArea: root.placementArea
+        motionEnabled: root.motionEnabled
     }
 
     Window {
@@ -2476,352 +2271,24 @@ ApplicationWindow {
         }
     }
 
-    Timer {
-        id: selfPreviewTimer
-        interval: 5000
-        onTriggered: speakerDock.selfPinned = false
-    }
-
-    Window {
+    SpectateSpeakerDock {
         id: speakerDock
-        objectName: "spectateSpeakerDock"
-        property string mode: "tab"
-        property string cameraPeer: ""
-        property string cameraName: ""
-        property string selectedPeer: ""
-        property bool selfPinned: false
-        property bool namesExpanded: false
-        property bool keyboardInUse: false
-        property point dockPoint: preferences.speakerPosition
-        readonly property bool onRight: preferences.speakerPosition.x >= .5
-        Behavior on dockPoint {
-            enabled: root.motionEnabled && !speakerDock.dragging
-            PropertyAnimation { duration: 155; easing.type: Easing.OutCubic }
-        }
-        readonly property bool dragging: compactDockGrip.pressed || expandedDockGrip.pressed || cameraGrip.pressed
-        onDockPointChanged: ++root.placementRevision
-        property real cameraWidth: 264
-        property int remoteFrames: 0
-        property real remoteLastFrame: 0
-        readonly property bool showingCamera: visible && mode === "camera"
-        readonly property bool showingSelf: selfPinned || !cameraPeer
-        readonly property bool localFrameAvailable: dockSelf.pictureSize.width > 0
-        readonly property bool remoteFrameAvailable: dockRemote.pictureSize.width > 0
-        readonly property bool toolsVisible: mode !== "tab" && (root.speakerPointerInside || (keyboardInUse && active))
-        readonly property real cameraDisplayWidth: Math.min(root.gameWidth, cameraWidth)
-        property var activeNames: call.speaking && !call.muted
-            ? ["你"].concat(root.speakerNames) : root.speakerNames
-        flags: Qt.Tool | Qt.FramelessWindowHint
-        visible: root.roomControlsVisible && root.speakerAvailable
-        width: mode === "tab" ? 56 : mode === "camera" ? cameraDisplayWidth : Math.min(root.gameWidth, 254)
-        height: mode === "tab" ? 40 : (showingCamera ? 42 + Math.round(cameraDisplayWidth * 9 / 16)
-            : 42) + (namesExpanded && !showingCamera ? 96 : 0)
-        onWidthChanged: ++root.placementRevision
-        onActiveChanged: if (!active) keyboardInUse = false
-        color: "transparent"
-        Material.theme: Material.Dark
-        Material.accent: "#d5a355"
-        Material.foreground: "#f4dec1"
-        title: "观战通话"
-        function resizeCamera(next) {
-            cameraWidth = Math.max(Math.min(184, root.gameWidth), Math.min(460, root.gameWidth, next))
-        }
-        function fold() {
-            namesExpanded = false
-            selectedPeer = ""
-            mode = "tab"
-            if (root.joined) root.refreshMembers()
-        }
-        function selectCamera(peer, name) {
-            cameraSwitch.stop()
-            selfPreviewTimer.stop()
-            selectedPeer = peer
-            cameraPeer = peer
-            cameraName = name
-            selfPinned = false
-            mode = "camera"
-        }
-
-        GamePlate {
-            anchors.fill: parent
-            corner: 8
-            flushRight: speakerDock.dockPoint.x === 1
-            flushLeft: speakerDock.dockPoint.x === 0
-            flushTop: speakerDock.dockPoint.y === 0
-            flushBottom: speakerDock.dockPoint.y === 1
-        }
-        Timer {
-            interval: 500
-            repeat: true
-            running: speakerDock.showingCamera && !speakerDock.showingSelf
-            onTriggered: {
-                const frames = dockRemote.submittedFrames()
-                if (frames !== speakerDock.remoteFrames) {
-                    speakerDock.remoteFrames = frames
-                    speakerDock.remoteLastFrame = Date.now()
-                }
-                dockStatus.stale = Date.now() - speakerDock.remoteLastFrame > 5000
-            }
-        }
-        RowLayout {
-            anchors.fill: parent
-            spacing: 0
-            layoutDirection: speakerDock.onRight ? Qt.RightToLeft : Qt.LeftToRight
-            visible: speakerDock.mode === "tab"
-            PanelGrip {
-                id: compactDockGrip
-                Layout.preferredWidth: 20
-                Layout.fillHeight: true
-                dockPoint: speakerDock.dockPoint
-                panelWindow: speakerDock
-                revealed: root.speakerPointerInside
-                onMoved: next => preferences.speakerPosition = next
-            }
-            RoomIcon {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                Layout.fillHeight: true
-                compactIcon: true
-                glyph: "chevron"
-                glyphRotation: speakerDock.onRight ? 90 : -90
-                text: "打开通话面板"
-                onClicked: speakerDock.mode = "summary"
-            }
-        }
-        ColumnLayout {
-            anchors.fill: parent
-            anchors.margins: 1
-            spacing: 0
-            clip: true
-            visible: speakerDock.mode !== "tab"
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 0
-                Layout.leftMargin: 2
-                Layout.rightMargin: 2
-                PanelGrip {
-                    id: expandedDockGrip
-                    dockPoint: speakerDock.dockPoint
-                    panelWindow: speakerDock
-                    revealed: root.speakerPointerInside
-                    onMoved: next => preferences.speakerPosition = next
-                }
-                RoomIcon {
-                    id: dockMic
-                    visible: !speakerDock.showingCamera
-                    glyph: call.muted ? "mic-off" : "mic"
-                    text: call.muted ? "打开麦克风" : "关闭麦克风"
-                    compactIcon: true
-                    selected: !call.muted && call.speaking
-                    microphoneLevel: call.muted ? 0 : call.microphoneLevel
-                    onClicked: call.muted = !call.muted
-                }
-                Label {
-                    Layout.fillWidth: true
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    color: speakerDock.activeNames.length ? "#ffe1a2" : "#d4b99c"
-                    text: speakerDock.activeNames.length
-                        ? "正在说话 · " + speakerDock.activeNames[0] : "暂无发言"
-                }
-                RoomIcon {
-                    visible: !speakerDock.showingCamera && (speakerDock.activeNames.length > 1 || speakerDock.namesExpanded)
-                    glyph: "users"
-                    text: "发言者（" + speakerDock.activeNames.length + "）"
-                    compactIcon: true
-                    selected: speakerDock.namesExpanded
-                    onClicked: speakerDock.namesExpanded = !speakerDock.namesExpanded
-                }
-                RoomIcon {
-                    glyph: speakerDock.showingCamera ? "minimize" : "maximize"
-                    text: speakerDock.showingCamera ? "仅显示发言" : "展开摄像头画面"
-                    compactIcon: true
-                    onClicked: speakerDock.mode = speakerDock.showingCamera ? "summary" : "camera"
-                }
-                RoomIcon {
-                    glyph: "chevron"
-                    glyphRotation: speakerDock.onRight ? -90 : 90
-                    text: "收起通话面板"
-                    compactIcon: true
-                    onClicked: speakerDock.fold()
-                }
-            }
-            ListView {
-                visible: speakerDock.namesExpanded && !speakerDock.showingCamera
-                Layout.fillWidth: true
-                Layout.preferredHeight: 96
-                Layout.leftMargin: 9
-                clip: true
-                model: speakerDock.activeNames
-                delegate: Label {
-                    required property string modelData
-                    width: ListView.view.width
-                    text: modelData
-                    textFormat: Text.PlainText
-                    wrapMode: Text.Wrap
-                }
-                ScrollBar.vertical: ScrollBar {}
-            }
-            Rectangle {
-                visible: speakerDock.showingCamera
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                color: root.gameField
-                clip: true
-                VideoView {
-                    id: dockSelf
-                    anchors.fill: parent
-                    visible: speakerDock.showingSelf && call.camera
-                    transform: Scale {
-                        origin.x: dockSelf.width / 2
-                        xScale: preferences.mirrorSelf ? -1 : 1
-                    }
-                }
-                VideoView {
-                    id: dockRemote
-                    anchors.fill: parent
-                    visible: !speakerDock.showingSelf
-                    property string attachedPeer: ""
-                    readonly property string targetPeer: root.joined && root.speakerAvailable ? speakerDock.cameraPeer : ""
-                    onTargetPeerChanged: {
-                        if (attachedPeer)
-                            call.setCameraView(attachedPeer, null)
-                        clear()
-                        speakerDock.remoteLastFrame = Date.now()
-                        speakerDock.remoteFrames = submittedFrames()
-                        dockStatus.stale = false
-                        attachedPeer = targetPeer
-                        if (attachedPeer)
-                            call.setCameraView(attachedPeer, dockRemote)
-                    }
-                }
-                Label {
-                    id: dockStatus
-                    property bool stale: false
-                    anchors.centerIn: parent
-                    anchors.verticalCenterOffset: speakerDock.showingSelf && !call.camera ? 13 : 0
-                    visible: speakerDock.showingSelf ? !speakerDock.localFrameAvailable
-                        : !speakerDock.remoteFrameAvailable || stale
-                    padding: 6
-                    color: "#d4b99c"
-                    background: Rectangle { radius: 5; color: "#e6271b14" }
-                    text: speakerDock.showingSelf ? (call.camera ? "正在开启摄像头…" : "暂无摄像头画面")
-                        : stale ? (speakerDock.remoteFrameAvailable ? "摄像头画面停滞" : "摄像头暂无画面")
-                        : "正在连接摄像头…"
-                }
-                IconImage {
-                    visible: speakerDock.showingSelf && !call.camera
-                    anchors.horizontalCenter: parent.horizontalCenter
-                    anchors.bottom: dockStatus.top
-                    anchors.bottomMargin: 5
-                    width: 25
-                    height: 25
-                    source: Qt.resolvedUrl("icons/video-off.svg")
-                    color: root.gameGold
-                }
-                Label {
-                    readonly property size frame: dockRemote.pictureSize
-                    readonly property real scaleToFit: frame.width > 0 && frame.height > 0
-                        ? Math.min(parent.width / frame.width, parent.height / frame.height) : 0
-                    readonly property real pictureWidth: scaleToFit > 0 ? frame.width * scaleToFit : parent.width
-                    readonly property real pictureHeight: scaleToFit > 0 ? frame.height * scaleToFit : parent.height
-                    anchors.right: parent.right
-                    anchors.top: parent.top
-                    anchors.rightMargin: (parent.width - pictureWidth) / 2 + 6
-                    anchors.topMargin: (parent.height - pictureHeight) / 2 + 6
-                    width: Math.max(0, Math.min(implicitWidth, pictureWidth - 12))
-                    visible: !speakerDock.showingSelf && !!speakerDock.cameraPeer
-                    padding: 4
-                    elide: Text.ElideRight
-                    textFormat: Text.PlainText
-                    text: speakerDock.cameraName
-                    background: Rectangle { radius: 4; color: "#e6271b14" }
-                }
-                Rectangle {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 40
-                    opacity: speakerDock.toolsVisible ? 1 : 0
-                    visible: opacity > 0
-                    color: "#ed241710"
-                    Behavior on opacity {
-                        enabled: root.motionEnabled
-                        NumberAnimation { duration: 115; easing.type: Easing.OutQuad }
-                    }
-                    RowLayout {
-                        anchors.fill: parent
-                        anchors.leftMargin: 27
-                        anchors.rightMargin: 3
-                        spacing: 0
-                        RoomIcon {
-                            id: cameraMic
-                            glyph: call.muted ? "mic-off" : "mic"
-                            text: call.muted ? "打开麦克风" : "关闭麦克风"
-                            compactIcon: true
-                            microphoneLevel: call.muted ? 0 : call.microphoneLevel
-                            onClicked: call.muted = !call.muted
-                        }
-                        RoomIcon {
-                            glyph: call.camera ? "video" : "video-off"
-                            text: call.camera ? "关闭摄像头" : "打开摄像头"
-                            compactIcon: true
-                            onClicked: {
-                                call.camera = !call.camera
-                                speakerDock.selfPinned = call.camera
-                                if (call.camera) selfPreviewTimer.restart()
-                            }
-                        }
-                        RoomIcon {
-                            visible: call.camera && !!speakerDock.cameraPeer
-                            glyph: "user"
-                            text: speakerDock.selfPinned ? "切回对方画面" : "看自己的摄像头"
-                            compactIcon: true
-                            selected: speakerDock.selfPinned
-                            onClicked: {
-                                selfPreviewTimer.stop()
-                                speakerDock.selfPinned = !speakerDock.selfPinned
-                            }
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-                }
-                MouseArea {
-                    id: cameraGrip
-                    anchors.left: speakerDock.onRight ? parent.left : undefined
-                    anchors.right: speakerDock.onRight ? undefined : parent.right
-                    anchors.bottom: parent.bottom
-                    width: 26
-                    height: 26
-                    hoverEnabled: true
-                    enabled: speakerDock.showingCamera
-                    opacity: speakerDock.toolsVisible || pressed ? 1 : 0
-                    cursorShape: speakerDock.onRight ? Qt.SizeBDiagCursor : Qt.SizeFDiagCursor
-                    preventStealing: true
-                    property point startPointer
-                    property real startWidth
-                    onPressed: mouse => {
-                        startPointer = mapToGlobal(mouse.x, mouse.y)
-                        startWidth = speakerDock.cameraDisplayWidth
-                    }
-                    onPositionChanged: mouse => {
-                        if (!pressed) return
-                        const current = mapToGlobal(mouse.x, mouse.y)
-                        const dx = (startPointer.x - current.x) * (speakerDock.onRight ? 1 : -1)
-                        const dy = (current.y - startPointer.y) * 16 / 9
-                        speakerDock.resizeCamera(startWidth + (Math.abs(dx) > Math.abs(dy) ? dx : dy))
-                    }
-                    IconImage {
-                        anchors.centerIn: parent
-                        width: 18
-                        height: 18
-                        source: Qt.resolvedUrl("icons/resize-diagonal.svg")
-                        mirror: speakerDock.onRight
-                        color: cameraGrip.containsMouse || cameraGrip.pressed ? "#fff2bc" : root.gameGold
-                    }
-                }
-            }
-        }
+        call: root.callController
+        joined: root.joined
+        available: root.speakerAvailable
+        controlsVisible: root.roomControlsVisible
+        pointerInside: root.speakerPointerInside
+        placementArea: root.placementArea
+        motionEnabled: root.motionEnabled
+        gameWidth: root.gameWidth
+        gameField: root.gameField
+        gameGold: root.gameGold
+        speakerNames: root.speakerNames
+        savedPosition: preferences.speakerPosition
+        mirrorSelf: preferences.mirrorSelf
+        onPositionRequested: next => preferences.speakerPosition = next
+        onPlacementChanged: ++root.placementRevision
+        onMembersRefreshRequested: root.refreshMembers()
     }
 
     FolderDialog {
