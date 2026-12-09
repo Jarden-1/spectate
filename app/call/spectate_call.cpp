@@ -9,7 +9,9 @@
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QSysInfo>
 #include <QUuid>
+#include <QVersionNumber>
 
 #include <algorithm>
 #include <chrono>
@@ -42,6 +44,8 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"(\A(\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}\] \[[A-Z]+ *\] ))"
         R"((?:\[(?:stats|quality|session)\] |)"
         R"(\[app\] (?:ratcast |system: |times are UTC|libraries: |opening room$|)"
+        R"(game audio (?:probe (?:Windows [0-9.]+|using default output loopback|invalid window|process access failed: [0-9]+|open failed: [A-Za-z ]+|start failed: [A-Za-z ]+|initialized)|)"
+        R"(sharing (?:using default output loopback|blocked by process isolation|open failed: [A-Za-z ]+|publish failed: [A-Za-z ]+|started))$|)"
         R"(game window capture using (?:WGC|guarded DXGI viewport)$|)"
         R"(game share (?:video limit \d+p |switched to )\d+ FPS \d+(?:\.\d+)? Mbit/s$|)"
         R"(game window (?:WGC|DXGI) unavailable: [A-Za-z ]+$)|)"
@@ -52,7 +56,9 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"(\[client\] voice echo reference fell back to room playback$|)"
         R"(\[client\] stream \d+(?: of [0-9a-f]{8}: first picture |: (?:no encoder|no decoder|frame \d+ |a picture failed|pictures of |sent at |playback queue full; (?:using arriving keyframe|requesting keyframe))"
         R"((?:, queued \d+, arrival span \d+ ms, capture span \d+ ms, last decode (?:\d+|-1) ms)?$))|)"
-        R"(\[engine\] (?:video (?:encoder|decoder): |game window duplication (?:paused|resumed)$)|)"
+        R"(\[engine\] (?:process audio activation (?:timed out|failed: HRESULT 0x[0-9a-f]{8}(?: \([A-Z_]+\))?)$|)"
+        R"(cannot (?:open a process's sound|set a process's sound up|start hearing a process's sound): HRESULT 0x[0-9a-f]{8}(?: \([A-Z_]+\))?$|)"
+        R"(video (?:encoder|decoder): |game window duplication (?:paused|resumed)$)|)"
         R"(\[qml\] Spectate (?:game-video submission FPS |)"
         R"(laser (?:hold|toggle|off) (?:host|viewer) camera (?:true|false)$|)"
         R"(sharing toolbar collapsed (?:true|false)$)))"));
@@ -93,6 +99,13 @@ constexpr auto kSpectateDeliveryWindow = std::chrono::milliseconds(300);
 // Older hosts may still send at a high refresh rate.
 // A repaired frame can unblock 72 pictures at 240 Hz within that window.
 constexpr size_t kSpectatePictureQueue = 96;
+
+Result<std::unique_ptr<AudioSource>> open_spectate_game_sound(DWORD process, bool compatibility) {
+    return open_audio_capture({.format = {48'000, 2},
+                               .node = compatibility ? 0 : uint32_t(process),
+                               .source = compatibility ? AudioCaptureSource::SystemSound
+                                                       : AudioCaptureSource::Applications});
+}
 
 }  // namespace
 #endif
@@ -199,7 +212,6 @@ void CallController::shareGameWindow(const QString& window, int preferredLines,
             LOG_INFO("app", "game share video limit "
                                 << config.max_lines << "p " << config.video.frame_rate_num
                                 << " FPS " << config.video.bitrate / 1'000'000.0 << " Mbit/s");
-            setGameSound(true);
         }
         return;
     }
@@ -244,51 +256,136 @@ void CallController::changeSpectateShareFrameRate(int frame_rate) {
     if (!requested) set_notice(QStringLiteral("切换共享帧率失败，继续使用当前帧率。"));
 }
 
+bool CallController::gameSoundCompatibility() const {
+#ifdef Q_OS_WIN
+    static const bool legacy = [] {
+        const auto version = QVersionNumber::fromString(QSysInfo::kernelVersion());
+        return version.segmentCount() >= 3 && version.segmentAt(2) < 20348;
+    }();
+    return legacy;
+#else
+    return false;
+#endif
+}
+
+void CallController::mute_room_playback_for_game_sound(bool muted) {
+    game_sound_muted_playback_ = muted;
+    if (voice_) voice_->set_deafened(deafened_ || muted);
+}
+
+void CallController::clear_game_sound() {
+    mute_room_playback_for_game_sound(false);
+    if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
+}
+
+QString CallController::diagnoseGameSound(const QString& window) {
+#ifdef Q_OS_WIN
+    LOG_INFO("app", "game audio probe Windows " << QSysInfo::kernelVersion().toStdString());
+    bool valid = false;
+    const auto hwnd = reinterpret_cast<HWND>(quintptr(window.toULongLong(&valid)));
+    DWORD process = 0;
+    if (!valid || !GetWindowThreadProcessId(hwnd, &process) || process == 0) {
+        LOG_WARN("app", "game audio probe invalid window");
+        return QStringLiteral("找不到游戏窗口。");
+    }
+    const HANDLE game = OpenProcess(SYNCHRONIZE, FALSE, process);
+    if (!game) {
+        LOG_WARN("app", "game audio probe process access failed: " << GetLastError());
+        return QStringLiteral("无法访问游戏进程，请复制日志。");
+    }
+    CloseHandle(game);
+    if (game_sound_) {
+        LOG_INFO("app", "game audio sharing started");
+        return QStringLiteral("游戏声音正在共享。");
+    }
+    const bool compatibility = gameSoundCompatibility();
+    if (compatibility) LOG_INFO("app", "game audio probe using default output loopback");
+    auto sound = open_spectate_game_sound(process, compatibility);
+    if (!sound) {
+        LOG_WARN("app", "game audio probe open failed: " << to_string(sound.error()));
+        return QStringLiteral("无法打开游戏音频采集，请复制日志。");
+    }
+    const auto started = (*sound)->start([](AudioFrame) {}, {});
+    if (!started) {
+        LOG_WARN("app", "game audio probe start failed: " << to_string(started.error()));
+        return QStringLiteral("游戏音频采集初始化失败，请复制日志。");
+    }
+    (*sound)->stop();
+    LOG_INFO("app", "game audio probe initialized");
+    return compatibility ? QStringLiteral("兼容音频采集初始化成功，请复制日志。")
+                         : QStringLiteral("游戏音频采集初始化成功，请复制日志查看结果。");
+#else
+    Q_UNUSED(window)
+    return QStringLiteral("当前平台不支持此检测。");
+#endif
+}
+
 void CallController::setGameSound(bool enabled) {
     if (!call_ || !sharing_ || !game_companion_ || enabled == game_sound_) return;
 #ifdef Q_OS_WIN
     if (enabled) {
         if (game_process_ == 0) return;
-        // Process loopback includes descendants. A fallback launcher running
-        // under the game must never feed the room's playback back into it.
-        const HANDLE processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
-        bool safe = false;
-        if (processes != INVALID_HANDLE_VALUE) {
-            PROCESSENTRY32W process{sizeof(PROCESSENTRY32W)};
-            std::map<DWORD, DWORD> parents;
-            if (Process32FirstW(processes, &process)) {
-                do {
-                    parents.emplace(process.th32ProcessID, process.th32ParentProcessID);
-                } while (Process32NextW(processes, &process));
-                DWORD pid = GetCurrentProcessId();
-                for (size_t hops = 0; hops <= parents.size() && pid != game_process_; ++hops) {
-                    const auto entry = parents.find(pid);
-                    if (entry == parents.end() || entry->second == 0) {
-                        safe = true;
-                        break;
+        const auto fail_game_sound = [&](const QString& message) {
+            LOG_WARN("app", message.toStdString());
+            Q_EMIT gameSoundUnavailable(message);
+        };
+        const bool compatibility = gameSoundCompatibility();
+        if (!compatibility) {
+            // Process loopback includes descendants. A fallback launcher running
+            // under the game must never feed the room's playback back into it.
+            const HANDLE processes = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+            bool safe = false;
+            if (processes != INVALID_HANDLE_VALUE) {
+                PROCESSENTRY32W process{sizeof(PROCESSENTRY32W)};
+                std::map<DWORD, DWORD> parents;
+                if (Process32FirstW(processes, &process)) {
+                    do {
+                        parents.emplace(process.th32ProcessID, process.th32ParentProcessID);
+                    } while (Process32NextW(processes, &process));
+                    DWORD pid = GetCurrentProcessId();
+                    for (size_t hops = 0; hops <= parents.size() && pid != game_process_; ++hops) {
+                        const auto entry = parents.find(pid);
+                        if (entry == parents.end() || entry->second == 0) {
+                            safe = true;
+                            break;
+                        }
+                        pid = entry->second;
                     }
-                    pid = entry->second;
                 }
+                CloseHandle(processes);
             }
-            CloseHandle(processes);
+            if (!safe) {
+                LOG_WARN("app", "game audio sharing blocked by process isolation");
+                fail_game_sound(QStringLiteral("无法隔离房间语音，已保持游戏声音关闭。"));
+                return;
+            }
         }
-        if (!safe) {
-            set_notice(QStringLiteral("无法隔离房间语音，已保持游戏声音关闭。"));
+        auto sound = open_spectate_game_sound(game_process_, compatibility);
+        if (!sound) {
+            LOG_WARN("app", "game audio sharing open failed: " << to_string(sound.error()));
+            fail_game_sound(QStringLiteral("此设备无法采集游戏声音。"));
             return;
         }
-        auto sound = open_audio_capture({.format = {48'000, 2},
-                                         .node = uint32_t(game_process_),
-                                         .source = AudioCaptureSource::Applications});
         ScreenShareConfig config;
         config.latency = kSpectateDeliveryWindow;
-        if (!sound || !publish_screen_sound(*call_, std::move(*sound), config)) {
-            set_notice(QStringLiteral("此设备无法采集游戏声音。"));
+        if (compatibility) {
+            mute_room_playback_for_game_sound(true);
+            LOG_INFO("app", "game audio sharing using default output loopback");
+        }
+        const auto published = publish_screen_sound(*call_, std::move(*sound), config);
+        if (!published) {
+            mute_room_playback_for_game_sound(false);
+            LOG_WARN("app", "game audio sharing publish failed: " << to_string(published.error()));
+            fail_game_sound(QStringLiteral("此设备无法采集游戏声音。"));
             return;
         }
+        LOG_INFO("app", "game audio sharing started");
     } else {
         call_->unpublish(kScreenSoundStream);
+        clear_game_sound();
+        return;
     }
-    game_sound_ = enabled;
+    game_sound_ = true;
     Q_EMIT gameSoundChanged();
 #endif
 }
@@ -326,7 +423,7 @@ QVariantList CallController::embeddedMessages() const {
 
 void CallController::roomChime() {
 #ifdef Q_OS_WIN
-    MessageBeep(MB_OK);
+    if (!game_sound_muted_playback_) MessageBeep(MB_OK);
 #endif
 }
 

@@ -77,7 +77,7 @@ constexpr PROPERTYKEY kFriendlyName = {
 /// `result` as the log reads it: the audio client's failures by name.
 std::string hresult_text(HRESULT result) {
     char text[64];
-    std::snprintf(text, sizeof text, "HRESULT %08lx", static_cast<unsigned long>(result));
+    std::snprintf(text, sizeof text, "HRESULT 0x%08lx", static_cast<unsigned long>(result));
     const char* name = nullptr;
     switch (result) {
         case AUDCLNT_E_NOT_INITIALIZED: name = "AUDCLNT_E_NOT_INITIALIZED"; break;
@@ -91,7 +91,7 @@ std::string hresult_text(HRESULT result) {
         case AUDCLNT_E_SERVICE_NOT_RUNNING: name = "AUDCLNT_E_SERVICE_NOT_RUNNING"; break;
         case AUDCLNT_E_RESOURCES_INVALIDATED: name = "AUDCLNT_E_RESOURCES_INVALIDATED"; break;
         case E_ACCESSDENIED: name = "E_ACCESSDENIED"; break;
-        case _HRESULT_TYPEDEF_(0x80070490L): name = "not there"; break;  // ERROR_NOT_FOUND
+        case _HRESULT_TYPEDEF_(0x80070490L): name = "ERROR_NOT_FOUND"; break;
         default: break;
     }
     if (!name) return text;
@@ -260,10 +260,17 @@ public:
     }
 
     /// The client, once the activation is complete.
-    Result<ComPtr<IAudioClient>> wait() {
-        if (WaitForSingleObject(done_.get(), kActivationPatienceMs) != WAIT_OBJECT_0)
+    Result<ComPtr<IAudioClient>> wait(const std::string& what) {
+        if (WaitForSingleObject(done_.get(), kActivationPatienceMs) != WAIT_OBJECT_0) {
+            if (what == "a process's sound")
+                LOG_WARN("engine", "process audio activation timed out");
             return fail(Errc::Unavailable);
-        if (FAILED(result_)) return fail(win::errc_of(result_));
+        }
+        if (FAILED(result_)) {
+            if (what == "a process's sound")
+                LOG_WARN("engine", "process audio activation failed: " << hresult_text(result_));
+            return fail(win::errc_of(result_));
+        }
         return client_;
     }
 
@@ -288,7 +295,7 @@ Result<ComPtr<IAudioClient>> activate(const wchar_t* path, PROPVARIANT* params,
         LOG_WARN("engine", "cannot open " << what << ": " << hresult_text(result));
         return fail(win::errc_of(result));
     }
-    Result<ComPtr<IAudioClient>> client = activation->wait();
+    Result<ComPtr<IAudioClient>> client = activation->wait(what);
     if (!client) LOG_WARN("engine", "cannot open " << what << ": " << to_string(client.error()));
     return client;
 }

@@ -540,7 +540,7 @@ void CallController::end(QString notice) {
     heard_ = false;
     game_process_ = 0;
     game_record_window_ = 0;
-    if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
+    clear_game_sound();
     cameras_->clear();
     for (const QPointer<VideoView>& view : std::as_const(camera_views_)) {
         if (view) view->clear();
@@ -657,7 +657,7 @@ void CallController::setRoomVoiceVolume(double volume) {
 void CallController::apply_voice() {
     if (voice_) {
         voice_->set_muted(muted_ || deafened_);
-        voice_->set_deafened(deafened_);
+        voice_->set_deafened(deafened_ || game_sound_muted_playback_);
     }
     update_levels();
     tell_presence();
@@ -913,8 +913,9 @@ CallHandlers CallController::handlers(uint64_t generation) {
                     if (stream != kScreenStream && stream != kScreenSoundStream) return;
                     if (!sharing_) return;
                     if (game_companion_ && stream == kScreenSoundStream) {
-                        if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
-                        set_notice(QStringLiteral("游戏声音已停止，画面仍在共享。"));
+                        clear_game_sound();
+                        Q_EMIT gameSoundUnavailable(
+                            QStringLiteral("游戏声音已停止，画面仍在共享。"));
                         return;
                     }
                     // Either half gone is the share over: the desktop stopped it.

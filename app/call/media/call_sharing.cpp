@@ -154,7 +154,7 @@ void CallController::stop_share() {
     set_sharing(false);
     game_process_ = 0;
     game_record_window_ = 0;
-    if (std::exchange(game_sound_, false)) Q_EMIT gameSoundChanged();
+    clear_game_sound();
 }
 
 // ── How a share is sent ─────────────────────────────────────────────────────

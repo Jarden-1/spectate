@@ -11,6 +11,7 @@ Flickable {
     required property bool motionEnabled
     required property int rowSpacing
     required property bool devicesListed
+    property string gameWindow: ""
     required property bool hosting
     required property var practiceChoices
     required property bool canAddPractice
@@ -377,6 +378,12 @@ Flickable {
             Layout.fillWidth: true
             Layout.topMargin: 9
             SettingsHeading { Layout.topMargin: 0; text: "诊断" }
+            Action {
+                visible: settings.gameWindow.length > 0
+                text: "检测游戏声音"
+                onClicked: settings.diagnosticsMessage =
+                    settings.call.diagnoseGameSound(settings.gameWindow)
+            }
             Action {
                 text: "复制日志"
                 onClicked: settings.diagnosticsMessage =

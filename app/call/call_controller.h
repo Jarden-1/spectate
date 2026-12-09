@@ -120,6 +120,7 @@ class CallController : public QObject {
     Q_PROPERTY(State state READ state NOTIFY stateChanged)
     Q_PROPERTY(bool gameCompanion MEMBER game_companion_)
     Q_PROPERTY(bool gameSound READ gameSound NOTIFY gameSoundChanged)
+    Q_PROPERTY(bool gameSoundCompatibility READ gameSoundCompatibility CONSTANT)
     /// Links to the room, for the user to send, as web links
     /// (https://ratcast.app/r/#…, to_web_link()): its secret for the
     /// internet — a group's room by the group's link — then the addresses of
@@ -371,6 +372,7 @@ public:
     Q_INVOKABLE bool launchSpectateUninstaller();
     Q_INVOKABLE QString testUpdateStatus(qint64 session_start) const;
     Q_INVOKABLE void setGameSound(bool enabled);
+    bool gameSoundCompatibility() const;
     Q_INVOKABLE QVariantList embeddedMessages() const;
     Q_INVOKABLE QVariantList embeddedMembers() const;
     /// Whether `link` is a room's or a group's.
@@ -445,6 +447,7 @@ public:
     Q_INVOKABLE QString saveFile(const QString& id);
     /// Put `text` on the clipboard: an invite, for the user to send.
     Q_INVOKABLE void copy(const QString& text);
+    Q_INVOKABLE QString diagnoseGameSound(const QString& window);
     Q_INVOKABLE bool copySpectateDiagnostics(const QString& version, bool hosting);
     /// Look at what devices there are now, for the user to choose from.
     Q_INVOKABLE void listDevices();
@@ -576,6 +579,7 @@ Q_SIGNALS:
     void recordedChanged();
     void memberDeparted(const QString& peerId, const QString& name);
     void gameSoundChanged();
+    void gameSoundUnavailable(const QString& message);
     void testUpdateChecked(const QString& result);
 
 private:
@@ -754,7 +758,10 @@ private:
     quintptr game_record_window_ = 0;
     bool game_capture_cropped_ = false;
     bool gameSound() const { return game_sound_; }
+    void clear_game_sound();
+    void mute_room_playback_for_game_sound(bool muted);
     bool game_sound_ = false;
+    bool game_sound_muted_playback_ = false;
     bool camera_ = false;
     int camera_turn_ = 0;  ///< which turning on an answer to ask_camera is for
     bool camera_mirrored_ = true;
