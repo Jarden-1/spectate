@@ -1067,6 +1067,10 @@ ApplicationWindow {
         video: viewerSurface.video
         obsVideo: obsSurface.visible ? obsSurface.video : null
         preview: camera && root.joined && root.speakerAvailable ? speakerDock.preview : null
+        onGameSoundUnavailable: function(message) {
+            root.arrivalNotice = message
+            noticeTimer.restart()
+        }
         onCameraChanged: speakerDock.cameraChanged(camera)
         onStateChanged: {
             if (state === CallController.InRoom && !root.hosting) {
@@ -1617,6 +1621,7 @@ ApplicationWindow {
         motionEnabled: root.motionEnabled
         rowSpacing: root.settingsRowSpacing
         devicesListed: root.devicesListed
+        gameWindow: root.practiceMode ? "" : root.gameWindow
         hosting: root.hosting
         practiceChoices: Array.from({ length: root.practiceCreated }, (_, index) =>
             ({ id: String(index + 1), name: "虚拟观众 " + (index + 1) }))

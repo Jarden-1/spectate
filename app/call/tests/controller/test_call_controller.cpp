@@ -94,6 +94,13 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[app] opening room https://example.com/private-invite");
     record("[client] recording into D:/Private folder/video.mp4");
     record("[app] opening room");
+    record("[app] game audio probe Windows 10.0.18362");
+    record(
+        "[engine] process audio activation failed: HRESULT 0x88890008 "
+        "(AUDCLNT_E_UNSUPPORTED_FORMAT)");
+    record("[app] game audio sharing blocked by process isolation");
+    record("[app] game audio probe Windows 10.0.18362 Private");
+    record("[engine] cannot open Private microphone: HRESULT 0x80004005");
     record("[call] playing window 1 (AV1, 1728x1080) of 123456ab");
     record("[client] stream 1 of 123456ab: first picture 1248 ms after subscribing");
     record("[stats] pictures 1728x1080 85 fps 4.03 Mbit/s lost 32 late 32");
@@ -121,6 +128,9 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
 
     const QString result = spectate_diagnostic_tail(log.fileName());
     EXPECT_TRUE(result.contains("[app] opening room"));
+    EXPECT_TRUE(result.contains("game audio probe Windows 10.0.18362"));
+    EXPECT_TRUE(result.contains("process audio activation failed: HRESULT 0x88890008"));
+    EXPECT_TRUE(result.contains("game audio sharing blocked by process isolation"));
     EXPECT_TRUE(result.contains("playing window 1 (AV1, 1728x1080) of <peer>"));
     EXPECT_TRUE(result.contains("first picture 1248 ms after subscribing"));
     EXPECT_TRUE(result.contains("4.03 Mbit/s lost 32 late 32"));

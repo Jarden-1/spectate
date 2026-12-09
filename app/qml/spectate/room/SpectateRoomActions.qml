@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import Ratcast.Call
 import "../controls"
 
@@ -18,6 +19,15 @@ RowLayout {
         motionEnabled: actions.motionEnabled
         onWantsToolbarHintChanged: if (wantsToolbarHint) actions.hintEntered(command)
             else actions.hintExited(command)
+    }
+
+    MessageDialog {
+        id: compatibilityConfirmation
+        title: "开启兼容音频采集"
+        text: "请让游戏使用 Windows 默认输出设备。观众会听到该设备上的所有声音。"
+        informativeText: "共享期间，房主的观战声音播放会暂停，麦克风仍可使用。关闭游戏声音共享后恢复播放。"
+        buttons: MessageDialog.Ok | MessageDialog.Cancel
+        onAccepted: if (actions.hosting) actions.controller.setGameSound(true)
     }
 
     spacing: 2
@@ -58,11 +68,16 @@ RowLayout {
     ToolbarIcon {
         visible: actions.hosting
         glyph: actions.controller.gameSound ? "volume-2" : "volume-x"
-        text: actions.controller.gameSound ? "关闭游戏声音共享" : "共享游戏声音"
+        text: actions.controller.gameSound ? "关闭游戏声音共享"
+            : actions.controller.gameSoundCompatibility ? "开启兼容音频采集" : "共享游戏声音"
         compactIcon: true
         toolbarAction: true
         selected: actions.controller.gameSound
-        onClicked: actions.controller.setGameSound(!actions.controller.gameSound)
+        onClicked: {
+            if (!actions.controller.gameSound && actions.controller.gameSoundCompatibility)
+                compatibilityConfirmation.open()
+            else actions.controller.setGameSound(!actions.controller.gameSound)
+        }
     }
     ToolbarIcon {
         visible: actions.controller.recorded.length > 0
