@@ -5,6 +5,9 @@ import "../../../qml/spectate/annotations" as Annotations
 import "../../../qml/spectate/overlays" as Overlays
 
 Item {
+    id: fixture
+    width: 520
+    height: 300
     Button { id: firstCommand; text: "打开麦克风" }
     Button { id: nextCommand; text: "关闭摄像头" }
     Annotations.SpectateMarks {
@@ -77,6 +80,32 @@ Item {
             verify(surface.visible)
             surface.surfaceEnabled = false
             verify(!surface.visible)
+        }
+
+        function test_stream_hint_can_be_closed_or_disabled() {
+            const hint = createTemporaryObject(streamHintComponent, fixture)
+            verify(hint)
+            const dismiss = findChild(hint, "dismissStreamHint")
+            const disable = findChild(hint, "disableStreamHint")
+            mouseClick(dismiss)
+            compare(hint.dismissCount, 1)
+            compare(hint.disableCount, 0)
+            mouseClick(disable)
+            compare(hint.disableCount, 1)
+            compare(hint.dismissCount, 1)
+        }
+    }
+
+    Component {
+        id: streamHintComponent
+        Overlays.SpectateStreamHint {
+            width: 430
+            windowTitle: "大巴扎观战直播画面"
+            motionEnabled: false
+            property int dismissCount: 0
+            property int disableCount: 0
+            onDismissed: ++dismissCount
+            onDisabled: ++disableCount
         }
     }
 }

@@ -17,8 +17,10 @@ Window {
     required property bool upscaleClarity
     required property bool showFps
     property bool presentsMarks: true
+    property Item mirroredAnnotations: null
 
     readonly property alias video: picture
+    readonly property alias annotations: pictureMarks
     readonly property bool frameAvailable: picture.pictureSize.width > 0
     readonly property bool inspectionVisible: !!pictureMarks.inspectedCard
     readonly property int inspectionEnchantRows: pictureMarks.inspectedCard?.enchantments?.length || 0
@@ -119,6 +121,7 @@ Window {
         cardArt: viewerSurface.cardArt
         onRequestBoardArt: ids => viewerSurface.boardArtRequested(ids)
         marks: viewerSurface.marks
+        mirroredAnnotations: viewerSurface.mirroredAnnotations
         frameNow: viewerSurface.frameTime
         drawing: viewerSurface.drawing
         canInspect: viewerSurface.inspectCards && pictureHover.hovered && viewerSurface.visible &&

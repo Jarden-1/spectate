@@ -16,6 +16,10 @@ Item {
     signal requestBoardArt(var ids)
     property bool nativePointer: false
     property point cursor: Qt.point(-1, -1)
+    property Item mirroredAnnotations: null
+    readonly property alias localLaserTrace: localInk
+    readonly property alias inspectionNote: cardNote
+    readonly property var mirroredNote: mirroredAnnotations?.inspectionNote ?? null
     readonly property bool showingPicture: videoRect.width > 0 && videoRect.height > 0
     readonly property bool monsterBoardOpen: monsterBoard.visible
     readonly property point pointed: normalized(cursor.x, cursor.y)
@@ -143,6 +147,16 @@ Item {
             Behavior on opacity {
                 enabled: !overlay.dragging
                 NumberAnimation { duration: overlay.marks.fadeDurationMs; easing.type: Easing.OutQuad }
+            }
+        }
+        Loader {
+            anchors.fill: parent
+            active: overlay.mirroredAnnotations !== null
+            sourceComponent: SpectateLaserTrace {
+                objectName: "spectateMirroredLaserTrace"
+                points: overlay.mirroredAnnotations?.localLaserTrace.points ?? []
+                ink: overlay.mirroredAnnotations?.localLaserTrace.ink ?? overlay.laserColor
+                opacity: overlay.mirroredAnnotations?.localLaserTrace.opacity ?? 0
             }
         }
         Repeater {
@@ -292,13 +306,16 @@ Item {
         z: monsterBoard.visible ? 10 : 0
         surface: overlay
         videoRect: overlay.videoRect
-        cardArt: overlay.cardArt
+        cardArt: overlay.mirroredNote?.cardArt ?? overlay.cardArt
         boardTile: monsterBoard.visible ? monsterBoard.inspectedTile : null
-        card: monsterBoard.visible ? boardTile?.modelData : overlay.inspectedCard
-        visible: !overlay.drawing && !!card && (monsterBoard.visible || overlay.canInspect)
-        inspectEnchants: overlay.inspectEnchants
-        canInspectMonster: overlay.canInspectMonster
-        enchantShortcutLabel: overlay.enchantShortcutLabel
+        card: overlay.mirroredNote ? overlay.mirroredNote.card
+            : monsterBoard.visible ? boardTile?.modelData : overlay.inspectedCard
+        visible: overlay.mirroredNote
+            ? overlay.showingPicture && overlay.mirroredNote.visible && !overlay.mirroredNote.boardTile
+            : !overlay.drawing && !!card && (monsterBoard.visible || overlay.canInspect)
+        inspectEnchants: overlay.mirroredNote?.inspectEnchants ?? overlay.inspectEnchants
+        canInspectMonster: overlay.mirroredNote?.canInspectMonster ?? overlay.canInspectMonster
+        enchantShortcutLabel: overlay.mirroredNote?.enchantShortcutLabel ?? overlay.enchantShortcutLabel
     }
 
 }

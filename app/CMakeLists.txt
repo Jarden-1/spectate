@@ -204,6 +204,7 @@ qt_add_qml_module(ratcast_app
         qml/spectate/annotations/SpectateAnnotationSurface.qml
         qml/spectate/overlays/SpectateToolbarHint.qml
         qml/spectate/overlays/SpectateRoomToast.qml
+        qml/spectate/overlays/SpectateStreamHint.qml
         qml/spectate/room/SpectateRoomActions.qml
         qml/spectate/annotations/SpectateLaserTrace.qml
         qml/spectate/annotations/SpectateMonsterBoard.qml

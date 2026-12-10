@@ -56,6 +56,9 @@ ApplicationWindow {
     property rect captureClient: Qt.rect(0, 0, 1, 1)
     property bool motionEnabled: true
     property bool gameFocused: false
+    property bool streamingAppRunning: false
+    property bool streamHintDismissed: false
+    readonly property string streamWindowTitle: "大巴扎观战直播画面"
     property bool toolbarPointerInside: false
     property bool speakerPointerInside: false
     property bool quickPointerInside: false
@@ -205,6 +208,7 @@ ApplicationWindow {
         property bool practiceNamed: false
         property bool showRoomMarks: true
         property bool inspectCards: true
+        property bool showStreamHint: true
 
         Component.onCompleted: {
             if (roomVoiceDefaultMigrated) return
@@ -1030,6 +1034,20 @@ ApplicationWindow {
     }
 
     Timer { id: noticeTimer; interval: 4500; onTriggered: root.arrivalNotice = "" }
+
+    Timer {
+        interval: 3000
+        repeat: true
+        triggeredOnStart: true
+        running: root.embedded && !root.practiceMode && root.viewerVisible &&
+            !!root.nativeWindowFocus && preferences.showStreamHint && !root.streamHintDismissed
+        onTriggered: root.streamingAppRunning = root.nativeWindowFocus.hasStreamingApp()
+    }
+
+    onWatchingChanged: if (!watching) {
+        streamingAppRunning = false
+        streamHintDismissed = false
+    }
     Timer {
         id: qualityNoticeTimer
         interval: 9000
@@ -1467,7 +1485,7 @@ ApplicationWindow {
     SpectateViewerWindow {
         id: obsSurface
         objectName: "spectateObsOutput"
-        title: "Spectate 观战输出"
+        title: root.streamWindowTitle
         transientParent: null
         flags: Qt.Window | Qt.WindowDoesNotAcceptFocus | Qt.WindowStaysOnBottomHint
         width: 960
@@ -1477,6 +1495,7 @@ ApplicationWindow {
         routeCloseToRoom: visible
         presentsMarks: !root.viewerVisible
         marks: roomMarks
+        mirroredAnnotations: viewerSurface.annotations
         drawing: false
         inspectCards: false
         inspectEnchants: false
@@ -1484,6 +1503,23 @@ ApplicationWindow {
         cardArt: ({})
         upscaleClarity: preferences.textClarity
         showFps: false
+    }
+
+    SpectateStreamHint {
+        objectName: "spectateStreamHint"
+        parent: viewerSurface.contentItem
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.top: parent.top
+        anchors.topMargin: 55
+        width: Math.max(1, Math.min(430, parent.width - 24))
+        z: 2
+        windowTitle: root.streamWindowTitle
+        motionEnabled: root.motionEnabled
+        visible: root.viewerVisible && root.embedded && !root.practiceMode &&
+            root.streamingAppRunning && preferences.showStreamHint && !root.streamHintDismissed &&
+            !root.laserActive && !root.settingsOpen
+        onDismissed: root.streamHintDismissed = true
+        onDisabled: preferences.showStreamHint = false
     }
 
     SpectateToolbarHint {

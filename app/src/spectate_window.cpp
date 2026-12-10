@@ -37,6 +37,7 @@
 #include <windows.h>
 
 #include <dwmapi.h>
+#include <tlhelp32.h>
 
 #include <algorithm>
 #include <array>
@@ -141,6 +142,29 @@ class SpectateWindowFocus final : public QObject {
 
 public:
     explicit SpectateWindowFocus(HWND game) : game_(game) {}
+
+    Q_INVOKABLE bool hasStreamingApp() const {
+        DWORD session = 0;
+        if (!ProcessIdToSessionId(GetCurrentProcessId(), &session)) return false;
+        const auto snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if (snapshot == INVALID_HANDLE_VALUE) return false;
+        PROCESSENTRY32W entry{};
+        entry.dwSize = sizeof(entry);
+        bool found = false;
+        for (BOOL next = Process32FirstW(snapshot, &entry); next && !found;
+             next = Process32NextW(snapshot, &entry)) {
+            const auto name = QString::fromWCharArray(entry.szExeFile);
+            if (name.compare(QStringLiteral("obs64.exe"), Qt::CaseInsensitive) != 0 &&
+                name.compare(QStringLiteral("obs32.exe"), Qt::CaseInsensitive) != 0 &&
+                name != QStringLiteral("直播伴侣.exe"))
+                continue;
+            DWORD process_session = 0;
+            found = ProcessIdToSessionId(entry.th32ProcessID, &process_session) &&
+                    process_session == session;
+        }
+        CloseHandle(snapshot);
+        return found;
+    }
 
     Q_INVOKABLE void activate(QWindow* window) const {
         if (!window || !window->isVisible()) return;

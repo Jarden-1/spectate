@@ -4,9 +4,11 @@ import QtTest
 import "../../../qml/spectate/annotations" as Annotations
 
 Rectangle {
+    id: fixture
     width: 640
     height: 480
     color: "black"
+    readonly property alias strokeInput: layer
 
     Annotations.SpectateMarks {
         id: marks
@@ -28,6 +30,26 @@ Rectangle {
     }
 
     SignalSpy { id: boardArtRequest; target: layer; signalName: "requestBoardArt" }
+
+    Component {
+        id: captureLayer
+        Rectangle {
+            x: 390
+            y: 350
+            width: 220
+            height: 110
+            color: "black"
+
+            Annotations.SpectateMarkLayer {
+                anchors.fill: parent
+                videoRect: Qt.rect(20, 10, 180, 90)
+                drawing: false
+                marks: fixture.strokeInput.marks
+                frameNow: fixture.strokeInput.frameNow
+                mirroredAnnotations: fixture.strokeInput
+            }
+        }
+    }
 
     TestCase {
         name: "SpectateMarks"
@@ -60,6 +82,21 @@ Rectangle {
             verify(layer.hasLocalTrail)
             mouseRelease(layer, 220, 190, Qt.LeftButton)
             verify(!layer.dragging)
+        }
+
+        function test_captureMirrorsLocalStrokeInItsOwnVideoRect() {
+            const output = createTemporaryObject(captureLayer, fixture)
+            verify(output)
+            layer.drawing = true
+            mousePress(layer, 100, 120, Qt.LeftButton)
+            mouseMove(layer, 220, 190)
+            const trace = findChild(output, "spectateMirroredLaserTrace")
+            verify(trace)
+            tryCompare(trace, "route", "M 21.6,21.0 L 64.8,42.0")
+            compare(trace.opacity, 1)
+            mouseRelease(layer, 220, 190, Qt.LeftButton)
+            tryCompare(trace, "opacity", 0)
+            tryCompare(trace, "route", "")
         }
 
         function test_pollTimeoutRecoversAndIgnoresPreviousRoom() {
@@ -169,6 +206,8 @@ Rectangle {
         }
 
         function test_hoverShowsPrivateCard() {
+            const output = createTemporaryObject(captureLayer, fixture)
+            verify(output)
             const card = { id: "diamond", name: "测试物品", details: "获得10怒火\n增加飞行时间",
                 tier: 3, rect: [.15, .25, .16, .4], size: "小型", types: ["工具"], heroes: ["卡诺克"], heroKeys: ["KAR"], cooldown: "3.9",
                 active: "获得<sprite name=Rage><color=#B46241>20</color> <sprite name=Fusion> <color=#C0C0C0>30</color> <sprite name=Fusion> <color=#FFD700>40</color> <sprite name=Fusion> <color=#00FFFF>50</color>怒火",
@@ -179,6 +218,10 @@ Rectangle {
             layer.cursor = Qt.point(130, 160)
             tryCompare(layer, "inspectedCard", card)
             const note = findChild(layer, "spectateCardNote")
+            const outputNote = findChild(output, "spectateCardNote")
+            verify(outputNote.visible)
+            compare(outputNote.cardId, note.cardId)
+            compare(outputNote.targetRect.x, 47)
             compare(note.chips.join(" / "), "小型 / 工具")
             compare(note.cooldown, "3.9")
             compare(note.heroes, "卡诺克")
@@ -204,6 +247,7 @@ Rectangle {
             compare(layer.inspectedCard, card)
             layer.cursor = Qt.point(420, 160)
             compare(layer.inspectedCard, null)
+            verify(!outputNote.visible)
         }
 
         function test_monsterInspectionStaysOnViewer() {
