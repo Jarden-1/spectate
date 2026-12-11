@@ -17,9 +17,9 @@ Item {
 
     width: folded ? foldedWidth : expandedWidth
     height: 46
-    readonly property real minX: margins.left + 4
+    readonly property real minX: 0
     readonly property real minY: margins.top + 4
-    readonly property real maxX: Math.max(minX, parent.width - margins.right - width - 4)
+    readonly property real maxX: Math.max(minX, parent.width - width)
     readonly property real maxY: Math.max(minY, parent.height - margins.bottom - height - 4)
     readonly property real edgeX: rightEdge ? maxX : minX
     readonly property real edgeY: minY + Math.max(0, Math.min(level, 1)) * (maxY - minY)
@@ -78,8 +78,7 @@ Item {
         onPressed: mouse => {
             touch.pressPosition = touch.mapToItem(dock.parent, mouse.x, mouse.y)
             dock.wake()
-            const expandedRight = Math.max(dock.minX, dock.parent.width - dock.margins.right -
-                                           dock.expandedWidth - 4)
+            const expandedRight = Math.max(dock.minX, dock.parent.width - dock.expandedWidth)
             dock.origin = Qt.point(dock.rightEdge ? expandedRight : dock.minX, dock.edgeY)
             dock.positionDuringDrag = dock.origin
         }

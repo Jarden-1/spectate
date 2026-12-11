@@ -12,7 +12,7 @@ final class OverlayMenuLayout {
         width = Math.max(46, Math.min(availableWidth - 10, landscape ? 356 : 294));
         twoColumns = landscape && width >= 300 && fontScale <= 1.3f;
         rowHeight = fontScale > 1.3f ? 62 : 50;
-        int rows = twoColumns ? 5 : 7;
+        int rows = twoColumns ? 3 : 4;
         bodyHeight = Math.max(1, Math.min(availableHeight - 56, rows * (rowHeight + 4) + 8));
     }
 }

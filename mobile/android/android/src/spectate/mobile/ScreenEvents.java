@@ -25,6 +25,11 @@ public final class ScreenEvents {
                 && (keyguard == null || !keyguard.isKeyguardLocked());
     }
 
+    public static void refresh(Context context) {
+        Context app = context.getApplicationContext();
+        main.post(() -> readyChanged(isReady(app)));
+    }
+
     public static void watch(Context context, boolean enabled) {
         Context app = context.getApplicationContext();
         main.post(() -> {

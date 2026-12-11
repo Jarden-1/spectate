@@ -50,9 +50,17 @@ public final class GameOverlay {
     private static final int DOCK_TAB = 27;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static GameOverlay current;
+    private static Runnable pendingUpdate;
+    private static final Runnable applyPending = () -> {
+        Runnable next;
+        synchronized (GameOverlay.class) {
+            next = pendingUpdate;
+            pendingUpdate = null;
+        }
+        if (next != null) next.run();
+    };
     private static native void command(int action);
     private static native void stroke(String points, boolean point, long id);
-    private static native void detail(int kind, String targetAndPanel);
 
     private final Context windowContext;
     private final WindowManager windows;
@@ -60,10 +68,8 @@ public final class GameOverlay {
     private final LinearLayout menu;
     private final ScrollView menuBody;
     private final LinearLayout mediaOptions;
-    private final LinearLayout detailOptions;
     private final Button stopButton;
     private final Button closeButton;
-    private final Button skillButton;
     private OverlayMenuLayout expandedLayout;
     private final ImageButton laser;
     private final Dock menuDock;
@@ -89,15 +95,21 @@ public final class GameOverlay {
     }
 
     public static void hideForScreenOff() {
-        main.post(() -> {
+        postUpdate(() -> {
             if (current != null) current.close();
             current = null;
         });
     }
 
+    private static synchronized void postUpdate(Runnable next) {
+        pendingUpdate = next;
+        main.removeCallbacks(applyPending);
+        main.post(applyPending);
+    }
+
     public static void update(Activity activity, boolean shown, boolean muted, boolean camera,
                               boolean micAvailable, boolean starting) {
-        main.post(() -> {
+        postUpdate(() -> {
             if (!shown || !allowed(activity) || !ScreenEvents.isReady(activity)) {
                 if (current != null) current.close();
                 current = null;
@@ -110,8 +122,8 @@ public final class GameOverlay {
                 }
                 current.micButton.setEnabled(micAvailable);
                 current.micButton.setVisibility(micAvailable ? View.VISIBLE : View.GONE);
-                current.micButton.setText(starting ? "正在开麦 · 取消" : muted ? "打开麦克风" : "关闭麦克风");
-                current.cameraButton.setText(camera ? "关闭摄像头" : "打开摄像头");
+                current.micButton.setText(starting ? "麦克风 · 正在开启" : muted ? "麦克风 · 已关闭" : "麦克风 · 已开启");
+                current.cameraButton.setText(camera ? "摄像头 · 已开启" : "摄像头 · 已关闭");
             } catch (RuntimeException error) {
                 Log.w("SpectateOverlay", "Overlay unavailable", error);
                 if (current != null) current.close();
@@ -146,9 +158,6 @@ public final class GameOverlay {
         closeButton = button("关闭房间", "关闭房间");
         closeButton.setTextColor(0xffffcbc6);
         closeButton.setBackground(background(0xff442b2c, dp(8)));
-        skillButton = button("识别技能", "识别技能说明");
-        Button item = button("识别物品", "识别物品说明");
-        Button monster = button("识别怪物", "识别怪物说明");
         menu.addView(open, new LinearLayout.LayoutParams(dp(DOCK_SIZE), dp(DOCK_SIZE)));
         menuBody = new ScrollView(windowContext);
         menuBody.setFillViewport(false);
@@ -159,12 +168,7 @@ public final class GameOverlay {
         mediaOptions = new LinearLayout(windowContext);
         mediaOptions.addView(micButton);
         mediaOptions.addView(cameraButton);
-        detailOptions = new LinearLayout(windowContext);
-        detailOptions.addView(item);
-        detailOptions.addView(monster);
         rows.addView(mediaOptions, new LinearLayout.LayoutParams(-1, -2));
-        rows.addView(detailOptions, new LinearLayout.LayoutParams(-1, -2));
-        rows.addView(skillButton);
         rows.addView(stopButton);
         rows.addView(closeButton);
         menuBody.addView(rows, new ScrollView.LayoutParams(-1, -2));
@@ -182,16 +186,8 @@ public final class GameOverlay {
         cameraButton.setOnClickListener(v -> command(2));
         stopButton.setOnClickListener(v -> command(3));
         closeButton.setOnClickListener(v -> command(4));
-        skillButton.setOnClickListener(v -> { open.performClick(); beginDetail(3); });
-        item.setOnClickListener(v -> { open.performClick(); beginDetail(1); });
-        monster.setOnClickListener(v -> { open.performClick(); beginDetail(2); });
-
         laser = floater(true, false, "启用激光笔");
         laser.setOnClickListener(v -> {
-            if (ink.detailKind != 0) {
-                ink.finishDetail();
-                return;
-            }
             drawing = !drawing;
             wakeLaser();
             laser.setContentDescription(drawing ? "关闭激光笔" : "启用激光笔");
@@ -203,22 +199,10 @@ public final class GameOverlay {
         laserDock = new Dock(laser, laser, positions, "laser", true, .50f);
         ink.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
-                if (ink.detailKind != 0) ink.post(ink::finishDetail);
                 menu.post(this::placeMenu);
                 laser.post(laserDock::place);
             }
         });
-    }
-
-    private void beginDetail(int kind) {
-        ink.reset();
-        drawing = false;
-        laser.setContentDescription("取消识别");
-        ink.detailKind = kind;
-        wakeLaser();
-        ink.postDelayed(ink.detailTimeout, 18000);
-        refreshInkWindow();
-        Toast.makeText(windowContext, "先点标记的位置，再框选标题和说明", Toast.LENGTH_LONG).show();
     }
 
     private void refreshInkWindow() {
@@ -241,8 +225,6 @@ public final class GameOverlay {
                 && expandedLayout.twoColumns == next.twoColumns) return;
         expandedLayout = next;
         layoutMenuRow(mediaOptions, next);
-        layoutMenuRow(detailOptions, next);
-        skillButton.setMinimumHeight(dp(next.rowHeight));
         stopButton.setMinimumHeight(dp(next.rowHeight));
         closeButton.setMinimumHeight(dp(next.rowHeight));
         LinearLayout.LayoutParams scroll = (LinearLayout.LayoutParams) menuBody.getLayoutParams();
@@ -277,7 +259,7 @@ public final class GameOverlay {
         laserDock.stopIdle();
         ink.reset();
         for (View view : new View[] {laser, menu, ink}) {
-            if (view.isAttachedToWindow()) windows.removeViewImmediate(view);
+            if (view.isAttachedToWindow()) windows.removeView(view);
         }
     }
 
@@ -307,7 +289,9 @@ public final class GameOverlay {
             params.gravity = Gravity.TOP | Gravity.LEFT;
             if (Build.VERSION.SDK_INT >= 30) {
                 params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                params.setFitInsetsSides(WindowInsets.Side.TOP | WindowInsets.Side.BOTTOM);
                 params.setFitInsetsIgnoringVisibility(true);
+                params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
             }
             handle.setOnTouchListener(this);
             root.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
@@ -322,7 +306,7 @@ public final class GameOverlay {
         }
 
         private boolean selected() {
-            return root == menu ? expanded : drawing || ink.detailKind != 0;
+            return root == menu ? expanded : drawing;
         }
 
         void wake() {
@@ -377,13 +361,13 @@ public final class GameOverlay {
             if (menuOpen) layoutMenu(size);
             int height = menuOpen ? dp(DOCK_SIZE + expandedLayout.bodyHeight) : dp(DOCK_SIZE);
             int width = dockWidth();
-            int xTravel = travel(size[0], width);
-            int y = position.y(inset, travel(size[1], dp(DOCK_SIZE)), travel(size[1], height));
-            setWindow(position.x(inset, xTravel), y, width);
+            int xTravel = travel(size[0], width, 0);
+            int y = position.y(inset, travel(size[1], dp(DOCK_SIZE), inset), travel(size[1], height, inset));
+            setWindow(position.x(0, xTravel), y, width);
         }
 
-        private int travel(int screen, int size) {
-            return Math.max(0, screen - size - 2 * dp(5));
+        private int travel(int screen, int size, int inset) {
+            return Math.max(0, screen - size - 2 * inset);
         }
 
         private void setWindow(int x, int y, int width) {
@@ -412,10 +396,10 @@ public final class GameOverlay {
                     moving = true;
                     int[] size = usableSize();
                     int inset = dp(5);
-                    setWindow(Math.round(OverlayDockPosition.clamp(originX + dx, inset,
-                                    inset + travel(size[0], dockWidth()))),
+                    setWindow(Math.round(OverlayDockPosition.clamp(originX + dx, 0,
+                                    travel(size[0], dockWidth(), 0))),
                               Math.round(OverlayDockPosition.clamp(originY + dy, inset,
-                                    inset + travel(size[1], root.getHeight()))), params.width);
+                                    inset + travel(size[1], root.getHeight(), inset))), params.width);
                     return true;
                 case MotionEvent.ACTION_UP:
                     handle.setPressed(false);
@@ -425,8 +409,8 @@ public final class GameOverlay {
                         return true;
                     }
                     int[] available = usableSize();
-                    position.snap(params.x - dp(5), travel(available[0], dockWidth()),
-                            params.y - dp(5), travel(available[1], dp(DOCK_SIZE)));
+                    position.snap(params.x, travel(available[0], dockWidth(), 0),
+                            params.y - dp(5), travel(available[1], dp(DOCK_SIZE), dp(5)));
                     prefs.edit().putBoolean(key + "-right", position.right)
                             .putFloat(key + "-level", position.level).apply();
                     moving = false;
@@ -450,12 +434,13 @@ public final class GameOverlay {
             Rect bounds = metrics.getBounds();
             Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
                     WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
-            return new int[] {bounds.width() - insets.left - insets.right,
-                    bounds.height() - insets.top - insets.bottom};
+            return new int[] {bounds.width(), bounds.height() - insets.top - insets.bottom};
         }
         DisplayMetrics metrics = new DisplayMetrics();
-        windows.getDefaultDisplay().getMetrics(metrics);
-        return new int[] {metrics.widthPixels, metrics.heightPixels};
+        DisplayMetrics withoutBars = new DisplayMetrics();
+        windows.getDefaultDisplay().getRealMetrics(metrics);
+        windows.getDefaultDisplay().getMetrics(withoutBars);
+        return new int[] {metrics.widthPixels, withoutBars.heightPixels};
     }
 
     private WindowManager.LayoutParams layout(int width, int height, boolean passTouches) {
@@ -467,7 +452,7 @@ public final class GameOverlay {
     }
 
     private WindowManager.LayoutParams inkLayout() {
-        WindowManager.LayoutParams params = layout(-1, -1, !drawing && ink.detailKind == 0);
+        WindowManager.LayoutParams params = layout(-1, -1, !drawing);
         params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
         if (Build.VERSION.SDK_INT >= 30) {
             params.setFitInsetsTypes(0);
@@ -585,11 +570,6 @@ public final class GameOverlay {
         private long id;
         private long sent;
         private final Runnable sendTail = () -> send(false);
-        private final Runnable detailTimeout = this::finishDetail;
-        private int detailKind;
-        private RectF detailTarget;
-        private RectF detailDrag;
-
         Ink(Context context) {
             super(context);
             setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -621,10 +601,6 @@ public final class GameOverlay {
 
         void reset() {
             removeCallbacks(sendTail);
-            removeCallbacks(detailTimeout);
-            detailKind = 0;
-            detailTarget = null;
-            detailDrag = null;
             pending.clear();
             local.clear();
             invalidate();
@@ -648,79 +624,8 @@ public final class GameOverlay {
             sent = SystemClock.uptimeMillis();
         }
 
-        void finishDetail() {
-            reset();
-            wakeLaser();
-            laser.setContentDescription("启用激光笔");
-            refreshInkWindow();
-        }
-
-        private RectF selection(float x, float y) {
-            return new RectF(Math.min(startX, x), Math.min(startY, y),
-                    Math.max(startX, x), Math.max(startY, y));
-        }
-
-        private JSONArray normalizedBox(RectF rect, RectF screen) throws org.json.JSONException {
-            return new JSONArray().put((double) (rect.left - screen.left) / screen.width())
-                    .put((double) (rect.top - screen.top) / screen.height())
-                    .put((double) rect.width() / screen.width())
-                    .put((double) rect.height() / screen.height());
-        }
-
-        private boolean selectDetail(MotionEvent event) {
-            float x = event.getX(), y = event.getY();
-            switch (event.getActionMasked()) {
-                case MotionEvent.ACTION_DOWN:
-                    startX = x;
-                    startY = y;
-                    detailDrag = null;
-                    return true;
-                case MotionEvent.ACTION_MOVE:
-                    detailDrag = selection(x, y);
-                    invalidate();
-                    return true;
-                case MotionEvent.ACTION_UP:
-                    RectF bounds = picture();
-                    if (detailTarget == null) {
-                        RectF target = selection(x, y);
-                        if (target.width() < dp(12) || target.height() < dp(12))
-                            target.set(x - dp(23), y - dp(23), x + dp(23), y + dp(23));
-                        if (target.intersect(bounds)) {
-                            detailTarget = target;
-                            Toast.makeText(windowContext, "拖动框住说明里的标题和文字", Toast.LENGTH_SHORT).show();
-                        }
-                    } else {
-                        RectF panel = selection(x, y);
-                        if (panel.intersect(bounds) && panel.width() >= dp(32) && panel.height() >= dp(24)) {
-                            try {
-                                JSONArray boxes = new JSONArray().put(normalizedBox(detailTarget, bounds))
-                                        .put(normalizedBox(panel, bounds));
-                                int kind = detailKind;
-                                finishDetail();
-                                detail(kind, boxes.toString());
-                                return true;
-                            } catch (org.json.JSONException invalid) {
-                                finishDetail();
-                                return true;
-                            }
-                        }
-                        Toast.makeText(windowContext, "请拖出一个包含标题和说明的区域", Toast.LENGTH_SHORT).show();
-                    }
-                    detailDrag = null;
-                    invalidate();
-                    return true;
-                case MotionEvent.ACTION_CANCEL:
-                    detailDrag = null;
-                    invalidate();
-                    return true;
-                default:
-                    return true;
-            }
-        }
-
         @Override public boolean onTouchEvent(MotionEvent event) {
             if (getWidth() == 0 || getHeight() == 0) return false;
-            if (detailKind != 0) return selectDetail(event);
             if (!drawing) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
@@ -760,13 +665,6 @@ public final class GameOverlay {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
-            if (detailKind != 0) {
-                paint.setStyle(Paint.Style.STROKE);
-                paint.setColor(0xff9ce4cf);
-                if (detailTarget != null) canvas.drawRect(detailTarget, paint);
-                if (detailDrag != null) canvas.drawRect(detailDrag, paint);
-                paint.setStyle(Paint.Style.FILL);
-            }
             for (int i = 0; i < marks.length(); ++i) {
                 JSONObject mark = marks.optJSONObject(i);
                 if (mark == null || mark.optBoolean("local")) continue;

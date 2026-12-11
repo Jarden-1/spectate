@@ -11,14 +11,13 @@
 #include <QEvent>
 #include <QJniEnvironment>
 #include <QJniObject>
-#include <QJsonArray>
-#include <QJsonDocument>
 #include <QThread>
 #include <QTimer>
 #include <QPermissions>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
 #include <QSettings>
+#include <QStringList>
 #include <QStyleHints>
 #include <QVariant>
 
@@ -35,7 +34,6 @@ public:
     explicit MobileActions(ratcast::app::CallController& call) : call_(call) {
         QObject::connect(&cardCapture_, &MobileCardCapture::cardsUpdated,
                          this, &MobileActions::hostDetailChanged);
-        QObject::connect(&cardCapture_, &MobileCardCapture::status, this, &MobileActions::showToast);
         QObject::connect(&call_, &ratcast::app::CallController::sharingChanged, this, [this] {
             cardCapture_.setSharing(call_.sharing());
         });
@@ -43,6 +41,12 @@ public:
             cardCapture_.setHostUiVisible(state == Qt::ApplicationActive);
         });
         cardCapture_.setHostUiVisible(QGuiApplication::applicationState() == Qt::ApplicationActive);
+        uiPulse_.setInterval(500);
+        connect(&uiPulse_, &QTimer::timeout, this, [this] {
+            QJniObject::callStaticMethod<void>("spectate/mobile/StallDiagnostics", "pulse",
+                "(Z)V", jboolean(inRoom()));
+        });
+        uiPulse_.start();
         speakerRecovery_.setSingleShot(true);
         connect(&speakerRecovery_, &QTimer::timeout, this, [this] {
             if (inRoom() && recoverSpeaker_) recoverSpeaker_();
@@ -59,6 +63,11 @@ public:
 
     bool screenAvailable() const { return screenAvailable_; }
 
+    Q_INVOKABLE void markUi(const QString& step) {
+        QJniObject::callStaticMethod<void>("spectate/mobile/StallDiagnostics", "mark",
+            "(Ljava/lang/String;)V", QJniObject::fromString(step).object());
+    }
+
     void watchScreen(bool enabled) {
         const auto context = QNativeInterface::QAndroidApplication::context();
         if (!context.isValid()) return;
@@ -70,9 +79,8 @@ public:
     Q_INVOKABLE void refreshScreenAvailable() {
         const auto context = QNativeInterface::QAndroidApplication::context();
         if (context.isValid())
-            setScreenAvailable(QJniObject::callStaticMethod<jboolean>(
-                "spectate/mobile/ScreenEvents", "isReady", "(Landroid/content/Context;)Z",
-                context.object()));
+            QJniObject::callStaticMethod<void>(
+                "spectate/mobile/ScreenEvents", "refresh", "(Landroid/content/Context;)V", context.object());
     }
 
     void setScreenAvailable(bool ready) {
@@ -118,10 +126,15 @@ public:
             "(Ljava/lang/String;)V", QJniObject::fromString(marks).object());
     }
 
-    Q_INVOKABLE void prepareHostMedia() { refreshCallService(); }
+    Q_INVOKABLE void prepareHostMedia() {
+        markUi(tr("开始共享"));
+        refreshCallService();
+        cardCapture_.warmAutomatic();
+    }
 
     Q_INVOKABLE void toggleCamera() {
         if (!inRoom() || cameraPending_) return;
+        markUi(tr("切换摄像头"));
         if (call_.camera()) {
             call_.setCamera(false);
             return;
@@ -164,24 +177,6 @@ public:
 
     MobileCardCapture& cardCapture() { return cardCapture_; }
 
-    void overlayDetail(int kind, const QString& geometry) {
-        if (!inRoom() || !call_.sharing() || !screenAvailable_) return;
-        const QJsonArray boxes = QJsonDocument::fromJson(geometry.toUtf8()).array();
-        if (boxes.size() != 2) return;
-        const auto box = [](const QJsonValue& data) {
-            const auto rect = data.toArray();
-            if (rect.size() != 4) return QRectF{};
-            return QRectF(rect.at(0).toDouble(-1), rect.at(1).toDouble(-1),
-                          rect.at(2).toDouble(-1), rect.at(3).toDouble(-1));
-        };
-        cardCapture_.request(kind, box(boxes.at(0)), box(boxes.at(1)));
-    }
-
-    void detailRecognized(qint64 request, const QString& name, const QString& details, int health) {
-        if (inRoom() && call_.sharing() && screenAvailable_)
-            cardCapture_.recognized(request, name, details, health);
-    }
-
     void overlayStroke(const QString& points, bool point, qint64 id) {
         if (inRoom() && call_.sharing()) Q_EMIT hostStroke(points, point, id);
     }
@@ -209,8 +204,12 @@ public:
         const auto projection = QJniObject::callStaticObjectMethod("ratcast/engine/ProjectionService", "report",
             "(Landroid/content/Context;)Ljava/lang/String;", context.object()).toString();
         const auto automatic = cardCapture_.automaticReport();
-        if (automatic.isEmpty()) return projection;
-        return projection.isEmpty() ? automatic : projection + QLatin1Char('\n') + automatic;
+        const auto stall = QJniObject::callStaticObjectMethod("spectate/mobile/StallDiagnostics", "report",
+            "(Landroid/content/Context;)Ljava/lang/String;", context.object()).toString();
+        QStringList report;
+        for (const auto& part : {projection, automatic, stall})
+            if (!part.isEmpty()) report.append(part);
+        return report.join(QLatin1Char('\n'));
     }
 
     Q_INVOKABLE bool openGame() {
@@ -251,6 +250,7 @@ public:
 
     Q_INVOKABLE void toggleMicrophone() {
         if (!audioAvailable() || !inRoom() || microphonePending_) return;
+        markUi(tr("切换麦克风"));
         if (!call_.muted()) {
             resetMicrophoneAttempt();
             call_.setMuted(true);
@@ -378,6 +378,7 @@ private:
     MobileCardCapture cardCapture_;
     QTimer microphoneWatch_;
     QTimer speakerRecovery_;
+    QTimer uiPulse_;
     std::function<void()> recoverSpeaker_;
     quint64 microphoneAttempt_ = 0;
     bool microphonePending_ = false;
@@ -404,27 +405,6 @@ extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_stroke(
         const QString value = QJniObject(points).toString();
         QMetaObject::invokeMethod(app, [value, point, id] {
             if (actionsForOverlay) actionsForOverlay->overlayStroke(value, point, id);
-        }, Qt::QueuedConnection);
-    }
-}
-
-extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_detail(
-        JNIEnv*, jclass, jint kind, jstring geometry) {
-    if (auto* app = QCoreApplication::instance()) {
-        const QString boxes = QJniObject(geometry).toString();
-        QMetaObject::invokeMethod(app, [kind, boxes] {
-            if (actionsForOverlay) actionsForOverlay->overlayDetail(kind, boxes);
-        }, Qt::QueuedConnection);
-    }
-}
-
-extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_ScreenCardReader_finished(
-        JNIEnv*, jclass, jlong request, jstring name, jstring details, jint health) {
-    if (auto* app = QCoreApplication::instance()) {
-        const QString title = QJniObject(name).toString();
-        const QString text = QJniObject(details).toString();
-        QMetaObject::invokeMethod(app, [request, title, text, health] {
-            if (actionsForOverlay) actionsForOverlay->detailRecognized(request, title, text, health);
         }, Qt::QueuedConnection);
     }
 }
@@ -467,8 +447,8 @@ int main(int argc, char* argv[]) {
             const std::string& device) -> std::unique_ptr<ratcast::AudioOutput> {
         auto output = open(device);
         if (!output) return nullptr;
-        auto speaker = std::make_unique<MobileSpeaker>(std::move(output));
-        actions.setSpeakerRecovery(speaker->recovery(*audioWorker));
+        auto speaker = std::make_unique<MobileSpeaker>(*audioWorker, std::move(output));
+        actions.setSpeakerRecovery(speaker->recovery());
         return speaker;
     };
     environment.open_share = [tap = actions.cardCapture().sourceTap(), open = std::move(environment.open_share)](

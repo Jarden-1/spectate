@@ -83,6 +83,7 @@ ApplicationWindow {
 
     function leaveRoom(reason) {
         const active = !!code || connecting
+        if (active) actions.markUi("退出房间")
         autoGame = false
         wasSharing = false
         switchToGame.stop()
@@ -113,6 +114,7 @@ ApplicationWindow {
 
     function suspendViewer() {
         if (!watching) return
+        actions.markUi("观战暂停显示")
         resumeViewer.stop()
         viewerSuspended = true
         if (watchMenuOpen) roomActions.close()
@@ -121,9 +123,10 @@ ApplicationWindow {
     }
 
     function resumeWatching() {
-        if (watching && viewerSuspended && actions.screenAvailable &&
-                Qt.application.state === Qt.ApplicationActive)
+        if (watching && viewerSuspended && Qt.application.state === Qt.ApplicationActive) {
+            resumeViewer.attempts = 0
             resumeViewer.restart()
+        }
     }
 
     function annotationMemberName(peerId) {
@@ -153,6 +156,7 @@ ApplicationWindow {
 
     function stopSharing() {
         if (!host || !call.sharing || stoppingShare) return
+        actions.markUi("停止共享")
         autoGame = false
         stoppingShare = true
         call.stopSharing()
@@ -174,7 +178,7 @@ ApplicationWindow {
     Binding {
         target: window.call
         property: "video"
-        value: window.viewerSuspended ? null : player
+        value: player
     }
     Binding {
         target: window.call
@@ -217,6 +221,8 @@ ApplicationWindow {
     Connections {
         target: Qt.application
         function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive)
+                window.actions.markUi("Spectate 回到前台")
             if (Qt.application.state === Qt.ApplicationSuspended ||
                     Qt.application.state === Qt.ApplicationHidden)
                 window.suspendViewer()
@@ -340,10 +346,18 @@ ApplicationWindow {
 
     Timer {
         id: resumeViewer
-        interval: 120
-        onTriggered: if (window.watching && window.actions.screenAvailable &&
-                          Qt.application.state === Qt.ApplicationActive)
-            window.viewerSuspended = false
+        interval: 250
+        property int attempts: 0
+        onTriggered: {
+            if (!window.watching || Qt.application.state !== Qt.ApplicationActive) return
+            if (window.actions.screenAvailable) {
+                window.actions.markUi("观战恢复显示")
+                window.viewerSuspended = false
+            } else if (++attempts < 16) {
+                window.actions.refreshScreenAvailable()
+                restart()
+            }
+        }
     }
     Timer {
         id: switchToGame

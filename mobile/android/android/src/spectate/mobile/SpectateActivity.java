@@ -2,6 +2,7 @@ package spectate.mobile;
 
 import android.annotation.TargetApi;
 import android.os.Build;
+import android.os.Bundle;
 import android.window.OnBackInvokedCallback;
 import android.window.OnBackInvokedDispatcher;
 
@@ -11,6 +12,21 @@ import org.qtproject.qt.android.bindings.QtActivity;
 public final class SpectateActivity extends QtActivity {
     private boolean hosting;
     private Object hostBack;
+
+    @Override public void onCreate(Bundle saved) {
+        StallDiagnostics.start(this);
+        super.onCreate(saved);
+    }
+
+    @Override public void onResume() {
+        StallDiagnostics.setForeground(true);
+        super.onResume();
+    }
+
+    @Override public void onPause() {
+        StallDiagnostics.setForeground(false);
+        super.onPause();
+    }
 
     public void setHosting(boolean active) {
         runOnUiThread(() -> {
