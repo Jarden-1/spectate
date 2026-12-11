@@ -5,6 +5,10 @@ Button {
     id: control
     required property string symbol
     property bool selected: false
+    property string tabSide: ""
+    readonly property real tabWidth: 27
+    readonly property real tabCenter: tabSide === "left" ? (tabWidth - width) / 2
+                                    : tabSide === "right" ? (width - tabWidth) / 2 : 0
     readonly property color ink: !enabled ? "#8fa49c" : selected ? "#102b24" : "#edf6f1"
     implicitWidth: 46
     implicitHeight: 46
@@ -12,6 +16,9 @@ Button {
     Accessible.name: text
 
     background: Rectangle {
+        width: control.tabSide ? control.tabWidth : control.width
+        height: control.height
+        x: control.tabSide === "right" ? control.width - width : 0
         radius: width / 2
         color: control.selected ? "#9ce4cf" : control.down ? "#f23e534d" : "#db172623"
         border.color: control.visualFocus ? "#b1efdc" : "#797b9189"
@@ -22,6 +29,7 @@ Button {
         Canvas {
             id: glyph
             anchors.centerIn: parent
+            anchors.horizontalCenterOffset: control.tabCenter
             width: 24
             height: 24
             onPaint: {

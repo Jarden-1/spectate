@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.2 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.3 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -76,7 +76,7 @@ qt_add_qml_module(spectate_mobile
     VERSION 1.0
     QML_FILES Main.qml MobileButton.qml WatchTools.qml SpectateMarks.qml
               SpectateRoomRequest.qml SpectateLaserTrace.qml SpectateCardNote.qml
-              MobileCard.qml WatchIcon.qml
+              MobileCard.qml WatchIcon.qml DockedTool.qml
     DEPENDENCIES Ratcast.Call Ratcast.Video
 )
 qt_add_resources(spectate_mobile spectate_logo PREFIX /spectate
@@ -90,13 +90,16 @@ set(android_package "${CMAKE_CURRENT_BINARY_DIR}/android-package")
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
 configure_file(android/src/spectate/mobile/GameLauncher.java
     "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
+configure_file(android/src/spectate/mobile/ProjectionService.java
+    "${android_package}/src/ratcast/engine/ProjectionService.java" COPYONLY)
 configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
     "${android_package}/res/drawable/spectate.png" COPYONLY)
 get_target_property(java_dir ratcast_engine RATCAST_ANDROID_JAVA_DIR)
 get_target_property(java_files ratcast_engine RATCAST_ANDROID_JAVA)
 foreach(java_file IN LISTS java_files)
-    if(java_file STREQUAL "ratcast/engine/ScreenShare.java")
-        configure_file(android/src/spectate/mobile/ScreenShare.java
+    get_filename_component(java_name "${java_file}" NAME)
+    if(java_name STREQUAL "ScreenShare.java" OR java_name STREQUAL "ScreenConsent.java")
+        configure_file("android/src/spectate/mobile/${java_name}"
             "${android_package}/src/${java_file}" COPYONLY)
     else()
         configure_file("${java_dir}/${java_file}" "${android_package}/src/${java_file}" COPYONLY)
@@ -127,6 +130,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 3
+    QT_ANDROID_VERSION_CODE 4
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

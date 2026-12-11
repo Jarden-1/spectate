@@ -26,7 +26,7 @@ import java.util.concurrent.TimeUnit;
  * The screen shared through MediaProjection, for the engine's captures of
  * the screen and of what the applications play (engine/src/android/
  * projection.cpp): the system's consent asked for through ScreenConsent, the
- * projection made once CallService is in the foreground as a projection's —
+ * projection made once ProjectionService is in the foreground —
  * Android allows it no other way — the screen mirrored into the Surface the
  * engine gives, what other applications play read by an AudioRecord of the
  * projection's, this one's own left out. A projection that the user stops
@@ -36,7 +36,7 @@ import java.util.concurrent.TimeUnit;
  */
 public final class ScreenShare {
     private static final String TAG = "ratcast";
-    /** How long project() waits for CallService to be a projection's. */
+    /** How long project() waits for the dedicated foreground service. */
     private static final long FOREGROUND_MILLIS = 5000;
     private static volatile int nextLongestSide = 1280;
 
@@ -53,6 +53,7 @@ public final class ScreenShare {
     private MediaProjection projection;
     private VirtualDisplay display;
     private volatile boolean stopped;
+    private ProjectionService.Session projectionSession;
     private final int longestSide = nextLongestSide;
     private volatile int[] contentSize;
 
@@ -102,6 +103,7 @@ public final class ScreenShare {
             if (asking == this) asking = null;
             shown = consent;
             consent = null;
+            if (projectionSession != null) projectionSession.stop("共享授权已取消");
         }
         if (shown != null) main.post(shown::close);
         answered.countDown();
@@ -116,21 +118,24 @@ public final class ScreenShare {
     }
 
     /** The user's answer, from ScreenConsent. */
-    void answered(int result, Intent data) {
+    void answered(Activity activity, int result, Intent data) {
         synchronized (ScreenShare.class) {
-            if (asking == this) asking = null;
+            if (asking != this) return;
+            asking = null;
             consent = null;
+            if (result == Activity.RESULT_OK && data != null)
+                projectionSession = ProjectionService.begin(activity);
+            this.result = result;
+            this.data = data;
         }
-        this.result = result;
-        this.data = data;
         answered.countDown();
     }
 
     /** The projection made, once allowed; false if it cannot be. */
     public boolean project() {
-        if (!CallService.hold(application, CallService.PROJECTION, FOREGROUND_MILLIS)) {
+        if (projectionSession == null || !projectionSession.awaitForeground(FOREGROUND_MILLIS)) {
             Log.w(TAG, "the screen is not shared: no foreground service of a projection's");
-            CallService.release(application, CallService.PROJECTION);
+            if (projectionSession != null) projectionSession.stop("录屏前台服务未就绪");
             return false;
         }
         MediaProjectionManager manager = application.getSystemService(MediaProjectionManager.class);
@@ -140,7 +145,7 @@ public final class ScreenShare {
             Log.w(TAG, "the screen is not shared: " + e);
         }
         if (projection == null) {
-            CallService.release(application, CallService.PROJECTION);
+            projectionSession.stop("系统未创建录屏会话");
             return false;
         }
         projection.registerCallback(new MediaProjection.Callback() {
@@ -155,8 +160,10 @@ public final class ScreenShare {
             @Override
             public void onStop() {
                 stopped = true;
+                projectionSession.stop("系统结束了录屏会话");
             }
         }, main);
+        projectionSession.startedProjection();
         return true;
     }
 
@@ -203,7 +210,7 @@ public final class ScreenShare {
 
     /** Whether the projection was stopped: by the user, or by another. */
     public boolean stopped() {
-        return stopped;
+        return stopped || (projectionSession != null && projectionSession.stopped());
     }
 
     /**
@@ -247,10 +254,10 @@ public final class ScreenShare {
 
     /** The screen shared no more: the display and projection let go. */
     public void close() {
+        if (projectionSession != null) projectionSession.stop("共享已停止");
         if (display != null) display.release();
         display = null;
         if (projection != null) projection.stop();
         projection = null;
-        CallService.release(application, CallService.PROJECTION);
     }
 }

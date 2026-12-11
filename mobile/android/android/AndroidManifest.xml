@@ -13,6 +13,7 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- %%INSERT_PERMISSIONS -->
     <!-- %%INSERT_FEATURES -->
     <uses-feature android:name="android.hardware.camera.any" android:required="false" />
@@ -40,9 +41,14 @@
                 android:value="-- %%INSERT_APP_LIB_NAME%% --" />
             <meta-data android:name="android.app.arguments"
                 android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
+            <meta-data android:name="android.app.background_running" android:value="true" />
         </activity>
         <service android:name="ratcast.engine.CallService"
-            android:foregroundServiceType="mediaPlayback|mediaProjection|camera|microphone"
+            android:foregroundServiceType="mediaPlayback|camera|microphone"
+            android:exported="false" />
+        <service android:name="ratcast.engine.ProjectionService"
+            android:foregroundServiceType="mediaProjection"
+            android:stopWithTask="true"
             android:exported="false" />
         <activity android:name="ratcast.engine.ScreenConsent"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"

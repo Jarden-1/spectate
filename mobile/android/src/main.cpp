@@ -4,6 +4,7 @@
 #include "ratcast/engine/android.h"
 
 #include <QGuiApplication>
+#include <QEvent>
 #include <QJniEnvironment>
 #include <QJniObject>
 #include <QPermissions>
@@ -17,11 +18,25 @@
 class MobileActions final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool audioAvailable READ audioAvailable CONSTANT)
+    Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
 
 public:
     explicit MobileActions(ratcast::app::CallController& call) : call_(call) {}
 
     bool audioAvailable() const { return SPECTATE_ANDROID_AUDIO; }
+    bool quitting() const { return quitting_; }
+
+    Q_INVOKABLE void toBackground() {
+        auto activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid()) activity.callMethod<jboolean>("moveTaskToBack", jboolean(true));
+    }
+
+    Q_INVOKABLE QString backgroundReport() {
+        auto context = QNativeInterface::QAndroidApplication::context();
+        if (!context.isValid()) return {};
+        return QJniObject::callStaticObjectMethod("ratcast/engine/ProjectionService", "report",
+            "(Landroid/content/Context;)Ljava/lang/String;", context.object()).toString();
+    }
 
     Q_INVOKABLE bool openGame() {
         auto context = QNativeInterface::QAndroidApplication::context();
@@ -83,8 +98,17 @@ public:
 
 Q_SIGNALS:
     void microphoneDenied();
+    void quittingChanged();
 
 private:
+    bool eventFilter(QObject* watched, QEvent* event) override {
+        if (event->type() == QEvent::Quit && !quitting_) {
+            quitting_ = true;
+            Q_EMIT quittingChanged();
+        }
+        return QObject::eventFilter(watched, event);
+    }
+
     bool inRoom() const { return call_.state() == ratcast::app::CallController::State::InRoom; }
 
     void unmute() {
@@ -106,6 +130,7 @@ private:
     ratcast::app::CallController& call_;
     bool asked_ = false;
     bool microphonePending_ = false;
+    bool quitting_ = false;
 };
 
 int main(int argc, char* argv[]) {
@@ -125,6 +150,7 @@ int main(int argc, char* argv[]) {
     call.setProperty("gameCompanion", true);
     call.setMuted(true);
     MobileActions actions(call);
+    app.installEventFilter(&actions);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({
         {QStringLiteral("roomSession"), QVariant::fromValue(&room)},

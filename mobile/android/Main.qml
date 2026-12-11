@@ -1,6 +1,7 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtCore
 import Ratcast.Call
 import Ratcast.Video
 
@@ -31,9 +32,12 @@ ApplicationWindow {
     property bool requestedPermissions: false
     property bool showCameras: false
     property bool watchMenuOpen: false
-    property bool fillScreen: true
+    property bool fillScreen: false
     property bool detailCapture: false
     property string message: ""
+    property string backgroundReportText: ""
+    property bool wasSharing: false
+    property bool stoppingShare: false
     readonly property bool watching: code.length > 0 && !host
     readonly property bool inRoom: bound && call.state === CallController.InRoom
     readonly property var captureRows: {
@@ -70,6 +74,7 @@ ApplicationWindow {
     function leaveRoom(reason) {
         const active = !!code || connecting
         autoGame = false
+        wasSharing = false
         switchToGame.stop()
         permissionDelay.stop()
         actions.onLeave()
@@ -110,7 +115,10 @@ ApplicationWindow {
     }
 
     onClosing: (event) => {
-        if (full) {
+        if (!actions.quitting && host && (call.sharing || call.choosing)) {
+            event.accepted = false
+            actions.toBackground()
+        } else if (!actions.quitting && full) {
             event.accepted = false
             setFull(false)
         } else {
@@ -133,9 +141,22 @@ ApplicationWindow {
     Binding on leftPadding { when: window.watching; value: 0 }
     Binding on rightPadding { when: window.watching; value: 0 }
 
+    Settings {
+        id: dockSettings
+        category: "WatchPositions"
+        property bool menuRight: false
+        property real menuLevel: .12
+        property bool laserRight: true
+        property real laserLevel: .50
+    }
+
+    Component.onCompleted: backgroundReportText = actions.backgroundReport()
+
     Connections {
         target: Qt.application
         function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationActive)
+                window.backgroundReportText = window.actions.backgroundReport()
             if (Qt.application.state === Qt.ApplicationActive &&
                     window.inRoom && !window.requestedPermissions)
                 permissionDelay.restart()
@@ -156,9 +177,18 @@ ApplicationWindow {
                 window.leaveRoom(window.notice || "媒体连接已结束，请重新加入。")
         }
         function onSharingChanged() {
-            if (!window.call.sharing || !window.autoGame) return
-            window.autoGame = false
-            switchToGame.restart()
+            if (window.call.sharing) {
+                window.wasSharing = true
+                if (window.autoGame) {
+                    window.autoGame = false
+                    switchToGame.restart()
+                }
+            } else {
+                if (window.wasSharing && window.host && !window.stoppingShare)
+                    window.message = "共享已中断。可以重新开始共享，或复制后台诊断。"
+                window.wasSharing = false
+            }
+            window.backgroundReportText = window.actions.backgroundReport()
         }
         function onChoosingChanged() {
             if (window.call.choosing) return
@@ -377,7 +407,9 @@ ApplicationWindow {
                             text: "停止共享"
                             onClicked: {
                                 window.autoGame = false
+                                window.stoppingShare = true
                                 window.call.stopSharing()
+                                window.stoppingShare = false
                             }
                         }
                     }
@@ -438,6 +470,17 @@ ApplicationWindow {
                     }
                 }
 
+                MobileButton {
+                    compact: true
+                    visible: window.backgroundReportText.length > 0
+                    text: "复制后台诊断"
+                    onClicked: {
+                        window.backgroundReportText = window.actions.backgroundReport()
+                        window.call.copy(window.backgroundReportText)
+                        window.message = "已复制后台诊断"
+                    }
+                }
+
                 Label {
                     visible: text.length > 0
                     Layout.fillWidth: true
@@ -456,19 +499,23 @@ ApplicationWindow {
         clip: true
         readonly property var margins: SafeArea.margins
         readonly property bool covering: window.full && window.fillScreen
-        readonly property real pictureScale: player.pictureSize.width > 0 && player.pictureSize.height > 0
-            ? (covering ? Math.max(width / player.pictureSize.width, height / player.pictureSize.height)
-                        : Math.min(width / player.pictureSize.width, height / player.pictureSize.height)) : 0
-        readonly property rect picture: Qt.rect(player.x, player.y,
-                                                 pictureScale > 0 ? player.width : 0,
-                                                 pictureScale > 0 ? player.height : 0)
+        readonly property real fitScale: player.pictureSize.width > 0 && player.pictureSize.height > 0
+            ? Math.min(width / player.pictureSize.width, height / player.pictureSize.height) : 0
+        readonly property real coverScale: covering && fitScale > 0
+            ? Math.max(width / player.pictureSize.width, height / player.pictureSize.height) : fitScale
+        readonly property real zoom: fitScale > 0 ? coverScale / fitScale : 1
+        readonly property real pictureWidth: player.pictureSize.width * coverScale
+        readonly property real pictureHeight: player.pictureSize.height * coverScale
+        readonly property rect picture: Qt.rect((width - pictureWidth) / 2, (height - pictureHeight) / 2,
+                                                pictureWidth, pictureHeight)
 
         VideoView {
             id: player
             objectName: "watchVideo"
-            anchors.centerIn: parent
-            width: theater.pictureScale > 0 ? player.pictureSize.width * theater.pictureScale : theater.width
-            height: theater.pictureScale > 0 ? player.pictureSize.height * theater.pictureScale : theater.height
+            anchors.fill: parent
+            // Keep the video item's geometry and attachment stable during fit/crop changes.
+            transformOrigin: Item.Center
+            scale: theater.zoom
         }
         Label {
             anchors.centerIn: parent
@@ -489,26 +536,32 @@ ApplicationWindow {
             }
         }
 
-        WatchIcon {
+        DockedTool {
             id: menuButton
             objectName: "watchMenuButton"
-            anchors.top: parent.top
-            anchors.left: parent.left
-            anchors.topMargin: theater.margins.top + 8
-            anchors.leftMargin: theater.margins.left + 8
+            margins: theater.margins
+            rightEdge: dockSettings.menuRight
+            level: dockSettings.menuLevel
+            folded: !window.watchMenuOpen
             symbol: "menu"
-            text: window.watchMenuOpen ? "收起房间控件" : "展开房间控件"
+            label: window.watchMenuOpen ? "收起房间控件" : "展开房间控件"
             selected: window.watchMenuOpen
-            onClicked: window.watchMenuOpen = !window.watchMenuOpen
+            onActivated: window.watchMenuOpen = !window.watchMenuOpen
+            onDocked: (right, level) => {
+                dockSettings.menuRight = right
+                dockSettings.menuLevel = level
+            }
         }
 
         Frame {
             id: watchBar
             objectName: "watchBar"
             visible: window.watchMenuOpen
-            anchors.top: menuButton.bottom
-            anchors.left: menuButton.left
-            anchors.topMargin: 6
+            x: Math.max(theater.margins.left + 4,
+                Math.min(theater.width - theater.margins.right - width - 4,
+                    menuButton.rightEdge ? menuButton.x - width - 5 : menuButton.x + menuButton.width + 5))
+            y: Math.max(theater.margins.top + 4,
+                Math.min(theater.height - theater.margins.bottom - height - 4, menuButton.y))
             padding: 8
             background: Rectangle { color: "#ee172723"; radius: 13; border.color: "#6682948d" }
             ColumnLayout {
@@ -625,27 +678,30 @@ ApplicationWindow {
             onDismissed: watchTools.card = null
         }
 
-        WatchIcon {
+        DockedTool {
             id: laserButton
             objectName: "laserButton"
-            anchors.right: parent.right
-            anchors.bottom: parent.bottom
-            anchors.rightMargin: theater.margins.right + 8
-            anchors.bottomMargin: theater.margins.bottom + 8
+            margins: theater.margins
+            rightEdge: dockSettings.laserRight
+            level: dockSettings.laserLevel
             symbol: "laser"
-            text: watchTools.drawing ? "关闭激光笔" : "开启激光笔"
+            label: watchTools.drawing ? "关闭激光笔" : "开启激光笔"
             selected: watchTools.drawing
-            enabled: watchTools.ready
-            onClicked: {
+            onActivated: {
+                if (!watchTools.ready) return
                 window.watchMenuOpen = false
                 watchTools.drawing = !watchTools.drawing
+            }
+            onDocked: (right, level) => {
+                dockSettings.laserRight = right
+                dockSettings.laserLevel = level
             }
         }
 
         Label {
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: laserButton.top
-            anchors.bottomMargin: 6
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: theater.margins.bottom + 12
             width: Math.min(420, parent.width - 24)
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
