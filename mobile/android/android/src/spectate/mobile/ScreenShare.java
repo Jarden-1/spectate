@@ -38,7 +38,7 @@ public final class ScreenShare {
     private static final String TAG = "ratcast";
     /** How long project() waits for the dedicated foreground service. */
     private static final long FOREGROUND_MILLIS = 5000;
-    private static volatile int nextLongestSide = 1728;
+    private static volatile int nextLongestSide = 1920;
 
     /** The share ScreenConsent asks for; null when none is asking. */
     private static ScreenShare asking;
@@ -164,7 +164,8 @@ public final class ScreenShare {
             @Override
             public void onStop() {
                 stopped = true;
-                projectionSession.stop("系统结束了录屏会话");
+                projectionSession.stop(ProjectionService.screenReady(application)
+                        ? "系统结束了录屏会话" : ProjectionService.SCREEN_OFF);
             }
         }, main);
         overlayCaptureSize = null;
@@ -192,6 +193,7 @@ public final class ScreenShare {
 
     /** The screen mirrored into `surface`, `width` x `height`; false if it cannot be. */
     public boolean show(Surface surface, int width, int height, int dpi) {
+        if (stopped()) return false;
         try {
             if (display == null) {
                 display = projection.createVirtualDisplay("ratcast", width, height, dpi,

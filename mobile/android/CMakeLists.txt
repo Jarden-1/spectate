@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.5 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.6 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -120,6 +120,8 @@ configure_file(android/src/spectate/mobile/GameLauncher.java
     "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
 configure_file(android/src/spectate/mobile/GameOverlay.java
     "${android_package}/src/spectate/mobile/GameOverlay.java" COPYONLY)
+configure_file(android/src/spectate/mobile/OverlayDockPosition.java
+    "${android_package}/src/spectate/mobile/OverlayDockPosition.java" COPYONLY)
 configure_file(android/src/spectate/mobile/MicrophoneRecorder.java
     "${android_package}/src/spectate/mobile/MicrophoneRecorder.java" COPYONLY)
 configure_file(android/src/spectate/mobile/ProjectionService.java
@@ -162,6 +164,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 6
+    QT_ANDROID_VERSION_CODE 7
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

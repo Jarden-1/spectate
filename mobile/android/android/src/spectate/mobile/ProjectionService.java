@@ -4,13 +4,16 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -25,12 +28,15 @@ import java.util.Date;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import spectate.mobile.GameOverlay;
+
 /** Owns a user-authorized screen projection and permits the room microphone while sharing. */
 public final class ProjectionService extends Service {
     private static final String TAG = "SpectateProjection";
     private static final String CHANNEL = "screen-sharing";
     private static final String SESSION_ID = "projectionSession";
     private static final String STOP = "spectate.mobile.STOP_PROJECTION";
+    static final String SCREEN_OFF = "息屏后已结束共享";
     private static final int NOTIFICATION = 2;
     private static final Object LOCK = new Object();
     private static int nextId;
@@ -38,6 +44,36 @@ public final class ProjectionService extends Service {
 
     private Session owner;
     private PowerManager.WakeLock wakeLock;
+
+    private final BroadcastReceiver screenEvents = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
+            GameOverlay.hideForScreenOff();
+            synchronized (LOCK) {
+                if (owner != null && active == owner) {
+                    owner.endLocked(SCREEN_OFF);
+                    stopSelf();
+                }
+            }
+        }
+    };
+
+    @Override public void onCreate() {
+        super.onCreate();
+        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenEvents, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(screenEvents, filter);
+    }
+
+    static boolean screenReady(Context context) {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        KeyguardManager lock = context.getSystemService(KeyguardManager.class);
+        return (power == null || power.isInteractive()) && (lock == null || !lock.isKeyguardLocked());
+    }
+
+    public static boolean endedOnScreenOff(Context context) {
+        return SCREEN_OFF.equals(history(context).getString("event", ""));
+    }
 
     static final class Session {
         private final Context app;
@@ -88,6 +124,7 @@ public final class ProjectionService extends Service {
 
     static Session begin(Activity activity) {
         Context app = activity.getApplicationContext();
+        if (!screenReady(app)) return null;
         synchronized (LOCK) {
             if (active != null) return null;
             Session session = new Session(app, ++nextId);
@@ -128,7 +165,8 @@ public final class ProjectionService extends Service {
                 // Even a start cancelled while queued must satisfy Android's
                 // startForegroundService contract before stopping this instance.
                 promote(id, session != null);
-                if (session == null) {
+                if (session == null || !screenReady(this)) {
+                    if (session != null) session.endLocked(SCREEN_OFF);
                     stopSelf(startId);
                     return START_NOT_STICKY;
                 }
@@ -194,6 +232,7 @@ public final class ProjectionService extends Service {
 
     @Override
     public void onDestroy() {
+        unregisterReceiver(screenEvents);
         synchronized (LOCK) {
             if (owner != null && active == owner) owner.endLocked("录屏前台服务已退出");
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();

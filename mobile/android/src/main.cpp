@@ -122,6 +122,13 @@ public:
         if (activity.isValid()) activity.callMethod<jboolean>("moveTaskToBack", jboolean(true));
     }
 
+    Q_INVOKABLE bool shareEndedOnScreenOff() const {
+        const auto context = QNativeInterface::QAndroidApplication::context();
+        return context.isValid() && QJniObject::callStaticMethod<jboolean>(
+            "ratcast/engine/ProjectionService", "endedOnScreenOff",
+            "(Landroid/content/Context;)Z", context.object());
+    }
+
     Q_INVOKABLE QString backgroundReport() {
         auto context = QNativeInterface::QAndroidApplication::context();
         if (!context.isValid()) return {};

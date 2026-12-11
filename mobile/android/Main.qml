@@ -33,7 +33,8 @@ ApplicationWindow {
     property bool showCameras: false
     property bool watchMenuOpen: false
     property bool fillScreen: false
-    property alias detailCapture: dockSettings.detailCapture
+    property alias detailCapture: sharingSettings.detailCapture
+    property bool viewerSuspended: false
     property bool overlayAllowed: false
     readonly property bool gameOverlay: host && call.sharing && Qt.application.state !== Qt.ApplicationActive
     onGameOverlayChanged: {
@@ -94,6 +95,8 @@ ApplicationWindow {
         requestedPermissions = false
         roomActions.close()
         showCameras = false
+        resumeViewer.stop()
+        viewerSuspended = false
         watchTools.drawing = false
         setFull(false)
         if (active) {
@@ -104,6 +107,19 @@ ApplicationWindow {
         call.muted = true
         call.camera = false
         message = reason || ""
+    }
+
+    function suspendViewer() {
+        if (!watching) return
+        resumeViewer.stop()
+        viewerSuspended = true
+        if (watchMenuOpen) roomActions.close()
+        watchTools.card = null
+        watchTools.drawing = false
+    }
+
+    function resumeWatching() {
+        if (watching && viewerSuspended) resumeViewer.restart()
     }
 
     function openGame() {
@@ -137,7 +153,7 @@ ApplicationWindow {
     Binding {
         target: window.call
         property: "video"
-        value: player
+        value: window.viewerSuspended ? null : player
     }
     Binding {
         target: window.call
@@ -150,9 +166,13 @@ ApplicationWindow {
     Binding on rightPadding { when: window.watching; value: 0 }
 
     Settings {
+        id: sharingSettings
+        category: "Sharing"
+        property bool detailCapture: true
+    }
+    Settings {
         id: dockSettings
         category: "WatchPositions"
-        property bool detailCapture: false
         property bool menuRight: false
         property real menuLevel: .12
         property bool laserRight: true
@@ -180,7 +200,11 @@ ApplicationWindow {
     Connections {
         target: Qt.application
         function onStateChanged() {
+            if (Qt.application.state === Qt.ApplicationSuspended ||
+                    Qt.application.state === Qt.ApplicationHidden)
+                window.suspendViewer()
             if (Qt.application.state === Qt.ApplicationActive) {
+                window.resumeWatching()
                 window.backgroundReportText = window.actions.backgroundReport()
                 window.overlayAllowed = window.actions.overlayAllowed()
             }
@@ -226,7 +250,9 @@ ApplicationWindow {
                 }
             } else {
                 if (window.wasSharing && window.host && !window.stoppingShare)
-                    window.message = "共享已中断。可以重新开始共享，或复制后台诊断。"
+                    window.message = window.actions.shareEndedOnScreenOff()
+                        ? "手机息屏后已结束共享。解锁后可重新开始共享。"
+                        : "共享已中断。可以重新开始共享，或复制后台诊断。"
                 window.wasSharing = false
             }
             window.backgroundReportText = window.actions.backgroundReport()
@@ -286,6 +312,12 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        id: resumeViewer
+        interval: 120
+        onTriggered: if (window.watching && Qt.application.state === Qt.ApplicationActive)
+            window.viewerSuspended = false
+    }
     Timer {
         id: switchToGame
         interval: 320
@@ -560,6 +592,7 @@ ApplicationWindow {
             id: player
             objectName: "watchVideo"
             anchors.fill: parent
+            visible: !window.viewerSuspended
             // Keep the video item's geometry and attachment stable during fit/crop changes.
             transformOrigin: Item.Center
             scale: theater.zoom
@@ -567,7 +600,8 @@ ApplicationWindow {
         Label {
             anchors.centerIn: parent
             visible: player.pictureSize.width <= 0
-            text: window.bound ? "等待房主共享画面…" : "正在连接房间…"
+            text: window.viewerSuspended ? "正在恢复画面…" :
+                window.bound ? "等待房主共享画面…" : "正在连接房间…"
             color: "#c3d3cd"
         }
         WatchTools {

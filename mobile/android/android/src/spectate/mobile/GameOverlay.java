@@ -1,25 +1,38 @@
 package spectate.mobile;
 
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.ColorFilter;
+import android.graphics.Insets;
+import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.Paint;
 import android.graphics.PixelFormat;
 import android.graphics.RectF;
+import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
+import android.util.DisplayMetrics;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.WindowMetrics;
 import android.widget.Button;
+import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 
@@ -40,7 +53,9 @@ public final class GameOverlay {
     private final WindowManager windows;
     private final Ink ink;
     private final LinearLayout menu;
-    private final Button laser;
+    private final ImageButton laser;
+    private final Dock menuDock;
+    private final Dock laserDock;
     private final Button micButton;
     private final Button cameraButton;
     private static final int[] INKS = {0xffff4055, 0xff71d8fd, 0xff98e7a2, 0xffdbacff};
@@ -61,10 +76,24 @@ public final class GameOverlay {
         main.post(() -> Toast.makeText(context, text, Toast.LENGTH_SHORT).show());
     }
 
+    public static void hideForScreenOff() {
+        main.post(() -> {
+            if (current != null) current.close();
+            current = null;
+        });
+    }
+
+    private static boolean canShow(Context context) {
+        PowerManager screen = context.getSystemService(PowerManager.class);
+        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+        return (screen == null || screen.isInteractive())
+                && (keyguard == null || !keyguard.isKeyguardLocked());
+    }
+
     public static void update(Activity activity, boolean shown, boolean muted, boolean camera,
                               boolean micAvailable, boolean starting) {
         main.post(() -> {
-            if (!shown || !allowed(activity)) {
+            if (!shown || !allowed(activity) || !canShow(activity)) {
                 if (current != null) current.close();
                 current = null;
                 return;
@@ -105,15 +134,11 @@ public final class GameOverlay {
 
         menu = new LinearLayout(windowContext);
         menu.setOrientation(LinearLayout.VERTICAL);
-        GradientDrawable panel = new GradientDrawable();
-        panel.setColor(Color.rgb(24, 41, 37));
-        panel.setCornerRadius(dp(17));
-        menu.setBackground(panel);
-        Button open = button("☰", "房间菜单");
+        ImageButton open = floater(false, false, "展开房间菜单");
         micButton = button("打开麦克风", "麦克风");
         cameraButton = button("打开摄像头", "摄像头");
         Button stop = button("停止共享", "停止共享");
-        menu.addView(open);
+        menu.addView(open, new LinearLayout.LayoutParams(dp(46), dp(46)));
         menu.addView(micButton);
         menu.addView(cameraButton);
         menu.addView(stop);
@@ -125,16 +150,19 @@ public final class GameOverlay {
             micButton.setVisibility(expanded && micButton.isEnabled() ? View.VISIBLE : View.GONE);
             cameraButton.setVisibility(expanded ? View.VISIBLE : View.GONE);
             stop.setVisibility(expanded ? View.VISIBLE : View.GONE);
-            open.setText(expanded ? "收起菜单" : "☰");
+            open.setContentDescription(expanded ? "收起房间菜单" : "展开房间菜单");
+            styleFloater(open, false, expanded);
+            menu.setBackground(expanded ? background(PANEL_COLOR, dp(14)) : null);
+            menu.post(this::placeMenu);
         });
         micButton.setOnClickListener(v -> command(1));
         cameraButton.setOnClickListener(v -> command(2));
         stop.setOnClickListener(v -> command(3));
 
-        laser = button("✧", "启用激光笔");
+        laser = floater(true, false, "启用激光笔");
         laser.setOnClickListener(v -> {
             drawing = !drawing;
-            laser.setText(drawing ? "✕" : "✧");
+            styleFloater(laser, true, drawing);
             laser.setContentDescription(drawing ? "关闭激光笔" : "启用激光笔");
             ink.reset();
             try {
@@ -145,25 +173,158 @@ public final class GameOverlay {
                 current = null;
             }
         });
+        SharedPreferences positions = activity.getSharedPreferences("game-overlay-docks", Context.MODE_PRIVATE);
+        menuDock = new Dock(menu, open, positions, "menu", false, .12f);
+        laserDock = new Dock(laser, laser, positions, "laser", true, .50f);
+        ink.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                menu.post(this::placeMenu);
+                laser.post(laserDock::place);
+            }
+        });
     }
+
+    private void placeMenu() { menuDock.place(); }
 
     private void attach() {
         windows.addView(ink, inkLayout());
-        WindowManager.LayoutParams menuPosition = layout(-2, -2, false);
-        menuPosition.gravity = Gravity.TOP | Gravity.LEFT;
-        menuPosition.x = dp(8);
-        menuPosition.y = dp(40);
-        windows.addView(menu, menuPosition);
-        WindowManager.LayoutParams laserPosition = layout(dp(48), dp(48), false);
-        laserPosition.gravity = Gravity.CENTER_VERTICAL | Gravity.RIGHT;
-        laserPosition.x = dp(8);
-        windows.addView(laser, laserPosition);
+        menuDock.attach();
+        laserDock.attach();
     }
 
     private void close() {
+        ink.reset();
         for (View view : new View[] {laser, menu, ink}) {
             if (view.isAttachedToWindow()) windows.removeViewImmediate(view);
         }
+    }
+
+    private final class Dock implements View.OnTouchListener {
+        private final View root;
+        private final View handle;
+        private final SharedPreferences prefs;
+        private final String key;
+        private final OverlayDockPosition position;
+        private final WindowManager.LayoutParams params = layout(-2, -2, false);
+        private final int touchSlop = ViewConfiguration.get(windowContext).getScaledTouchSlop();
+        private float startX;
+        private float startY;
+        private int originX;
+        private int originY;
+        private boolean moving;
+
+        Dock(View root, View handle, SharedPreferences prefs, String key, boolean right, float level) {
+            this.root = root;
+            this.handle = handle;
+            this.prefs = prefs;
+            this.key = key;
+            position = new OverlayDockPosition(prefs.getBoolean(key + "-right", right),
+                    prefs.getFloat(key + "-level", level));
+            params.gravity = Gravity.TOP | Gravity.LEFT;
+            if (Build.VERSION.SDK_INT >= 30) {
+                params.setFitInsetsTypes(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+                params.setFitInsetsIgnoringVisibility(true);
+            }
+            handle.setOnTouchListener(this);
+            root.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
+                if (r - l != oldR - oldL || b - t != oldB - oldT) root.post(this::place);
+            });
+        }
+
+        void attach() {
+            place();
+            windows.addView(root, params);
+        }
+
+        void place() {
+            if (moving) return;
+            if (handle != root) {
+                LinearLayout.LayoutParams handleLayout = (LinearLayout.LayoutParams) handle.getLayoutParams();
+                int gravity = position.right ? Gravity.RIGHT : Gravity.LEFT;
+                if (handleLayout.gravity != gravity) {
+                    handleLayout.gravity = gravity;
+                    handle.setLayoutParams(handleLayout);
+                }
+            }
+            int inset = dp(5);
+            int[] size = usableSize();
+            int width = Math.max(dp(46), root.getWidth());
+            int height = Math.max(dp(46), root.getHeight());
+            int xTravel = travel(size[0], width);
+            int y = position.y(inset, travel(size[1], dp(46)), travel(size[1], height));
+            move(position.x(inset, xTravel), y);
+        }
+
+        private int travel(int screen, int size) {
+            return Math.max(0, screen - size - 2 * dp(5));
+        }
+
+        private void move(int x, int y) {
+            if (params.x == x && params.y == y) return;
+            params.x = x;
+            params.y = y;
+            if (root.isAttachedToWindow()) windows.updateViewLayout(root, params);
+        }
+
+        @Override public boolean onTouch(View view, MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = event.getRawX();
+                    startY = event.getRawY();
+                    originX = params.x;
+                    originY = params.y;
+                    moving = false;
+                    handle.setPressed(true);
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = event.getRawX() - startX;
+                    float dy = event.getRawY() - startY;
+                    if (!moving && Math.hypot(dx, dy) <= touchSlop) return true;
+                    moving = true;
+                    int[] size = usableSize();
+                    int inset = dp(5);
+                    move(Math.round(OverlayDockPosition.clamp(originX + dx, inset,
+                                    inset + travel(size[0], root.getWidth()))),
+                         Math.round(OverlayDockPosition.clamp(originY + dy, inset,
+                                    inset + travel(size[1], root.getHeight()))));
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    handle.setPressed(false);
+                    if (!moving) {
+                        return handle.performClick();
+                    }
+                    int[] available = usableSize();
+                    position.snap(params.x - dp(5), travel(available[0], root.getWidth()),
+                            params.y - dp(5), travel(available[1], dp(46)));
+                    prefs.edit().putBoolean(key + "-right", position.right)
+                            .putFloat(key + "-level", position.level).apply();
+                    moving = false;
+                    place();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    handle.setPressed(false);
+                    moving = false;
+                    place();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation") // The fallback is for Android 10.
+    private int[] usableSize() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowMetrics metrics = windows.getCurrentWindowMetrics();
+            Rect bounds = metrics.getBounds();
+            Insets insets = metrics.getWindowInsets().getInsetsIgnoringVisibility(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            return new int[] {bounds.width() - insets.left - insets.right,
+                    bounds.height() - insets.top - insets.bottom};
+        }
+        DisplayMetrics metrics = new DisplayMetrics();
+        windows.getDefaultDisplay().getMetrics(metrics);
+        return new int[] {metrics.widthPixels, metrics.heightPixels};
     }
 
     private WindowManager.LayoutParams layout(int width, int height, boolean passTouches) {
@@ -186,6 +347,67 @@ public final class GameOverlay {
         return params;
     }
 
+    private static final int PANEL_COLOR = 0xf51b2a27;
+
+    private GradientDrawable background(int color, int radius) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(radius);
+        drawable.setStroke(dp(1), 0x797b9189);
+        return drawable;
+    }
+
+    private ImageButton floater(boolean pen, boolean selected, String description) {
+        ImageButton button = new ImageButton(windowContext);
+        button.setContentDescription(description);
+        button.setMinimumWidth(dp(46));
+        button.setMinimumHeight(dp(46));
+        button.setPadding(dp(11), dp(11), dp(11), dp(11));
+        button.setScaleType(ImageButton.ScaleType.CENTER_INSIDE);
+        styleFloater(button, pen, selected);
+        return button;
+    }
+
+    private void styleFloater(ImageButton button, boolean pen, boolean selected) {
+        button.setBackground(background(selected ? 0xff9ce4cf : 0xdb172623, dp(23)));
+        button.setImageDrawable(new Drawable() {
+            private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+            private final Path body = new Path();
+
+            @Override public int getIntrinsicWidth() { return dp(24); }
+            @Override public int getIntrinsicHeight() { return dp(24); }
+
+            @Override public void draw(Canvas canvas) {
+                canvas.save();
+                Rect bounds = getBounds();
+                canvas.translate(bounds.left, bounds.top);
+                canvas.scale(bounds.width() / 24f, bounds.height() / 24f);
+                paint.setColor(selected ? 0xff102b24 : 0xffedf6f1);
+                if (pen) {
+                    paint.setStyle(Paint.Style.STROKE);
+                    paint.setStrokeWidth(1.7f);
+                    paint.setStrokeCap(Paint.Cap.ROUND);
+                    paint.setStrokeJoin(Paint.Join.ROUND);
+                    body.reset();
+                    body.moveTo(4, 19); body.lineTo(15, 8); body.lineTo(18, 11);
+                    body.lineTo(7, 22); body.close();
+                    canvas.drawPath(body, paint);
+                    canvas.drawLine(16, 2, 16, 5, paint);
+                    canvas.drawLine(19, 6, 22, 3, paint);
+                    canvas.drawLine(20, 9, 23, 9, paint);
+                } else {
+                    paint.setStyle(Paint.Style.FILL);
+                    for (int x = 5; x <= 19; x += 7) canvas.drawCircle(x, 12, 1.4f, paint);
+                }
+                canvas.restore();
+            }
+
+            @Override public void setAlpha(int alpha) {}
+            @Override public void setColorFilter(ColorFilter filter) {}
+            @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+        });
+    }
+
     private Button button(String text, String description) {
         Button button = new Button(windowContext);
         button.setText(text);
@@ -196,11 +418,12 @@ public final class GameOverlay {
         button.setMinimumHeight(dp(48));
         button.setMinWidth(dp(48));
         button.setMinimumWidth(dp(48));
-        button.setPadding(dp(11), 0, dp(11), 0);
-        GradientDrawable bg = new GradientDrawable();
-        bg.setColor(Color.rgb(34, 58, 51));
-        bg.setCornerRadius(dp(15));
-        button.setBackground(bg);
+        button.setPadding(dp(14), 0, dp(14), 0);
+        button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        button.setBackground(background(0xff233631, dp(8)));
+        LinearLayout.LayoutParams row = new LinearLayout.LayoutParams(-1, -2);
+        row.setMargins(dp(5), dp(2), dp(5), dp(2));
+        button.setLayoutParams(row);
         return button;
     }
 
