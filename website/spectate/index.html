@@ -83,6 +83,26 @@
       font-size: .86rem;
     }
     .version { font-variant-numeric: tabular-nums; }
+    .topup-link {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: .25rem .85rem;
+      min-height: 2.75rem;
+      margin-block-start: .35rem;
+      padding: .5rem .85rem;
+      border: 1px solid var(--line);
+      border-radius: .45rem;
+      color: var(--muted);
+      font-size: .86rem;
+      text-decoration: none;
+    }
+    .topup-link:hover { background: var(--surface); }
+    .topup-plans { display: flex; flex-wrap: wrap; gap: .2rem .8rem; }
+    .topup-plan { white-space: nowrap; font-variant-numeric: tabular-nums; }
+    .topup-plan strong { color: var(--text); font-size: .94rem; }
+    .topup-action { color: var(--accent); font-weight: 700; }
     .feedback {
       display: flex;
       flex-wrap: wrap;
@@ -162,6 +182,13 @@
           <span aria-hidden="true">↓</span> 下载 Windows 安装器
         </a>
         <p class="download-meta"><span>Windows x64</span><span class="version">测试版</span><a href="/files/Bazaar-spectate-Windows-x64.zip" download>ZIP 备用下载</a></p>
+        <a class="topup-link" href="https://laiziai.com/">
+          <span class="topup-plans">
+            <span class="topup-plan"><strong>¥128/月</strong> Plus</span>
+            <span class="topup-plan"><strong>¥45/月</strong> Go</span>
+          </span>
+          <span class="topup-action">ChatGPT 代充 <span aria-hidden="true">↗</span></span>
+        </a>
         <a class="feedback" href="https://qm.qq.com/q/c8m37bCGT6">
           <span>
             <strong class="feedback-name">大巴扎观战插件群</strong>
