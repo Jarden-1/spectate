@@ -8,11 +8,14 @@ Item {
     property bool rightEdge: false
     property real level: .12
     property bool folded: false
+    property int idleDelay: 3000
+    readonly property int expandedWidth: 46
+    readonly property int foldedWidth: 27
     property bool selected: false
     signal activated()
     signal docked(bool right, real verticalLevel)
 
-    width: 46
+    width: folded ? foldedWidth : expandedWidth
     height: 46
     readonly property real minX: margins.left + 4
     readonly property real minY: margins.top + 4
@@ -26,13 +29,45 @@ Item {
     x: moving ? positionDuringDrag.x : edgeX
     y: moving ? positionDuringDrag.y : edgeY
 
+    function restartIdle() {
+        idle.stop()
+        if (visible && !selected && !touch.pressed && !moving) idle.start()
+    }
+
+    function wake() {
+        folded = false
+        restartIdle()
+    }
+
+    onSelectedChanged: wake()
+    onVisibleChanged: {
+        if (visible) wake()
+        else idle.stop()
+    }
+    Component.onCompleted: restartIdle()
+
+    Timer {
+        id: idle
+        interval: dock.idleDelay
+        onTriggered: if (dock.visible && !dock.selected && !touch.pressed && !dock.moving)
+            dock.folded = true
+    }
+
+    Behavior on width {
+        enabled: dock.visible && !touch.pressed && !dock.moving
+        NumberAnimation { duration: 140; easing.type: Easing.OutCubic }
+    }
+
     WatchIcon {
         anchors.fill: parent
         symbol: dock.symbol
         text: dock.label
         selected: dock.selected
         tabSide: dock.folded && !dock.moving ? (dock.rightEdge ? "right" : "left") : ""
-        onClicked: if (!dock.moving) dock.activated()
+        onClicked: if (!dock.moving) {
+            dock.wake()
+            dock.activated()
+        }
     }
 
     MouseArea {
@@ -42,7 +77,10 @@ Item {
         property point pressPosition: Qt.point(0, 0)
         onPressed: mouse => {
             touch.pressPosition = touch.mapToItem(dock.parent, mouse.x, mouse.y)
-            dock.origin = Qt.point(dock.edgeX, dock.edgeY)
+            dock.wake()
+            const expandedRight = Math.max(dock.minX, dock.parent.width - dock.margins.right -
+                                           dock.expandedWidth - 4)
+            dock.origin = Qt.point(dock.rightEdge ? expandedRight : dock.minX, dock.edgeY)
             dock.positionDuringDrag = dock.origin
         }
         onPositionChanged: mouse => {
@@ -66,7 +104,11 @@ Item {
             } else if (mouse.x >= 0 && mouse.x <= width && mouse.y >= 0 && mouse.y <= height) {
                 dock.activated()
             }
+            dock.restartIdle()
         }
-        onCanceled: dock.moving = false
+        onCanceled: {
+            dock.moving = false
+            dock.restartIdle()
+        }
     }
 }

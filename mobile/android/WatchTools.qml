@@ -7,6 +7,7 @@ Item {
     required property string annotationsUrl
     required property string token
     required property var video
+    property var memberName: () => ""
     property bool drawing: false
     property var card: null
     property var points: []
@@ -63,7 +64,7 @@ Item {
         hosting: false
         showOthers: true
         frameNow: tools.frameNow
-        memberName: () => ""
+        memberName: tools.memberName
     }
 
     Item {
@@ -103,6 +104,19 @@ Item {
                     border.color: mark.ink
                     border.width: 2
                     color: "transparent"
+                }
+                Label {
+                    visible: text.length > 0
+                    text: mark.modelData.label || ""
+                    textFormat: Text.PlainText
+                    padding: 4
+                    font.pixelSize: 13
+                    color: "#f0faf5"
+                    elide: Text.ElideRight
+                    width: Math.min(implicitWidth, Math.max(1, mark.width - 10))
+                    x: Math.max(4, Math.min(mark.width - width - 4, mark.modelData.points[0][0] * mark.width + 12))
+                    y: Math.max(4, Math.min(mark.height - height - 4, mark.modelData.points[0][1] * mark.height + 8))
+                    background: Rectangle { color: "#df152321"; radius: 6 }
                 }
             }
         }

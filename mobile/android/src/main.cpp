@@ -3,6 +3,7 @@
 #include "mobile_microphone.h"
 #include "mobile_audio_record.h"
 #include "mobile_card_capture.h"
+#include "mobile_speaker.h"
 #include "call_controller.h"
 #include "ratcast/engine/android.h"
 
@@ -32,11 +33,19 @@ class MobileActions final : public QObject {
 
 public:
     explicit MobileActions(ratcast::app::CallController& call) : call_(call) {
-        QObject::connect(&cardCapture_, &MobileCardCapture::cardUpdated,
+        QObject::connect(&cardCapture_, &MobileCardCapture::cardsUpdated,
                          this, &MobileActions::hostDetailChanged);
         QObject::connect(&cardCapture_, &MobileCardCapture::status, this, &MobileActions::showToast);
         QObject::connect(&call_, &ratcast::app::CallController::sharingChanged, this, [this] {
             if (!call_.sharing()) cardCapture_.clear();
+        });
+        connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+            cardCapture_.setHostUiVisible(state == Qt::ApplicationActive);
+        });
+        cardCapture_.setHostUiVisible(QGuiApplication::applicationState() == Qt::ApplicationActive);
+        speakerRecovery_.setSingleShot(true);
+        connect(&speakerRecovery_, &QTimer::timeout, this, [this] {
+            if (inRoom() && recoverSpeaker_) recoverSpeaker_();
         });
         microphoneWatch_.setSingleShot(true);
         connect(&microphoneWatch_, &QTimer::timeout, this, [this] {
@@ -139,12 +148,17 @@ public:
         });
     }
 
+    void setSpeakerRecovery(std::function<void()> recovery) { recoverSpeaker_ = std::move(recovery); }
+
+    Q_INVOKABLE bool captureStopping() const { return cardCapture_.captureStopping(); }
+
     void overlayCommand(int action) {
         if (!inRoom() || !call_.sharing()) return;
         switch (action) {
             case 1: toggleMicrophone(); break;
             case 2: toggleCamera(); break;
-            case 3: call_.stopSharing(); break;
+            case 3: Q_EMIT stopSharingRequested(); break;
+            case 4: Q_EMIT closeRoomRequested(); break;
         }
     }
 
@@ -231,6 +245,7 @@ public:
         if (!call_.muted()) {
             resetMicrophoneAttempt();
             call_.setMuted(true);
+            speakerRecovery_.start(260);
             return;
         }
         const QMicrophonePermission permission;
@@ -258,15 +273,18 @@ public:
         microphonePending_ = false;
         resetMicrophoneAttempt();
         cameraPending_ = false;
+        speakerRecovery_.stop();
         cardCapture_.clear();
         updateOverlay(false);
     }
 
 Q_SIGNALS:
+    void stopSharingRequested();
+    void closeRoomRequested();
     void microphoneDenied();
     void microphoneFailed(const QString& message);
     void microphoneStartingChanged();
-    void hostDetailChanged(const QVariantMap& card);
+    void hostDetailChanged(const QVariantList& cards, double frame);
     void hostStroke(const QString& points, bool point, qint64 id);
     void screenAvailableChanged();
     void quittingChanged();
@@ -325,10 +343,12 @@ private:
         microphoneWatch_.stop();
         if (!failure) {
             setMicrophoneStarting(false);
+            speakerRecovery_.start(260);
             return;
         }
         resetMicrophoneAttempt();
         call_.setMuted(true);
+        speakerRecovery_.start(260);
         const QString message = failure == ratcast::Errc::Cancelled
             ? tr("系统暂停了录音，请检查麦克风开关或其它正在录音的应用。")
             : tr("麦克风暂时无法采集，请检查权限和音频设备后重试。");
@@ -348,6 +368,8 @@ private:
     bool asked_ = false;
     MobileCardCapture cardCapture_;
     QTimer microphoneWatch_;
+    QTimer speakerRecovery_;
+    std::function<void()> recoverSpeaker_;
     quint64 microphoneAttempt_ = 0;
     bool microphonePending_ = false;
     bool microphoneStarting_ = false;
@@ -431,6 +453,14 @@ int main(int argc, char* argv[]) {
             const std::string&) -> std::unique_ptr<ratcast::AudioSource> {
         return std::make_unique<MobileMicrophone>(
             *audioWorker, std::make_unique<MobileAudioRecord>(format), actions.microphoneReporter());
+    };
+    environment.open_speaker = [audioWorker, &actions, open = std::move(environment.open_speaker)](
+            const std::string& device) -> std::unique_ptr<ratcast::AudioOutput> {
+        auto output = open(device);
+        if (!output) return nullptr;
+        auto speaker = std::make_unique<MobileSpeaker>(std::move(output));
+        actions.setSpeakerRecovery(speaker->recovery(*audioWorker));
+        return speaker;
     };
     environment.open_share = [tap = actions.cardCapture().sourceTap(), open = std::move(environment.open_share)](
             const ratcast::ScreenShareConfig& config, std::stop_token stop) {

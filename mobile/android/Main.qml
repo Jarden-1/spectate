@@ -125,6 +125,11 @@ ApplicationWindow {
             resumeViewer.restart()
     }
 
+    function annotationMemberName(peerId) {
+        const member = call.embeddedMembers().find(entry => entry.id === peerId)
+        return member?.name || ""
+    }
+
     function openGame() {
         if (!actions.openGame())
             message = "请从桌面打开《The Bazaar》，或用最近任务切回游戏。"
@@ -132,6 +137,10 @@ ApplicationWindow {
 
     function beginSharing() {
         if (!inRoom || call.choosing) return
+        if (actions.captureStopping()) {
+            message = "正在结束上次共享，请稍后再试。"
+            return
+        }
         message = ""
         autoGame = true
         actions.prepareHostMedia()
@@ -139,6 +148,14 @@ ApplicationWindow {
         call.shareSize = detailCapture ? "original" : "1080"
         call.shareFrameRate = 30
         call.share(true, false)
+    }
+
+    function stopSharing() {
+        if (!host || !call.sharing || stoppingShare) return
+        autoGame = false
+        stoppingShare = true
+        call.stopSharing()
+        stoppingShare = false
     }
 
     onClosing: (event) => {
@@ -191,7 +208,7 @@ ApplicationWindow {
         hosting: true
         showOthers: true
         frameNow: () => window.call.annotationClock()
-        memberName: () => ""
+        memberName: window.annotationMemberName
         onVisibleMarksChanged: if (window.gameOverlay) window.actions.displayMarks(JSON.stringify(visibleMarks))
     }
 
@@ -216,15 +233,15 @@ ApplicationWindow {
 
     Connections {
         target: window.actions
+        function onStopSharingRequested() { window.stopSharing() }
+        function onCloseRoomRequested() { window.leaveRoom("") }
         function onScreenAvailableChanged() {
             if (window.actions.screenAvailable) window.resumeWatching()
             else window.suspendViewer()
         }
-        function onHostDetailChanged(card) {
-            if (window.host && window.call.sharing && hostMarks.ready) {
-                const cards = card.id ? [card] : []
-                hostMarks.sendCards({frame: window.call.annotationClock(), cards})
-            }
+        function onHostDetailChanged(cards, frame) {
+            if (window.host && window.call.sharing && hostMarks.ready)
+                hostMarks.sendCards({frame: cards.length ? frame : window.call.annotationClock(), cards})
         }
         function onHostStroke(points, point, id) {
             if (hostMarks.ready)
@@ -393,12 +410,6 @@ ApplicationWindow {
                         font.weight: Font.Bold
                         color: "#f0f6f2"
                     }
-                    MobileButton {
-                        visible: window.host
-                        compact: true
-                        text: "关房"
-                        onClicked: window.leaveRoom("")
-                    }
                 }
 
                 Frame {
@@ -423,9 +434,9 @@ ApplicationWindow {
                             wrapMode: Text.Wrap
                             color: "#a8bcb5"
                             text: !window.host ? "输入朋友发来的房间码。"
-                                : window.call.sharing ? "正在共享，电脑端可通过房间码观看。"
+                                : window.call.sharing ? "返回游戏后继续传送画面，电脑可通过房间码观战。"
                                 : window.call.choosing ? "请在安卓系统弹窗中确认共享。"
-                                : "开始共享后，在系统弹窗里选择《The Bazaar》。"
+                                : "开始共享后，如果系统可以选择单个应用，请选择《The Bazaar》。"
                         }
                         TextField {
                             id: codeInput
@@ -496,12 +507,43 @@ ApplicationWindow {
                             visible: window.host && window.call.sharing
                             Layout.fillWidth: true
                             text: "停止共享"
-                            onClicked: {
-                                window.autoGame = false
-                                window.stoppingShare = true
-                                window.call.stopSharing()
-                                window.stoppingShare = false
-                            }
+                            onClicked: window.stopSharing()
+                        }
+                        MobileButton {
+                            visible: window.host
+                            Layout.fillWidth: true
+                            destructive: true
+                            text: "关闭房间"
+                            onClicked: window.leaveRoom("")
+                        }
+                    }
+                }
+
+                Frame {
+                    objectName: "runGameBeforeHosting"
+                    visible: !window.host
+                    Layout.fillWidth: true
+                    padding: 12
+                    background: Rectangle {
+                        color: "#203a34"
+                        border.color: "#569781"
+                        radius: 12
+                    }
+                    ColumnLayout {
+                        anchors.fill: parent
+                        spacing: 8
+                        Label {
+                            Layout.fillWidth: true
+                            text: "先运行《The Bazaar》，进入游戏后再回来创建房间。"
+                            color: "#d5f6e9"
+                            font.pixelSize: 16
+                            font.bold: true
+                            wrapMode: Text.Wrap
+                        }
+                        MobileButton {
+                            text: "打开游戏"
+                            compact: true
+                            onClicked: window.openGame()
                         }
                     }
                 }
@@ -528,9 +570,12 @@ ApplicationWindow {
                 }
 
                 RowLayout {
-                    visible: window.host
+                    objectName: "hostQualityAndDiagnostics"
+                    visible: window.host || window.backgroundReportText.length > 0
                     Layout.fillWidth: true
+                    spacing: 5
                     MobileButton {
+                        visible: window.host
                         compact: true
                         selected: !window.detailCapture
                         enabled: !window.call.sharing && !window.call.choosing
@@ -538,6 +583,7 @@ ApplicationWindow {
                         onClicked: window.detailCapture = false
                     }
                     MobileButton {
+                        visible: window.host
                         compact: true
                         selected: window.detailCapture
                         enabled: !window.call.sharing && !window.call.choosing
@@ -545,9 +591,13 @@ ApplicationWindow {
                         onClicked: window.detailCapture = true
                     }
                     MobileButton {
+                        visible: window.host
                         compact: true
-                        visible: window.call.sharing && window.captureRows.length > 0
-                        text: "复制画面诊断"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        enabled: window.captureRows.length > 0
+                        text: "画面诊断"
+                        Accessible.name: "复制画面诊断"
                         onClicked: {
                             const names = {"Size": "输出尺寸", "Encoder": "编码器", "Frame rate": "发送与采集帧率",
                                 "Bitrate": "码率", "Encode": "编码耗时", "Skipped, keyframes, dropped": "跳帧、关键帧、丢帧"}
@@ -556,16 +606,18 @@ ApplicationWindow {
                             window.message = "已复制画面诊断"
                         }
                     }
-                }
-
-                MobileButton {
-                    compact: true
-                    visible: window.backgroundReportText.length > 0
-                    text: "复制后台诊断"
-                    onClicked: {
-                        window.backgroundReportText = window.actions.backgroundReport()
-                        window.call.copy(window.backgroundReportText)
-                        window.message = "已复制后台诊断"
+                    MobileButton {
+                        compact: true
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        enabled: window.backgroundReportText.length > 0
+                        text: window.host ? "后台诊断" : "复制后台诊断"
+                        Accessible.name: "复制后台诊断"
+                        onClicked: {
+                            window.backgroundReportText = window.actions.backgroundReport()
+                            window.call.copy(window.backgroundReportText)
+                            window.message = "已复制后台诊断"
+                        }
                     }
                 }
 
@@ -618,6 +670,7 @@ ApplicationWindow {
             anchors.fill: parent
             picture: theater.picture
             video: player
+            memberName: window.annotationMemberName
             annotationsUrl: window.annotationsUrl
             token: window.token
         }
@@ -628,7 +681,6 @@ ApplicationWindow {
             margins: theater.margins
             rightEdge: dockSettings.menuRight
             level: dockSettings.menuLevel
-            folded: !window.watchMenuOpen
             symbol: "menu"
             label: window.watchMenuOpen ? "收起房间控件" : "展开房间控件"
             selected: window.watchMenuOpen

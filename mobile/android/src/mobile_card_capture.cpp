@@ -1,8 +1,11 @@
 #include "mobile_card_capture.h"
 
+#include <QDateTime>
 #include <QJniEnvironment>
 #include <QJniObject>
 
+#include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <mutex>
 #include <utility>
@@ -15,7 +18,7 @@ bool inPicture(const QRectF& rect) {
            rect.width() > 0 && rect.height() > 0;
 }
 
-QImage cropFrom(const ratcast::VideoFrame& frame, const QRectF& region) {
+QImage readPicture(const ratcast::VideoFrame& frame) {
     if (frame.empty()) return {};
     auto downloaded = ratcast::download_frame(frame);
     if (!downloaded) return {};
@@ -24,12 +27,15 @@ QImage cropFrom(const ratcast::VideoFrame& frame, const QRectF& region) {
         : picture.format() == ratcast::PixelFormat::BGRA ? QImage::Format_ARGB32
                                                         : QImage::Format_Invalid;
     if (format == QImage::Format_Invalid) return {};
-    const QImage image(picture.plane(0).data, int(picture.width()), int(picture.height()),
-                       qsizetype(picture.plane(0).stride), format);
+    return QImage(picture.plane(0).data, int(picture.width()), int(picture.height()),
+                  qsizetype(picture.plane(0).stride), format).copy();
+}
+
+QImage cropFrom(const QImage& image, const QRectF& region) {
     const QRectF pixels(region.x() * image.width(), region.y() * image.height(),
                         region.width() * image.width(), region.height() * image.height());
     const auto bounds = pixels.toAlignedRect().intersected(image.rect());
-    if (bounds.width() < 32 || bounds.height() < 24) return {};
+    if (bounds.width() < 18 || bounds.height() < 18) return {};
     return image.copy(bounds).convertToFormat(QImage::Format_RGBA8888);
 }
 
@@ -56,31 +62,34 @@ public:
     class Tap final : public ratcast::VideoSource {
     public:
         Tap(std::unique_ptr<ratcast::VideoSource> source, std::shared_ptr<Frames> frames)
-            : source_(std::move(source)), frames_(std::move(frames)) {}
+            : source_(std::move(source)), frames_(std::move(frames)), owner_(++frames_->nextOwner_) {}
         ~Tap() override { stop(); }
 
         ratcast::Result<void> start(Sink sink, EndHandler ended) override {
-            if (started_) return ratcast::fail(ratcast::Errc::InvalidArgument);
-            frames_->replace(this, {});
-            const auto started = source_->start([this, sink = std::move(sink)](ratcast::VideoFrame frame) {
-                frames_->record(this, frame);
-                sink(std::move(frame));
-            }, std::move(ended));
+            if (started_ || frames_->stopping()) return ratcast::fail(ratcast::Errc::Unavailable);
+            frames_->replace(owner_, std::move(sink), std::move(ended));
+            const auto started = source_->start(
+                [frames = frames_, owner = owner_](ratcast::VideoFrame frame) {
+                    frames->record(owner, std::move(frame));
+                }, [frames = frames_, owner = owner_](ratcast::Result<void> result) {
+                    frames->ended(owner, std::move(result));
+                });
             started_ = bool(started);
-            if (!started) frames_->finished(this);
+            if (!started) frames_->finished(owner_);
             return started;
         }
         void stop() override {
             if (!std::exchange(started_, false)) return;
-            source_->stop();
-            frames_->finished(this);
+            frames_->finished(owner_);
+            frames_->retire(source_);
         }
         void limit_size(uint32_t lines) override { source_->limit_size(lines); }
         void limit_frame_rate(uint32_t rate) override { source_->limit_frame_rate(rate); }
 
     private:
-        std::unique_ptr<ratcast::VideoSource> source_;
-        std::shared_ptr<Frames> frames_;
+        const std::shared_ptr<ratcast::VideoSource> source_;
+        const std::shared_ptr<Frames> frames_;
+        const quint64 owner_;
         bool started_ = false;
     };
 
@@ -89,27 +98,80 @@ public:
         return last_;
     }
 
+    bool stopping() const { return *pendingStops_ != 0; }
+
+    void setHostUiVisible(bool visible) {
+        ratcast::VideoFrame old;
+        std::lock_guard lock(mutex_);
+        hostUiVisible_ = visible;
+        if (visible) std::swap(old, last_);
+    }
+
+    double verifiedFrame(bool refresh) {
+        using namespace std::chrono_literals;
+        std::lock_guard lock(mutex_);
+        if (!sink_ || hostUiVisible_ || last_.empty()) return 0;
+        const auto now = ratcast::SteadyClock::instance().now();
+        if (refresh && now - publishedAt_ > 700ms) {
+            auto picture = last_;
+            picture.set_capture_time(now);
+            sink_(std::move(picture));
+            publishedAt_ = now;
+        }
+        return double(std::chrono::duration_cast<std::chrono::milliseconds>(
+                          publishedAt_.time_since_epoch()).count());
+    }
+
 private:
-    void replace(const Tap* owner, ratcast::VideoFrame frame) {
+    void replace(quint64 owner, ratcast::VideoSource::Sink sink, ratcast::VideoSource::EndHandler ended) {
+        ratcast::VideoFrame old;
         std::lock_guard lock(mutex_);
         owner_ = owner;
-        std::swap(last_, frame);
+        sink_ = std::move(sink);
+        ended_ = std::move(ended);
+        publishedAt_ = {};
+        std::swap(last_, old);
     }
-    void record(const Tap* owner, ratcast::VideoFrame frame) {
+    void record(quint64 owner, ratcast::VideoFrame frame) {
         std::lock_guard lock(mutex_);
-        if (owner_ == owner) std::swap(last_, frame);
+        if (hostUiVisible_ || owner_ != owner || !sink_ || frame.capture_time() <= publishedAt_) return;
+        std::swap(last_, frame);
+        publishedAt_ = last_.capture_time();
+        sink_(last_);
     }
-    void finished(const Tap* owner) {
+    void ended(quint64 owner, ratcast::Result<void> result) {
+        std::lock_guard lock(mutex_);
+        if (owner_ == owner && ended_) ended_(std::move(result));
+    }
+    void finished(quint64 owner) {
         ratcast::VideoFrame old;
         std::lock_guard lock(mutex_);
         if (owner_ != owner) return;
-        owner_ = nullptr;
+        owner_ = 0;
+        sink_ = {};
+        ended_ = {};
         std::swap(old, last_);
+    }
+    void retire(std::shared_ptr<ratcast::VideoSource> source) {
+        // The source callbacks hold a reference to Frames until stop returns.
+        // The application retains Frames longer than any capture.
+        ++*pendingStops_;
+        QThreadPool::globalInstance()->start([source = std::move(source), pending = pendingStops_]() mutable {
+            source->stop();
+            source.reset();
+            --*pending;
+        });
     }
 
     std::mutex mutex_;
-    const Tap* owner_ = nullptr;
+    std::atomic<quint64> nextOwner_ = 0;
+    quint64 owner_ = 0;
+    bool hostUiVisible_ = true;
     ratcast::VideoFrame last_;
+    ratcast::Timestamp publishedAt_;
+    ratcast::VideoSource::Sink sink_;
+    ratcast::VideoSource::EndHandler ended_;
+    std::shared_ptr<std::atomic_int> pendingStops_ = std::make_shared<std::atomic_int>(0);
 };
 
 MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_(std::make_shared<Frames>()) {
@@ -118,9 +180,10 @@ MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_
     connect(&validation_, &QTimer::timeout, this, &MobileCardCapture::check);
     deadline_.setSingleShot(true);
     connect(&deadline_, &QTimer::timeout, this, [this] {
-        const bool pending = busy_;
-        clear();
-        if (pending) Q_EMIT status(tr("识别超时，请重新框选说明。"));
+        ++request_;
+        busy_ = false;
+        draft_ = {};
+        Q_EMIT status(tr("识别超时，请重新框选说明。"));
     });
 }
 
@@ -132,33 +195,46 @@ std::function<MobileCardCapture::Source(MobileCardCapture::Source)> MobileCardCa
     };
 }
 
+void MobileCardCapture::setHostUiVisible(bool visible) {
+    if (visible) clear();
+    frames_->setHostUiVisible(visible);
+}
+
+bool MobileCardCapture::captureStopping() const { return frames_->stopping(); }
+
 void MobileCardCapture::request(int kind, const QRectF& anchor, const QRectF& crop) {
     if (busy_) {
         Q_EMIT status(tr("正在识别上一条说明。"));
         return;
     }
-    if ((kind != 1 && kind != 2) || !inPicture(anchor) || !inPicture(crop)) return;
-    clear();
+    if (kind < 1 || kind > 3 || !inPicture(anchor) || !inPicture(crop)) return;
     const auto frame = frames_->latest();
     if (frame.empty()) {
         Q_EMIT status(tr("还没收到共享画面，请稍后重试。"));
         return;
     }
+    ++request_;
     busy_ = true;
+    draft_ = {};
+    draft_.target = anchor;
     kind_ = kind;
-    anchor_ = anchor;
-    crop_ = crop;
-    deadline_.start(8000);
-    worker_.start([this, frame, crop, request = request_] {
-        const QImage image = cropFrom(frame, crop);
+    deadline_.start(10000);
+    worker_.start([this, frame, crop, anchor, request = request_] {
+        const QImage picture = readPicture(frame);
+        const QImage image = cropFrom(picture, crop);
         QJniEnvironment env;
         const auto array = image.isNull() ? QJniObject{}
             : QJniObject::fromLocalRef(env->NewByteArray(jsize(image.sizeInBytes())));
-        const auto sample = array.isValid() ? thumbnail(image) : QImage{};
-        QMetaObject::invokeMethod(this, [this, request, sample] {
-            cropFinished(request, sample);
+        const QRectF overlap = anchor.intersected(crop);
+        // An obscured target cannot be kept by its appearance after the original tooltip closes.
+        const bool covered = overlap.width() * overlap.height() > anchor.width() * anchor.height() * .15;
+        const QRectF rect = covered ? crop : anchor;
+        const QImage targetPixels = array.isValid() ? cropFrom(picture, rect) : QImage{};
+        const auto sample = targetPixels.isNull() ? QImage{} : thumbnail(targetPixels);
+        QMetaObject::invokeMethod(this, [this, request, rect, sample, size = picture.size()] {
+            cropFinished(request, rect, sample, size);
         }, Qt::QueuedConnection);
-        if (!array.isValid()) return;
+        if (sample.isNull() || !array.isValid()) return;
         env->SetByteArrayRegion(array.object<jbyteArray>(), 0, jsize(image.sizeInBytes()),
                                 reinterpret_cast<const jbyte*>(image.constBits()));
         QJniObject::callStaticMethod<void>("spectate/mobile/ScreenCardReader", "recognize", "(J[BII)V",
@@ -166,64 +242,84 @@ void MobileCardCapture::request(int kind, const QRectF& anchor, const QRectF& cr
     });
 }
 
-void MobileCardCapture::cropFinished(qint64 request, QImage sample) {
+void MobileCardCapture::cropFinished(qint64 request, QRectF rect, QImage sample, QSize pictureSize) {
     if (request != request_) return;
     if (sample.isNull()) {
-        clear();
-        Q_EMIT status(tr("没能读取说明区域，请放大范围后重试。"));
+        busy_ = false;
+        deadline_.stop();
+        Q_EMIT status(tr("没能读取目标和说明，请放大框选范围后重试。"));
         return;
     }
-    reference_ = std::move(sample);
+    draft_.referenceRect = rect;
+    draft_.reference = std::move(sample);
+    draft_.pictureSize = pictureSize;
 }
 
 void MobileCardCapture::recognized(qint64 request, const QString& name, const QString& details, int health) {
     if (request != request_ || !busy_) return;
     busy_ = false;
-    if (name.isEmpty()) {
-        clear();
-        Q_EMIT status(tr("没认出名称，请把标题和说明一起框进去。"));
+    deadline_.stop();
+    if (name.isEmpty() || (kind_ != 2 && details.trimmed().isEmpty())) {
+        Q_EMIT status(name.isEmpty() ? tr("没认出名称，请把标题和说明一起框进去。")
+                                    : tr("已认出名称，请把效果正文也框进去。"));
         return;
     }
-    card_ = {{QStringLiteral("id"), QStringLiteral("android-detail-%1").arg(request)},
-             {QStringLiteral("kind"), kind_ == 1 ? QStringLiteral("item") : QStringLiteral("monster")},
-             {QStringLiteral("name"), name.left(100)}, {QStringLiteral("details"), details.left(500)},
-             {QStringLiteral("tier"), 0},
-             {QStringLiteral("rect"), QVariantList{anchor_.x(), anchor_.y(), anchor_.width(), anchor_.height()}}};
-    if (kind_ == 2 && health > 0) card_.insert(QStringLiteral("health"), health);
-    deadline_.start(15000);
+    const QString kind = kind_ == 2 ? QStringLiteral("monster")
+        : kind_ == 3 ? QStringLiteral("skill") : QStringLiteral("item");
+    const auto& anchor = draft_.target;
+    draft_.card = {{QStringLiteral("id"), QStringLiteral("android-detail-%1").arg(request)},
+                   {QStringLiteral("kind"), kind}, {QStringLiteral("name"), name.left(100)},
+                   {QStringLiteral("details"), details.left(500)}, {QStringLiteral("tier"), 0},
+                   {QStringLiteral("rect"), QVariantList{anchor.x(), anchor.y(), anchor.width(), anchor.height()}}};
+    if (kind_ == 3) draft_.card.insert(QStringLiteral("skill"), true);
+    if (kind_ == 2 && health > 0) draft_.card.insert(QStringLiteral("health"), health);
+    draft_.until = QDateTime::currentMSecsSinceEpoch() + 60000;
+    std::erase_if(entries_, [target = draft_.target](const Entry& entry) {
+        return entry.target.contains(target.center()) && target.contains(entry.target.center());
+    });
+    if (entries_.size() >= 12) entries_.erase(entries_.begin());
+    entries_.push_back(std::move(draft_));
     validation_.start();
     check();
+    Q_EMIT status(tr("已识别 %1，电脑可在标记处查看。").arg(name));
 }
 
 void MobileCardCapture::check() {
-    if (card_.isEmpty() || checking_) return;
+    if (entries_.empty() || checking_ || busy_) return;
     const auto frame = frames_->latest();
     if (frame.empty()) {
         clear();
         return;
     }
     checking_ = true;
-    worker_.start([this, frame, crop = crop_, request = request_] {
-        auto sample = thumbnail(cropFrom(frame, crop));
-        QMetaObject::invokeMethod(this, [this, request, sample = std::move(sample)] {
-            checkFinished(request, sample);
+    worker_.start([this, frame, entries = entries_, request = request_]() mutable {
+        const auto picture = readPicture(frame);
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        std::erase_if(entries, [&](const Entry& entry) {
+            return now >= entry.until || picture.size() != entry.pictureSize ||
+                   !stillShowing(entry.reference, thumbnail(cropFrom(picture, entry.referenceRect)));
+        });
+        QMetaObject::invokeMethod(this, [this, request, entries = std::move(entries)]() mutable {
+            checkFinished(request, std::move(entries));
         }, Qt::QueuedConnection);
     });
 }
 
-void MobileCardCapture::checkFinished(qint64 request, const QImage& sample) {
-    if (request != request_) return;
+void MobileCardCapture::checkFinished(qint64 request, std::vector<Entry> remaining) {
     checking_ = false;
-    if (!stillShowing(reference_, sample)) {
-        if (!sent_) Q_EMIT status(tr("说明画面已变化，请打开说明后重新框选。"));
-        clear();
+    if (request != request_) return;
+    entries_ = std::move(remaining);
+    if (entries_.empty()) {
+        validation_.stop();
+        if (std::exchange(sent_, false)) Q_EMIT cardsUpdated({}, frames_->verifiedFrame(false));
         return;
     }
-    if (!sent_) {
-        sent_ = true;
-        Q_EMIT status(tr("已分享 %1 的说明").arg(card_.value(QStringLiteral("name")).toString()));
-    }
-    Q_EMIT cardUpdated(card_);
+    QVariantList cards;
+    for (const auto& entry : entries_) cards.append(entry.card);
+    const double frame = frames_->verifiedFrame(true);
+    if (frame <= 0) return;
+    sent_ = true;
+    Q_EMIT cardsUpdated(cards, frame);
 }
 
 void MobileCardCapture::clear() {
@@ -233,7 +329,7 @@ void MobileCardCapture::clear() {
     worker_.clear();
     busy_ = false;
     checking_ = false;
-    reference_ = {};
-    card_.clear();
-    if (std::exchange(sent_, false)) Q_EMIT cardUpdated({});
+    draft_ = {};
+    entries_.clear();
+    if (std::exchange(sent_, false)) Q_EMIT cardsUpdated({}, frames_->verifiedFrame(false));
 }
