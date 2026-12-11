@@ -233,10 +233,7 @@ ApplicationWindow {
         function onMicrophoneStartingChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
         function onMicrophoneFailed(message) {
             window.message = message
-            if (window.watching) {
-                roomActions.close()
-                clearHint.restart()
-            }
+            if (window.watching) roomActions.close()
         }
         function onMicrophoneDenied() {
             window.message = "麦克风权限关闭，可在系统设置中开启。"
@@ -623,10 +620,6 @@ ApplicationWindow {
             video: player
             annotationsUrl: window.annotationsUrl
             token: window.token
-            onEmptyCard: {
-                window.message = "这个位置暂无物品信息"
-                clearHint.restart()
-            }
         }
 
         DockedTool {
@@ -666,7 +659,6 @@ ApplicationWindow {
                 window.call.copy(window.code)
                 close()
                 window.message = "已复制房间码"
-                clearHint.restart()
             }
             onEditNickname: { close(); nicknameDialog.edit(window.call.name) }
             onToggleMic: window.actions.toggleMicrophone()
@@ -761,11 +753,6 @@ ApplicationWindow {
             styleColor: "#13201d"
             text: window.message || window.notice
             visible: text.length > 0
-        }
-        Timer {
-            id: clearHint
-            interval: 1800
-            onTriggered: if (window.message === "这个位置暂无物品信息") window.message = ""
         }
     }
 }

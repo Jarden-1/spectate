@@ -14,15 +14,13 @@ Item {
     property double stroke: 0
     property double strokeFrame: 0
     readonly property bool ready: marks.ready
-    signal emptyCard()
 
     function frameNow() { return video.submittedCaptureMs() }
 
-    function inspectAt(x, y, quiet) {
+    function inspectAt(x, y) {
         if (surface.width <= 0 || surface.height <= 0 || x < 0 || y < 0 ||
                 x > surface.width || y > surface.height) return
         card = marks.cardAt(Qt.point(x / surface.width, y / surface.height), frameNow())
-        if (!card && !quiet) emptyCard()
     }
 
     function appendPoint(x, y) {
@@ -111,7 +109,7 @@ Item {
 
         TapHandler {
             enabled: !tools.drawing
-            onTapped: point => tools.inspectAt(point.position.x, point.position.y, false)
+            onTapped: point => tools.inspectAt(point.position.x, point.position.y)
         }
 
         MouseArea {
@@ -148,7 +146,7 @@ Item {
                     tools.appendPoint(mouse.x, mouse.y)
                     marks.sendMark("point", tools.strokeFrame, tools.points, tools.stroke)
                     tools.points = []
-                    tools.inspectAt(mouse.x, mouse.y, true)
+                    tools.inspectAt(mouse.x, mouse.y)
                 }
                 linger.restart()
             }
