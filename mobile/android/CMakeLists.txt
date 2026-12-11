@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.7 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.8 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -69,6 +69,8 @@ qt_add_executable(spectate_mobile
     src/main.cpp
     src/mobile_audio_record.cpp
     src/mobile_audio_record.h
+    src/mobile_card_capture.cpp
+    src/mobile_card_capture.h
     src/room_session.cpp
     src/room_session.h
 )
@@ -115,6 +117,10 @@ target_link_libraries(spectate_mobile PRIVATE
 ratcast_target_defaults(spectate_mobile)
 
 set(android_package "${CMAKE_CURRENT_BINARY_DIR}/android-package")
+set(qt_android_gradle "${Qt6_DIR}/../../../src/android/templates/build.gradle")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${qt_android_gradle}")
+file(READ "${qt_android_gradle}" SPECTATE_QT_GRADLE_TEMPLATE)
+configure_file(android/build.gradle.in "${android_package}/build.gradle" @ONLY)
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
 configure_file(android/src/spectate/mobile/GameLauncher.java
     "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
@@ -122,6 +128,10 @@ configure_file(android/src/spectate/mobile/ScreenEvents.java
     "${android_package}/src/spectate/mobile/ScreenEvents.java" COPYONLY)
 configure_file(android/src/spectate/mobile/GameOverlay.java
     "${android_package}/src/spectate/mobile/GameOverlay.java" COPYONLY)
+configure_file(android/src/spectate/mobile/CardTextParser.java
+    "${android_package}/src/spectate/mobile/CardTextParser.java" COPYONLY)
+configure_file(android/src/spectate/mobile/ScreenCardReader.java
+    "${android_package}/src/spectate/mobile/ScreenCardReader.java" COPYONLY)
 configure_file(android/src/spectate/mobile/OverlayDockPosition.java
     "${android_package}/src/spectate/mobile/OverlayDockPosition.java" COPYONLY)
 configure_file(android/src/spectate/mobile/MicrophoneRecorder.java
@@ -166,6 +176,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 8
+    QT_ANDROID_VERSION_CODE 9
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

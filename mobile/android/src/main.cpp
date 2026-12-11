@@ -2,6 +2,7 @@
 #include "room_session.h"
 #include "mobile_microphone.h"
 #include "mobile_audio_record.h"
+#include "mobile_card_capture.h"
 #include "call_controller.h"
 #include "ratcast/engine/android.h"
 
@@ -9,6 +10,8 @@
 #include <QEvent>
 #include <QJniEnvironment>
 #include <QJniObject>
+#include <QJsonArray>
+#include <QJsonDocument>
 #include <QThread>
 #include <QTimer>
 #include <QPermissions>
@@ -29,6 +32,12 @@ class MobileActions final : public QObject {
 
 public:
     explicit MobileActions(ratcast::app::CallController& call) : call_(call) {
+        QObject::connect(&cardCapture_, &MobileCardCapture::cardUpdated,
+                         this, &MobileActions::hostDetailChanged);
+        QObject::connect(&cardCapture_, &MobileCardCapture::status, this, &MobileActions::showToast);
+        QObject::connect(&call_, &ratcast::app::CallController::sharingChanged, this, [this] {
+            if (!call_.sharing()) cardCapture_.clear();
+        });
         microphoneWatch_.setSingleShot(true);
         connect(&microphoneWatch_, &QTimer::timeout, this, [this] {
             handleMicrophoneReport(microphoneAttempt_, ratcast::Errc::Unavailable);
@@ -60,6 +69,7 @@ public:
     void setScreenAvailable(bool ready) {
         if (screenAvailable_ == ready) return;
         screenAvailable_ = ready;
+        if (!ready) cardCapture_.clear();
         Q_EMIT screenAvailableChanged();
     }
 
@@ -136,6 +146,26 @@ public:
             case 2: toggleCamera(); break;
             case 3: call_.stopSharing(); break;
         }
+    }
+
+    MobileCardCapture& cardCapture() { return cardCapture_; }
+
+    void overlayDetail(int kind, const QString& geometry) {
+        if (!inRoom() || !call_.sharing() || !screenAvailable_) return;
+        const QJsonArray boxes = QJsonDocument::fromJson(geometry.toUtf8()).array();
+        if (boxes.size() != 2) return;
+        const auto box = [](const QJsonValue& data) {
+            const auto rect = data.toArray();
+            if (rect.size() != 4) return QRectF{};
+            return QRectF(rect.at(0).toDouble(-1), rect.at(1).toDouble(-1),
+                          rect.at(2).toDouble(-1), rect.at(3).toDouble(-1));
+        };
+        cardCapture_.request(kind, box(boxes.at(0)), box(boxes.at(1)));
+    }
+
+    void detailRecognized(qint64 request, const QString& name, const QString& details, int health) {
+        if (inRoom() && call_.sharing() && screenAvailable_)
+            cardCapture_.recognized(request, name, details, health);
     }
 
     void overlayStroke(const QString& points, bool point, qint64 id) {
@@ -228,6 +258,7 @@ public:
         microphonePending_ = false;
         resetMicrophoneAttempt();
         cameraPending_ = false;
+        cardCapture_.clear();
         updateOverlay(false);
     }
 
@@ -235,6 +266,7 @@ Q_SIGNALS:
     void microphoneDenied();
     void microphoneFailed(const QString& message);
     void microphoneStartingChanged();
+    void hostDetailChanged(const QVariantMap& card);
     void hostStroke(const QString& points, bool point, qint64 id);
     void screenAvailableChanged();
     void quittingChanged();
@@ -314,6 +346,7 @@ private:
 
     ratcast::app::CallController& call_;
     bool asked_ = false;
+    MobileCardCapture cardCapture_;
     QTimer microphoneWatch_;
     quint64 microphoneAttempt_ = 0;
     bool microphonePending_ = false;
@@ -340,6 +373,27 @@ extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_stroke(
         const QString value = QJniObject(points).toString();
         QMetaObject::invokeMethod(app, [value, point, id] {
             if (actionsForOverlay) actionsForOverlay->overlayStroke(value, point, id);
+        }, Qt::QueuedConnection);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_detail(
+        JNIEnv*, jclass, jint kind, jstring geometry) {
+    if (auto* app = QCoreApplication::instance()) {
+        const QString boxes = QJniObject(geometry).toString();
+        QMetaObject::invokeMethod(app, [kind, boxes] {
+            if (actionsForOverlay) actionsForOverlay->overlayDetail(kind, boxes);
+        }, Qt::QueuedConnection);
+    }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_ScreenCardReader_finished(
+        JNIEnv*, jclass, jlong request, jstring name, jstring details, jint health) {
+    if (auto* app = QCoreApplication::instance()) {
+        const QString title = QJniObject(name).toString();
+        const QString text = QJniObject(details).toString();
+        QMetaObject::invokeMethod(app, [request, title, text, health] {
+            if (actionsForOverlay) actionsForOverlay->detailRecognized(request, title, text, health);
         }, Qt::QueuedConnection);
     }
 }
@@ -377,6 +431,12 @@ int main(int argc, char* argv[]) {
             const std::string&) -> std::unique_ptr<ratcast::AudioSource> {
         return std::make_unique<MobileMicrophone>(
             *audioWorker, std::make_unique<MobileAudioRecord>(format), actions.microphoneReporter());
+    };
+    environment.open_share = [tap = actions.cardCapture().sourceTap(), open = std::move(environment.open_share)](
+            const ratcast::ScreenShareConfig& config, std::stop_token stop) {
+        auto sources = open(config, stop);
+        if (sources && sources->pictures) sources->pictures = tap(std::move(sources->pictures));
+        return sources;
     };
     call.setEnvironment(std::move(environment));
     call.setProperty("gameCompanion", true);

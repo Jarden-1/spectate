@@ -189,6 +189,7 @@ ApplicationWindow {
 
     SpectateMarks {
         id: hostMarks
+        objectName: "hostMarks"
         roomUrl: window.annotationsUrl
         token: window.token
         receiving: window.host && window.call.sharing
@@ -223,6 +224,12 @@ ApplicationWindow {
         function onScreenAvailableChanged() {
             if (window.actions.screenAvailable) window.resumeWatching()
             else window.suspendViewer()
+        }
+        function onHostDetailChanged(card) {
+            if (window.host && window.call.sharing && hostMarks.ready) {
+                const cards = card.id ? [card] : []
+                hostMarks.sendCards({frame: window.call.annotationClock(), cards})
+            }
         }
         function onHostStroke(points, point, id) {
             if (hostMarks.ready)

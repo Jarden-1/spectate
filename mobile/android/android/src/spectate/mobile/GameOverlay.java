@@ -46,6 +46,7 @@ public final class GameOverlay {
     private static GameOverlay current;
     private static native void command(int action);
     private static native void stroke(String points, boolean point, long id);
+    private static native void detail(int kind, String targetAndPanel);
 
     private final Context windowContext;
     private final WindowManager windows;
@@ -129,17 +130,25 @@ public final class GameOverlay {
         micButton = button("打开麦克风", "麦克风");
         cameraButton = button("打开摄像头", "摄像头");
         Button stop = button("停止共享", "停止共享");
+        Button item = button("识别物品", "识别物品说明");
+        Button monster = button("识别怪物", "识别怪物说明");
         menu.addView(open, new LinearLayout.LayoutParams(dp(46), dp(46)));
         menu.addView(micButton);
         menu.addView(cameraButton);
+        LinearLayout detailOptions = new LinearLayout(windowContext);
+        detailOptions.addView(item, new LinearLayout.LayoutParams(0, dp(48), 1));
+        detailOptions.addView(monster, new LinearLayout.LayoutParams(0, dp(48), 1));
+        menu.addView(detailOptions);
         menu.addView(stop);
         micButton.setVisibility(View.GONE);
         cameraButton.setVisibility(View.GONE);
+        detailOptions.setVisibility(View.GONE);
         stop.setVisibility(View.GONE);
         open.setOnClickListener(v -> {
             expanded = !expanded;
             micButton.setVisibility(expanded && micButton.isEnabled() ? View.VISIBLE : View.GONE);
             cameraButton.setVisibility(expanded ? View.VISIBLE : View.GONE);
+            detailOptions.setVisibility(expanded ? View.VISIBLE : View.GONE);
             stop.setVisibility(expanded ? View.VISIBLE : View.GONE);
             open.setContentDescription(expanded ? "收起房间菜单" : "展开房间菜单");
             styleFloater(open, false, expanded);
@@ -149,30 +158,53 @@ public final class GameOverlay {
         micButton.setOnClickListener(v -> command(1));
         cameraButton.setOnClickListener(v -> command(2));
         stop.setOnClickListener(v -> command(3));
+        item.setOnClickListener(v -> { open.performClick(); beginDetail(1); });
+        monster.setOnClickListener(v -> { open.performClick(); beginDetail(2); });
 
         laser = floater(true, false, "启用激光笔");
         laser.setOnClickListener(v -> {
+            if (ink.detailKind != 0) {
+                ink.finishDetail();
+                return;
+            }
             drawing = !drawing;
             styleFloater(laser, true, drawing);
             laser.setContentDescription(drawing ? "关闭激光笔" : "启用激光笔");
             ink.reset();
-            try {
-                windows.updateViewLayout(ink, inkLayout());
-            } catch (RuntimeException error) {
-                Log.w("SpectateOverlay", "Could not change laser mode", error);
-                close();
-                current = null;
-            }
+            refreshInkWindow();
         });
         SharedPreferences positions = activity.getSharedPreferences("game-overlay-docks", Context.MODE_PRIVATE);
         menuDock = new Dock(menu, open, positions, "menu", false, .12f);
         laserDock = new Dock(laser, laser, positions, "laser", true, .50f);
         ink.addOnLayoutChangeListener((view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                if (ink.detailKind != 0) ink.post(ink::finishDetail);
                 menu.post(this::placeMenu);
                 laser.post(laserDock::place);
             }
         });
+    }
+
+    private void beginDetail(int kind) {
+        ink.reset();
+        drawing = false;
+        styleFloater(laser, true, true);
+        laser.setContentDescription("取消识别");
+        ink.detailKind = kind;
+        ink.postDelayed(ink.detailTimeout, 18000);
+        refreshInkWindow();
+        Toast.makeText(windowContext, "先点标记的位置，再框选标题和说明", Toast.LENGTH_LONG).show();
+    }
+
+    private void refreshInkWindow() {
+        if (!ink.isAttachedToWindow()) return;
+        try {
+            windows.updateViewLayout(ink, inkLayout());
+        } catch (RuntimeException error) {
+            Log.w("SpectateOverlay", "Could not change overlay touch mode", error);
+            close();
+            current = null;
+        }
     }
 
     private void placeMenu() { menuDock.place(); }
@@ -327,7 +359,7 @@ public final class GameOverlay {
     }
 
     private WindowManager.LayoutParams inkLayout() {
-        WindowManager.LayoutParams params = layout(-1, -1, !drawing);
+        WindowManager.LayoutParams params = layout(-1, -1, !drawing && ink.detailKind == 0);
         params.flags |= WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN;
         if (Build.VERSION.SDK_INT >= 30) {
             params.setFitInsetsTypes(0);
@@ -433,6 +465,10 @@ public final class GameOverlay {
         private long id;
         private long sent;
         private final Runnable sendTail = () -> send(false);
+        private final Runnable detailTimeout = this::finishDetail;
+        private int detailKind;
+        private RectF detailTarget;
+        private RectF detailDrag;
 
         Ink(Context context) {
             super(context);
@@ -464,6 +500,10 @@ public final class GameOverlay {
 
         void reset() {
             removeCallbacks(sendTail);
+            removeCallbacks(detailTimeout);
+            detailKind = 0;
+            detailTarget = null;
+            detailDrag = null;
             pending.clear();
             local.clear();
             invalidate();
@@ -487,8 +527,80 @@ public final class GameOverlay {
             sent = SystemClock.uptimeMillis();
         }
 
+        void finishDetail() {
+            reset();
+            styleFloater(laser, true, false);
+            laser.setContentDescription("启用激光笔");
+            refreshInkWindow();
+        }
+
+        private RectF selection(float x, float y) {
+            return new RectF(Math.min(startX, x), Math.min(startY, y),
+                    Math.max(startX, x), Math.max(startY, y));
+        }
+
+        private JSONArray normalizedBox(RectF rect, RectF screen) throws org.json.JSONException {
+            return new JSONArray().put((double) (rect.left - screen.left) / screen.width())
+                    .put((double) (rect.top - screen.top) / screen.height())
+                    .put((double) rect.width() / screen.width())
+                    .put((double) rect.height() / screen.height());
+        }
+
+        private boolean selectDetail(MotionEvent event) {
+            float x = event.getX(), y = event.getY();
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    startX = x;
+                    startY = y;
+                    detailDrag = null;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    detailDrag = selection(x, y);
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    RectF bounds = picture();
+                    if (detailTarget == null) {
+                        RectF target = selection(x, y);
+                        if (target.width() < dp(12) || target.height() < dp(12))
+                            target.set(x - dp(23), y - dp(23), x + dp(23), y + dp(23));
+                        if (target.intersect(bounds)) {
+                            detailTarget = target;
+                            Toast.makeText(windowContext, "拖动框住说明里的标题和文字", Toast.LENGTH_SHORT).show();
+                        }
+                    } else {
+                        RectF panel = selection(x, y);
+                        if (panel.intersect(bounds) && panel.width() >= dp(32) && panel.height() >= dp(24)) {
+                            try {
+                                JSONArray boxes = new JSONArray().put(normalizedBox(detailTarget, bounds))
+                                        .put(normalizedBox(panel, bounds));
+                                int kind = detailKind;
+                                finishDetail();
+                                detail(kind, boxes.toString());
+                                return true;
+                            } catch (org.json.JSONException invalid) {
+                                finishDetail();
+                                return true;
+                            }
+                        }
+                        Toast.makeText(windowContext, "请拖出一个包含标题和说明的区域", Toast.LENGTH_SHORT).show();
+                    }
+                    detailDrag = null;
+                    invalidate();
+                    return true;
+                case MotionEvent.ACTION_CANCEL:
+                    detailDrag = null;
+                    invalidate();
+                    return true;
+                default:
+                    return true;
+            }
+        }
+
         @Override public boolean onTouchEvent(MotionEvent event) {
-            if (!drawing || getWidth() == 0 || getHeight() == 0) return false;
+            if (getWidth() == 0 || getHeight() == 0) return false;
+            if (detailKind != 0) return selectDetail(event);
+            if (!drawing) return false;
             switch (event.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     reset();
@@ -527,6 +639,13 @@ public final class GameOverlay {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            if (detailKind != 0) {
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setColor(0xff9ce4cf);
+                if (detailTarget != null) canvas.drawRect(detailTarget, paint);
+                if (detailDrag != null) canvas.drawRect(detailDrag, paint);
+                paint.setStyle(Paint.Style.FILL);
+            }
             for (int i = 0; i < marks.length(); ++i) {
                 JSONObject mark = marks.optJSONObject(i);
                 if (mark == null || mark.optBoolean("local")) continue;
