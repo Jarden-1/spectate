@@ -29,10 +29,18 @@ ApplicationWindow {
     property bool full: false
     property bool autoGame: false
     property bool requestedPermissions: false
-    property bool showCameras: true
+    property bool showCameras: false
+    property bool watchMenuOpen: false
+    property bool fillScreen: true
+    property bool detailCapture: false
     property string message: ""
     readonly property bool watching: code.length > 0 && !host
     readonly property bool inRoom: bound && call.state === CallController.InRoom
+    readonly property var captureRows: {
+        const section = (call.stats || []).find(entry =>
+            entry.rows.some(row => row.label === "Size") && entry.rows.some(row => row.label === "Encode"))
+        return section?.rows || []
+    }
     readonly property string notice: {
         if (!code || !call.notice) return ""
         if (call.notice.startsWith("The screen cannot be shared"))
@@ -72,6 +80,8 @@ ApplicationWindow {
         host = false
         connecting = false
         requestedPermissions = false
+        watchMenuOpen = false
+        showCameras = false
         watchTools.drawing = false
         setFull(false)
         if (active) {
@@ -93,6 +103,7 @@ ApplicationWindow {
         if (!inRoom || call.choosing) return
         message = ""
         autoGame = true
+        actions.setCaptureQuality(detailCapture)
         call.shareSize = "720"
         call.shareFrameRate = 30
         call.share(true, false)
@@ -117,6 +128,10 @@ ApplicationWindow {
         property: "preview"
         value: ownCameraView
     }
+    Binding on topPadding { when: window.watching; value: 0 }
+    Binding on bottomPadding { when: window.watching; value: 0 }
+    Binding on leftPadding { when: window.watching; value: 0 }
+    Binding on rightPadding { when: window.watching; value: 0 }
 
     Connections {
         target: Qt.application
@@ -392,6 +407,37 @@ ApplicationWindow {
                     }
                 }
 
+                RowLayout {
+                    visible: window.host
+                    Layout.fillWidth: true
+                    MobileButton {
+                        compact: true
+                        selected: !window.detailCapture
+                        enabled: !window.call.sharing && !window.call.choosing
+                        text: "流畅"
+                        onClicked: window.detailCapture = false
+                    }
+                    MobileButton {
+                        compact: true
+                        selected: window.detailCapture
+                        enabled: !window.call.sharing && !window.call.choosing
+                        text: "清晰"
+                        onClicked: window.detailCapture = true
+                    }
+                    MobileButton {
+                        compact: true
+                        visible: window.call.sharing && window.captureRows.length > 0
+                        text: "复制画面诊断"
+                        onClicked: {
+                            const names = {"Size": "输出尺寸", "Encoder": "编码器", "Frame rate": "发送与采集帧率",
+                                "Bitrate": "码率", "Encode": "编码耗时", "Skipped, keyframes, dropped": "跳帧、关键帧、丢帧"}
+                            window.call.copy(window.captureRows.filter(row => names[row.label])
+                                .map(row => names[row.label] + "  " + row.value).join("\n"))
+                            window.message = "已复制画面诊断"
+                        }
+                    }
+                }
+
                 Label {
                     visible: text.length > 0
                     Layout.fillWidth: true
@@ -407,15 +453,22 @@ ApplicationWindow {
         id: theater
         visible: window.watching
         anchors.fill: parent
+        clip: true
+        readonly property var margins: SafeArea.margins
+        readonly property bool covering: window.full && window.fillScreen
         readonly property real pictureScale: player.pictureSize.width > 0 && player.pictureSize.height > 0
-            ? Math.min(width / player.pictureSize.width, height / player.pictureSize.height) : 0
-        readonly property real pictureWidth: player.pictureSize.width * pictureScale
-        readonly property real pictureHeight: player.pictureSize.height * pictureScale
+            ? (covering ? Math.max(width / player.pictureSize.width, height / player.pictureSize.height)
+                        : Math.min(width / player.pictureSize.width, height / player.pictureSize.height)) : 0
+        readonly property rect picture: Qt.rect(player.x, player.y,
+                                                 pictureScale > 0 ? player.width : 0,
+                                                 pictureScale > 0 ? player.height : 0)
 
         VideoView {
             id: player
             objectName: "watchVideo"
-            anchors.fill: parent
+            anchors.centerIn: parent
+            width: theater.pictureScale > 0 ? player.pictureSize.width * theater.pictureScale : theater.width
+            height: theater.pictureScale > 0 ? player.pictureSize.height * theater.pictureScale : theater.height
         }
         Label {
             anchors.centerIn: parent
@@ -426,9 +479,7 @@ ApplicationWindow {
         WatchTools {
             id: watchTools
             anchors.fill: parent
-            picture: Qt.rect((theater.width - theater.pictureWidth) / 2,
-                             (theater.height - theater.pictureHeight) / 2,
-                             theater.pictureWidth, theater.pictureHeight)
+            picture: theater.picture
             video: player
             annotationsUrl: window.annotationsUrl
             token: window.token
@@ -438,43 +489,95 @@ ApplicationWindow {
             }
         }
 
-        Rectangle {
-            id: watchBar
-            objectName: "watchBar"
+        WatchIcon {
+            id: menuButton
+            objectName: "watchMenuButton"
             anchors.top: parent.top
             anchors.left: parent.left
-            anchors.right: parent.right
-            height: 46
-            color: "#df11221f"
-            RowLayout {
+            anchors.topMargin: theater.margins.top + 8
+            anchors.leftMargin: theater.margins.left + 8
+            symbol: "menu"
+            text: window.watchMenuOpen ? "收起房间控件" : "展开房间控件"
+            selected: window.watchMenuOpen
+            onClicked: window.watchMenuOpen = !window.watchMenuOpen
+        }
+
+        Frame {
+            id: watchBar
+            objectName: "watchBar"
+            visible: window.watchMenuOpen
+            anchors.top: menuButton.bottom
+            anchors.left: menuButton.left
+            anchors.topMargin: 6
+            padding: 8
+            background: Rectangle { color: "#ee172723"; radius: 13; border.color: "#6682948d" }
+            ColumnLayout {
                 anchors.fill: parent
-                anchors.leftMargin: 10
-                anchors.rightMargin: 10
                 spacing: 6
-                MobileButton {
-                    compact: true
-                    text: "退出"
-                    onClicked: window.leaveRoom("")
-                }
-                Label {
+                RowLayout {
                     Layout.fillWidth: true
-                    text: window.code
-                    color: "#dcece5"
-                    font.pixelSize: 14
-                    font.letterSpacing: 1
+                    Label {
+                        Layout.fillWidth: true
+                        text: window.code
+                        color: "#dcece5"
+                        font.pixelSize: 14
+                        font.letterSpacing: 1
+                    }
+                    MobileButton {
+                        compact: true
+                        text: "复制"
+                        onClicked: window.call.copy(window.code)
+                    }
                 }
-                MobileButton {
-                    compact: true
-                    text: window.full ? "竖屏" : "全屏"
-                    onClicked: window.setFull(!window.full)
+                RowLayout {
+                    spacing: 4
+                    WatchIcon {
+                        visible: window.actions.audioAvailable
+                        symbol: window.call.muted ? "mic-off" : "mic"
+                        text: window.call.muted ? "开麦" : "关麦"
+                        selected: !window.call.muted
+                        onClicked: window.actions.toggleMicrophone()
+                    }
+                    WatchIcon {
+                        symbol: window.call.camera ? "camera" : "camera-off"
+                        text: window.call.camera ? "关闭摄像头" : "打开摄像头"
+                        selected: window.call.camera
+                        onClicked: window.call.camera = !window.call.camera
+                    }
+                    WatchIcon {
+                        visible: window.call.cameras > 0 || window.call.camera
+                        symbol: "people"
+                        text: window.showCameras ? "隐藏成员视频" : "显示成员视频"
+                        selected: window.showCameras
+                        onClicked: window.showCameras = !window.showCameras
+                    }
+                    WatchIcon {
+                        symbol: "fit"
+                        text: window.fillScreen ? "完整画面" : "铺满画面"
+                        selected: !window.fillScreen
+                        onClicked: window.fillScreen = !window.fillScreen
+                    }
+                }
+                RowLayout {
+                    MobileButton {
+                        compact: true
+                        text: "退出"
+                        onClicked: window.leaveRoom("")
+                    }
+                    MobileButton {
+                        compact: true
+                        text: window.full ? "竖屏" : "全屏"
+                        onClicked: window.setFull(!window.full)
+                    }
                 }
             }
         }
 
         Row {
-            anchors.top: watchBar.bottom
+            anchors.top: parent.top
             anchors.right: parent.right
-            anchors.margins: 8
+            anchors.topMargin: theater.margins.top + 8
+            anchors.rightMargin: theater.margins.right + 8
             spacing: 6
             visible: window.showCameras
             Rectangle {
@@ -515,98 +618,33 @@ ApplicationWindow {
             }
         }
 
-        Frame {
+        MobileCard {
             id: detail
-            visible: watchTools.card !== null
-            anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: toolsBar.top
-            anchors.bottomMargin: 10
-            width: Math.min(parent.width - 26, 480)
-            padding: 12
-            background: Rectangle {
-                color: "#ef182925"
-                border.color: "#57786d"
-                radius: 12
-            }
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 6
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        Layout.fillWidth: true
-                        text: watchTools.card?.name || ""
-                        font.bold: true
-                        color: "#e9f8f0"
-                        wrapMode: Text.Wrap
-                        textFormat: Text.PlainText
-                    }
-                    MobileButton {
-                        compact: true
-                        text: "关闭"
-                        onClicked: watchTools.card = null
-                    }
-                }
-                ScrollView {
-                    id: detailScroll
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(detailText.implicitHeight, theater.height * .27)
-                    contentWidth: availableWidth
-                    Label {
-                        id: detailText
-                        width: detailScroll.availableWidth
-                        wrapMode: Text.Wrap
-                        color: "#d1e0d7"
-                        textFormat: Text.PlainText
-                        text: {
-                            const card = watchTools.card
-                            if (!card) return ""
-                            const header = [card.cooldown ? "冷却 " + card.cooldown + " 秒" : "",
-                                            card.details || ""].filter(Boolean)
-                            const lineup = (card.lineup || []).map(item => item.name
-                                           + (item.details ? "  " + item.details : ""))
-                            return header.concat(lineup).join("\n")
-                        }
-                    }
-                }
-            }
+            parent: theater
+            card: watchTools.card
+            onDismissed: watchTools.card = null
         }
 
-        Row {
-            id: toolsBar
+        WatchIcon {
+            id: laserButton
+            objectName: "laserButton"
+            anchors.right: parent.right
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: 8
-            anchors.horizontalCenter: parent.horizontalCenter
-            spacing: 6
-            MobileButton {
-                compact: true
-                text: "激光笔"
-                selected: watchTools.drawing
-                enabled: watchTools.ready
-                onClicked: watchTools.drawing = !watchTools.drawing
-            }
-            MobileButton {
-                compact: true
-                visible: window.actions.audioAvailable
-                text: window.call.muted ? "开麦" : "关麦"
-                onClicked: window.actions.toggleMicrophone()
-            }
-            MobileButton {
-                compact: true
-                text: window.call.camera ? "关摄像头" : "开摄像头"
-                onClicked: window.call.camera = !window.call.camera
-            }
-            MobileButton {
-                compact: true
-                visible: window.call.cameras > 0 || window.call.camera
-                text: window.showCameras ? "隐藏成员" : "显示成员"
-                onClicked: window.showCameras = !window.showCameras
+            anchors.rightMargin: theater.margins.right + 8
+            anchors.bottomMargin: theater.margins.bottom + 8
+            symbol: "laser"
+            text: watchTools.drawing ? "关闭激光笔" : "开启激光笔"
+            selected: watchTools.drawing
+            enabled: watchTools.ready
+            onClicked: {
+                window.watchMenuOpen = false
+                watchTools.drawing = !watchTools.drawing
             }
         }
 
         Label {
             anchors.horizontalCenter: parent.horizontalCenter
-            anchors.bottom: detail.visible ? detail.top : toolsBar.top
+            anchors.bottom: laserButton.top
             anchors.bottomMargin: 6
             width: Math.min(420, parent.width - 24)
             horizontalAlignment: Text.AlignHCenter

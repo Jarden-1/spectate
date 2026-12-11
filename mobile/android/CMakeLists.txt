@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.1 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.2 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -75,7 +75,8 @@ qt_add_qml_module(spectate_mobile
     URI Spectate.Mobile
     VERSION 1.0
     QML_FILES Main.qml MobileButton.qml WatchTools.qml SpectateMarks.qml
-              SpectateRoomRequest.qml SpectateLaserTrace.qml
+              SpectateRoomRequest.qml SpectateLaserTrace.qml SpectateCardNote.qml
+              MobileCard.qml WatchIcon.qml
     DEPENDENCIES Ratcast.Call Ratcast.Video
 )
 qt_add_resources(spectate_mobile spectate_logo PREFIX /spectate
@@ -94,7 +95,12 @@ configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
 get_target_property(java_dir ratcast_engine RATCAST_ANDROID_JAVA_DIR)
 get_target_property(java_files ratcast_engine RATCAST_ANDROID_JAVA)
 foreach(java_file IN LISTS java_files)
-    configure_file("${java_dir}/${java_file}" "${android_package}/src/${java_file}" COPYONLY)
+    if(java_file STREQUAL "ratcast/engine/ScreenShare.java")
+        configure_file(android/src/spectate/mobile/ScreenShare.java
+            "${android_package}/src/${java_file}" COPYONLY)
+    else()
+        configure_file("${java_dir}/${java_file}" "${android_package}/src/${java_file}" COPYONLY)
+    endif()
 endforeach()
 
 set(runtime_libs)
@@ -121,6 +127,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 2
+    QT_ANDROID_VERSION_CODE 3
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

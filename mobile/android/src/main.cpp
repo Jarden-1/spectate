@@ -32,8 +32,16 @@ public:
 
     Q_INVOKABLE void setWide(bool wide) {
         auto activity = QNativeInterface::QAndroidApplication::context();
-        if (activity.isValid())
+        if (activity.isValid()) {
             activity.callMethod<void>("setRequestedOrientation", jint(wide ? 6 : -1));
+            QJniObject::callStaticMethod<void>("spectate/mobile/GameLauncher", "setWatching",
+                "(Landroid/content/Context;Z)V", activity.object(), jboolean(wide));
+        }
+    }
+
+    Q_INVOKABLE void setCaptureQuality(bool detail) {
+        QJniObject::callStaticMethod<void>("ratcast/engine/ScreenShare", "setQuality", "(Z)V",
+                                          jboolean(detail));
     }
 
     Q_INVOKABLE void requestRoomPermissions() {
