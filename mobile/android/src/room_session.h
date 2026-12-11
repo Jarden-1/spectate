@@ -1,0 +1,31 @@
+#pragma once
+
+#include <QObject>
+#include <QStringList>
+#include <QThread>
+#include <QUrl>
+
+class RoomWorker;
+
+class RoomSession final : public QObject {
+    Q_OBJECT
+
+public:
+    explicit RoomSession(QUrl service);
+    ~RoomSession() override;
+
+    Q_INVOKABLE void open(const QString& code);
+    Q_INVOKABLE void bindPeer(const QString& peer);
+    Q_INVOKABLE void close();
+
+Q_SIGNALS:
+    void roomOpened(const QString& code, const QString& link, bool host);
+    void requestFailed(const QString& message);
+    void peersChanged(const QStringList& peers);
+    void membershipLost(const QString& message);
+    void closed();
+
+private:
+    QThread thread_;
+    RoomWorker* worker_;
+};

@@ -1,0 +1,3 @@
+#pragma once
+
+#define SPECTATE_ANDROID_ROOM_API "@SPECTATE_ANDROID_ROOM_API@"

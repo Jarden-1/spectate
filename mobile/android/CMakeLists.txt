@@ -1,0 +1,99 @@
+cmake_minimum_required(VERSION 3.22)
+project(spectate_android VERSION 0.1.0 LANGUAGES C CXX)
+
+if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(RATCAST_ROOT "${CMAKE_CURRENT_LIST_DIR}/../..")
+list(APPEND CMAKE_MODULE_PATH "${RATCAST_ROOT}/cmake")
+include(RatcastCompiler)
+
+# Configure the transport and engines in their own binary directory.
+set(RATCAST_BUILD_APP OFF)
+set(RATCAST_BUILD_TESTS OFF)
+set(RATCAST_BUILD_TOOLS OFF)
+set(RATCAST_BUILD_BENCH OFF)
+set(RATCAST_WITH_FFMPEG OFF CACHE STRING "Enable software video fallback in the Android app")
+set(RATCAST_WITH_OPUS OFF CACHE STRING "Enable Android room audio")
+add_subdirectory("${RATCAST_ROOT}" ratcast EXCLUDE_FROM_ALL)
+
+# The Android engine already decodes through MediaCodec. Provide the native
+# encoder behind the same interface when the optional FFmpeg backend is off.
+if(NOT TARGET PkgConfig::RATCAST_FFMPEG)
+    get_target_property(engine_sources ratcast_engine SOURCES)
+    list(FILTER engine_sources EXCLUDE REGEX "(^|/)ffmpeg_unavailable\\.cpp$")
+    set_property(TARGET ratcast_engine PROPERTY SOURCES "${engine_sources}")
+    target_sources(ratcast_engine PRIVATE
+        "${RATCAST_ROOT}/engine/src/android/mediacodec_encoder.cpp"
+        "${CMAKE_CURRENT_SOURCE_DIR}/src/hardware_video_backend.cpp"
+    )
+endif()
+
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
+find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 ShaderTools GuiPrivate Network)
+qt_standard_project_setup(REQUIRES 6.10)
+add_compile_definitions(QT_NO_KEYWORDS)
+add_subdirectory("${RATCAST_ROOT}/app/video" ratcast-video)
+add_subdirectory("${RATCAST_ROOT}/app/call" ratcast-call)
+
+set(SPECTATE_ANDROID_ROOM_API "https://api.zhanghaoyang.cn/spectate" CACHE STRING
+    "Room service base URL used by this APK")
+configure_file(src/build_config.h.in generated/build_config.h @ONLY)
+
+qt_add_executable(spectate_mobile
+    src/main.cpp
+    src/room_session.cpp
+    src/room_session.h
+)
+target_include_directories(spectate_mobile PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+qt_add_qml_module(spectate_mobile
+    URI Spectate.Mobile
+    VERSION 1.0
+    QML_FILES Main.qml
+    DEPENDENCIES Ratcast.Call Ratcast.Video
+)
+target_link_libraries(spectate_mobile PRIVATE
+    Qt6::Quick Qt6::QuickControls2 Qt6::Network ratcast_callplugin ratcast_videoplugin)
+ratcast_target_defaults(spectate_mobile)
+
+set(android_package "${CMAKE_CURRENT_BINARY_DIR}/android-package")
+configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
+configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
+    "${android_package}/res/drawable/spectate.png" COPYONLY)
+get_target_property(java_dir ratcast_engine RATCAST_ANDROID_JAVA_DIR)
+get_target_property(java_files ratcast_engine RATCAST_ANDROID_JAVA)
+foreach(java_file IN LISTS java_files)
+    configure_file("${java_dir}/${java_file}" "${android_package}/src/${java_file}" COPYONLY)
+endforeach()
+
+set(runtime_libs)
+if(TARGET PkgConfig::RATCAST_FFMPEG)
+    get_target_property(ffmpeg_libs PkgConfig::RATCAST_FFMPEG INTERFACE_LINK_LIBRARIES)
+    list(FILTER ffmpeg_libs INCLUDE REGEX "\\.so$")
+    list(APPEND runtime_libs ${ffmpeg_libs})
+endif()
+set(SPECTATE_ANDROID_OPENSSL_DIR "" CACHE PATH "Directory with arm64 libssl_3.so and libcrypto_3.so")
+if(SPECTATE_ANDROID_ROOM_API MATCHES "^https://")
+    foreach(ssl_lib libcrypto_3.so libssl_3.so)
+        if(NOT EXISTS "${SPECTATE_ANDROID_OPENSSL_DIR}/${ssl_lib}")
+            message(FATAL_ERROR "Set SPECTATE_ANDROID_OPENSSL_DIR to the Android arm64 Qt OpenSSL libraries.")
+        endif()
+        list(APPEND runtime_libs "${SPECTATE_ANDROID_OPENSSL_DIR}/${ssl_lib}")
+    endforeach()
+endif()
+
+set_target_properties(spectate_mobile PROPERTIES
+    QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package}"
+    QT_ANDROID_PACKAGE_NAME "cn.zhanghaoyang.spectate.mobile"
+    QT_ANDROID_APP_NAME "Bazaar Spectate"
+    QT_ANDROID_APP_ICON "@drawable/spectate"
+    QT_ANDROID_MIN_SDK_VERSION 29
+    QT_ANDROID_TARGET_SDK_VERSION 36
+    QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
+    QT_ANDROID_VERSION_CODE 1
+    QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
+)
