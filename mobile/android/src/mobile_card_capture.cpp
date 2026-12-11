@@ -1,6 +1,9 @@
 #include "mobile_card_capture.h"
+#include "mobile_card_recognizer.h"
+#include "mobile_capture_image.h"
 
 #include <QDateTime>
+#include <QFile>
 #include <QJniEnvironment>
 #include <QJniObject>
 
@@ -11,24 +14,17 @@
 #include <utility>
 
 namespace {
+const auto previewIndex = QStringLiteral(":/spectate/card-index/card-index.json");
+
+double milliseconds(ratcast::Timestamp stamp) {
+    return double(std::chrono::duration_cast<std::chrono::milliseconds>(stamp.time_since_epoch()).count());
+}
+
 bool inPicture(const QRectF& rect) {
     return std::isfinite(rect.x()) && std::isfinite(rect.y()) &&
            std::isfinite(rect.width()) && std::isfinite(rect.height()) &&
            rect.x() >= 0 && rect.y() >= 0 && rect.right() <= 1.001 && rect.bottom() <= 1.001 &&
            rect.width() > 0 && rect.height() > 0;
-}
-
-QImage readPicture(const ratcast::VideoFrame& frame) {
-    if (frame.empty()) return {};
-    auto downloaded = ratcast::download_frame(frame);
-    if (!downloaded) return {};
-    const auto& picture = *downloaded;
-    const auto format = picture.format() == ratcast::PixelFormat::RGBA ? QImage::Format_RGBA8888
-        : picture.format() == ratcast::PixelFormat::BGRA ? QImage::Format_ARGB32
-                                                        : QImage::Format_Invalid;
-    if (format == QImage::Format_Invalid) return {};
-    return QImage(picture.plane(0).data, int(picture.width()), int(picture.height()),
-                  qsizetype(picture.plane(0).stride), format).copy();
 }
 
 QImage cropFrom(const QImage& image, const QRectF& region) {
@@ -118,8 +114,7 @@ public:
             sink_(std::move(picture));
             publishedAt_ = now;
         }
-        return double(std::chrono::duration_cast<std::chrono::milliseconds>(
-                          publishedAt_.time_since_epoch()).count());
+        return milliseconds(publishedAt_);
     }
 
 private:
@@ -176,6 +171,10 @@ private:
 
 MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_(std::make_shared<Frames>()) {
     worker_.setMaxThreadCount(1);
+    automaticWorker_.setMaxThreadCount(1);
+    automaticWorker_.setThreadPriority(QThread::LowPriority);
+    automaticTimer_.setInterval(220);
+    connect(&automaticTimer_, &QTimer::timeout, this, &MobileCardCapture::scanAutomatically);
     validation_.setInterval(1100);
     connect(&validation_, &QTimer::timeout, this, &MobileCardCapture::check);
     deadline_.setSingleShot(true);
@@ -187,7 +186,10 @@ MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_
     });
 }
 
-MobileCardCapture::~MobileCardCapture() { worker_.waitForDone(); }
+MobileCardCapture::~MobileCardCapture() {
+    automaticWorker_.waitForDone();
+    worker_.waitForDone();
+}
 
 std::function<MobileCardCapture::Source(MobileCardCapture::Source)> MobileCardCapture::sourceTap() const {
     return [frames = frames_](Source source) {
@@ -196,8 +198,76 @@ std::function<MobileCardCapture::Source(MobileCardCapture::Source)> MobileCardCa
 }
 
 void MobileCardCapture::setHostUiVisible(bool visible) {
+    hostUiVisible_ = visible;
     if (visible) clear();
     frames_->setHostUiVisible(visible);
+    if (sharing_) setSharing(true);
+}
+
+void MobileCardCapture::setSharing(bool sharing) {
+    sharing_ = sharing;
+    if (!sharing) clear();
+    if (sharing && !hostUiVisible_ && QFile::exists(previewIndex)) {
+        if (!automaticTimer_.isActive()) automaticTimer_.start();
+    } else {
+        automaticTimer_.stop();
+    }
+}
+
+void MobileCardCapture::scanAutomatically() {
+    if (automaticPending_ || busy_ || !entries_.empty()) return;
+    const auto frame = frames_->latest();
+    if (frame.empty()) return;
+    if (frame.capture_time() == lastScan_) {
+        if (automaticDirty_)
+            publishAutomatic(automaticFrame_);
+        else if (!automaticCards_.isEmpty() && lastAutomaticPost_.elapsed() >= 1050)
+            publishAutomatic(frames_->verifiedFrame(true));
+        return;
+    }
+    lastScan_ = frame.capture_time();
+    automaticPending_ = true;
+    automaticWorker_.start([this, frame, generation = automaticGeneration_] {
+        QElapsedTimer duration;
+        duration.start();
+        if (!recognizer_) recognizer_ = std::make_unique<MobileCardRecognizer>(previewIndex);
+        auto cards = recognizer_->available() ? recognizer_->read(mobileCaptureImage(frame, 960)) : QVariantList{};
+        const auto frameTime = milliseconds(frame.capture_time());
+        const auto elapsed = duration.elapsed();
+        QMetaObject::invokeMethod(this, [this, generation, frameTime, cards = std::move(cards), elapsed]() mutable {
+            automaticFinished(generation, frameTime, std::move(cards), elapsed);
+        }, Qt::QueuedConnection);
+    });
+}
+
+void MobileCardCapture::automaticFinished(qint64 generation, double frame, QVariantList cards, qint64 elapsed) {
+    automaticPending_ = false;
+    if (generation != automaticGeneration_ || !sharing_ || hostUiVisible_ || busy_ || !entries_.empty()) return;
+    if (elapsed > 700 && milliseconds(frames_->latest().capture_time()) > frame + 300) return;
+    automaticScanMs_ = elapsed;
+    if (cards != automaticCards_) automaticDirty_ = true;
+    automaticCards_ = std::move(cards);
+    automaticFrame_ = frame;
+    if (!automaticDirty_ && lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < 1050) return;
+    publishAutomatic(frame);
+}
+
+void MobileCardCapture::publishAutomatic(double frame) {
+    if (frame <= 0) return;
+    if (automaticCards_.isEmpty() && !automaticPublished_) {
+        automaticDirty_ = false;
+        return;
+    }
+    if (lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < 200) return;
+    automaticPublished_ = !automaticCards_.isEmpty();
+    automaticDirty_ = false;
+    lastAutomaticPost_.start();
+    Q_EMIT cardsUpdated(automaticCards_, frame);
+}
+
+QString MobileCardCapture::automaticReport() const {
+    if (automaticScanMs_ < 0) return {};
+    return tr("自动查卡　最近 %1 毫秒").arg(automaticScanMs_);
 }
 
 bool MobileCardCapture::captureStopping() const { return frames_->stopping(); }
@@ -220,7 +290,7 @@ void MobileCardCapture::request(int kind, const QRectF& anchor, const QRectF& cr
     kind_ = kind;
     deadline_.start(10000);
     worker_.start([this, frame, crop, anchor, request = request_] {
-        const QImage picture = readPicture(frame);
+        const QImage picture = mobileCaptureImage(frame);
         const QImage image = cropFrom(picture, crop);
         QJniEnvironment env;
         const auto array = image.isNull() ? QJniObject{}
@@ -293,7 +363,7 @@ void MobileCardCapture::check() {
     }
     checking_ = true;
     worker_.start([this, frame, entries = entries_, request = request_]() mutable {
-        const auto picture = readPicture(frame);
+        const auto picture = mobileCaptureImage(frame);
         const auto now = QDateTime::currentMSecsSinceEpoch();
         std::erase_if(entries, [&](const Entry& entry) {
             return now >= entry.until || picture.size() != entry.pictureSize ||
@@ -324,6 +394,7 @@ void MobileCardCapture::checkFinished(qint64 request, std::vector<Entry> remaini
 
 void MobileCardCapture::clear() {
     ++request_;
+    ++automaticGeneration_;
     validation_.stop();
     deadline_.stop();
     worker_.clear();
@@ -331,5 +402,11 @@ void MobileCardCapture::clear() {
     checking_ = false;
     draft_ = {};
     entries_.clear();
-    if (std::exchange(sent_, false)) Q_EMIT cardsUpdated({}, frames_->verifiedFrame(false));
+    lastScan_ = {};
+    automaticCards_.clear();
+    automaticDirty_ = false;
+    lastAutomaticPost_.invalidate();
+    const bool clearAutomatic = std::exchange(automaticPublished_, false);
+    if (std::exchange(sent_, false) || clearAutomatic)
+        Q_EMIT cardsUpdated({}, frames_->verifiedFrame(false));
 }

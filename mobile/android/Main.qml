@@ -242,7 +242,7 @@ ApplicationWindow {
         }
         function onHostDetailChanged(cards, frame) {
             if (window.host && window.call.sharing && hostMarks.ready)
-                hostMarks.sendCards({frame: cards.length ? frame : window.call.annotationClock(), cards})
+                hostMarks.sendCards({frame: frame > 0 ? frame : window.call.annotationClock(), cards})
         }
         function onHostStroke(points, point, id) {
             if (hostMarks.ready)

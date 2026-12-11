@@ -37,7 +37,7 @@ public:
                          this, &MobileActions::hostDetailChanged);
         QObject::connect(&cardCapture_, &MobileCardCapture::status, this, &MobileActions::showToast);
         QObject::connect(&call_, &ratcast::app::CallController::sharingChanged, this, [this] {
-            if (!call_.sharing()) cardCapture_.clear();
+            cardCapture_.setSharing(call_.sharing());
         });
         connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
             cardCapture_.setHostUiVisible(state == Qt::ApplicationActive);
@@ -206,8 +206,11 @@ public:
     Q_INVOKABLE QString backgroundReport() {
         auto context = QNativeInterface::QAndroidApplication::context();
         if (!context.isValid()) return {};
-        return QJniObject::callStaticObjectMethod("ratcast/engine/ProjectionService", "report",
+        const auto projection = QJniObject::callStaticObjectMethod("ratcast/engine/ProjectionService", "report",
             "(Landroid/content/Context;)Ljava/lang/String;", context.object()).toString();
+        const auto automatic = cardCapture_.automaticReport();
+        if (automatic.isEmpty()) return projection;
+        return projection.isEmpty() ? automatic : projection + QLatin1Char('\n') + automatic;
     }
 
     Q_INVOKABLE bool openGame() {

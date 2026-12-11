@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.13 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.14 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -71,6 +71,10 @@ qt_add_executable(spectate_mobile
     src/mobile_audio_record.h
     src/mobile_card_capture.cpp
     src/mobile_card_capture.h
+    src/mobile_card_recognizer.cpp
+    src/mobile_card_recognizer.h
+    src/mobile_capture_image.cpp
+    src/mobile_capture_image.h
     src/room_session.cpp
     src/room_session.h
 )
@@ -87,6 +91,14 @@ qt_add_qml_module(spectate_mobile
 qt_add_resources(spectate_mobile spectate_logo PREFIX /spectate
     BASE "${RATCAST_ROOT}/app/resources"
     FILES "${RATCAST_ROOT}/app/resources/ratcast.png")
+set(SPECTATE_ANDROID_CARD_INDEX "" CACHE FILEPATH "Locally generated card recognition index for preview builds")
+if(SPECTATE_ANDROID_CARD_INDEX)
+    if(NOT EXISTS "${SPECTATE_ANDROID_CARD_INDEX}")
+        message(FATAL_ERROR "Build the local card index with tools/make-card-index.py before packaging.")
+    endif()
+    set_source_files_properties("${SPECTATE_ANDROID_CARD_INDEX}" PROPERTIES QT_RESOURCE_ALIAS card-index.json)
+    qt_add_resources(spectate_mobile mobile_card_index PREFIX /spectate/card-index FILES "${SPECTATE_ANDROID_CARD_INDEX}")
+endif()
 qt_add_resources(spectate_mobile mobile_card_art PREFIX /spectate/card-art
     BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art"
     FILES
@@ -180,6 +192,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 14
+    QT_ANDROID_VERSION_CODE 15
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )
