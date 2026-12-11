@@ -49,7 +49,7 @@
             android:foregroundServiceType="mediaPlayback|camera|microphone"
             android:exported="false" />
         <service android:name="ratcast.engine.ProjectionService"
-            android:foregroundServiceType="mediaProjection"
+            android:foregroundServiceType="mediaProjection|microphone"
             android:stopWithTask="true"
             android:exported="false" />
         <activity android:name="ratcast.engine.ScreenConsent"

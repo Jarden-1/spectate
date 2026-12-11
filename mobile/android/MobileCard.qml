@@ -11,9 +11,7 @@ Popup {
         const urls = {}
         const keys = ["ammo", "burn", "charge", "coins", "cooldown", "crit", "damage",
             "flying", "freeze", "haste", "heal", "health", "multicast", "poison",
-            "rage", "regen", "reload", "shield", "slow", "xp", "clock-face",
-            "hero/default", "hero/vanessa", "hero/dooley", "hero/jules", "hero/karnok",
-            "hero/mak", "hero/pygmalien", "hero/stelle", "hero/thedragons"]
+            "rage", "regen", "reload", "shield", "slow", "xp", "clock-face"]
         for (const key of keys) urls[key] = "qrc:/spectate/card-art/" + key + ".png"
         return urls
     }

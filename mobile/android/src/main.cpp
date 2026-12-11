@@ -1,6 +1,7 @@
 #include "build_config.h"
 #include "room_session.h"
 #include "mobile_microphone.h"
+#include "mobile_audio_record.h"
 #include "call_controller.h"
 #include "ratcast/engine/android.h"
 
@@ -9,6 +10,7 @@
 #include <QJniEnvironment>
 #include <QJniObject>
 #include <QThread>
+#include <QTimer>
 #include <QPermissions>
 #include <QQmlApplicationEngine>
 #include <QQuickStyle>
@@ -22,12 +24,28 @@ class MobileActions final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool audioAvailable READ audioAvailable CONSTANT)
     Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
+    Q_PROPERTY(bool microphoneStarting READ microphoneStarting NOTIFY microphoneStartingChanged)
 
 public:
-    explicit MobileActions(ratcast::app::CallController& call) : call_(call) {}
+    explicit MobileActions(ratcast::app::CallController& call) : call_(call) {
+        microphoneWatch_.setSingleShot(true);
+        connect(&microphoneWatch_, &QTimer::timeout, this, [this] {
+            handleMicrophoneReport(microphoneAttempt_, ratcast::Errc::Unavailable);
+        });
+    }
 
     bool audioAvailable() const { return SPECTATE_ANDROID_AUDIO; }
     bool quitting() const { return quitting_; }
+    bool microphoneStarting() const { return microphoneStarting_; }
+
+    MobileMicrophone::Report microphoneReporter() {
+        const auto attempt = microphoneAttempt_;
+        return [this, attempt](std::optional<ratcast::Errc> failure) {
+            QMetaObject::invokeMethod(this, [this, attempt, failure] {
+                handleMicrophoneReport(attempt, failure);
+            }, Qt::QueuedConnection);
+        };
+    }
 
     Q_INVOKABLE bool overlayAllowed() const {
         const auto context = QNativeInterface::QAndroidApplication::context();
@@ -46,8 +64,9 @@ public:
         const auto activity = QNativeInterface::QAndroidApplication::context();
         if (activity.isValid())
             QJniObject::callStaticMethod<void>("spectate/mobile/GameOverlay", "update",
-                "(Landroid/app/Activity;ZZZZ)V", activity.object(), jboolean(shown),
-                jboolean(call_.muted()), jboolean(call_.camera()), jboolean(audioAvailable()));
+                "(Landroid/app/Activity;ZZZZZ)V", activity.object(), jboolean(shown),
+                jboolean(call_.muted()), jboolean(call_.camera()), jboolean(audioAvailable()),
+                jboolean(microphoneStarting()));
     }
 
     Q_INVOKABLE void displayMarks(const QString& marks) {
@@ -136,9 +155,11 @@ public:
         asked_ = true;
         if (audioAvailable() && qApp->checkPermission(QMicrophonePermission{}) == Qt::PermissionStatus::Undetermined) {
             qApp->requestPermission(QMicrophonePermission{}, this, [this](const QPermission&) {
+                refreshCallService();
                 requestCamera();
             });
         } else {
+            refreshCallService();
             requestCamera();
         }
     }
@@ -146,6 +167,7 @@ public:
     Q_INVOKABLE void toggleMicrophone() {
         if (!audioAvailable() || !inRoom() || microphonePending_) return;
         if (!call_.muted()) {
+            resetMicrophoneAttempt();
             call_.setMuted(true);
             return;
         }
@@ -172,12 +194,15 @@ public:
 
     Q_INVOKABLE void onLeave() {
         microphonePending_ = false;
+        resetMicrophoneAttempt();
         cameraPending_ = false;
         updateOverlay(false);
     }
 
 Q_SIGNALS:
     void microphoneDenied();
+    void microphoneFailed(const QString& message);
+    void microphoneStartingChanged();
     void hostStroke(const QString& points, bool point, qint64 id);
     void quittingChanged();
 
@@ -212,7 +237,38 @@ private:
 
     void unmute() {
         refreshCallService();
+        ++microphoneAttempt_;
+        setMicrophoneStarting(true);
         call_.setMuted(false);
+        microphoneWatch_.start(3500);
+    }
+
+    void resetMicrophoneAttempt() {
+        ++microphoneAttempt_;
+        microphoneWatch_.stop();
+        setMicrophoneStarting(false);
+    }
+
+    void setMicrophoneStarting(bool starting) {
+        if (microphoneStarting_ == starting) return;
+        microphoneStarting_ = starting;
+        Q_EMIT microphoneStartingChanged();
+    }
+
+    void handleMicrophoneReport(quint64 attempt, std::optional<ratcast::Errc> failure) {
+        if (attempt != microphoneAttempt_ || !inRoom() || call_.muted()) return;
+        microphoneWatch_.stop();
+        if (!failure) {
+            setMicrophoneStarting(false);
+            return;
+        }
+        resetMicrophoneAttempt();
+        call_.setMuted(true);
+        const QString message = failure == ratcast::Errc::Cancelled
+            ? tr("系统暂停了录音，请检查麦克风开关或其它正在录音的应用。")
+            : tr("麦克风暂时无法采集，请检查权限和音频设备后重试。");
+        if (QGuiApplication::applicationState() != Qt::ApplicationActive) showToast(message);
+        Q_EMIT microphoneFailed(message);
     }
 
     void requestCamera() {
@@ -225,7 +281,10 @@ private:
 
     ratcast::app::CallController& call_;
     bool asked_ = false;
+    QTimer microphoneWatch_;
+    quint64 microphoneAttempt_ = 0;
     bool microphonePending_ = false;
+    bool microphoneStarting_ = false;
     bool cameraPending_ = false;
     bool quitting_ = false;
 };
@@ -267,14 +326,15 @@ int main(int argc, char* argv[]) {
     QObject::connect(&audioThread, &QThread::finished, audioWorker, &QObject::deleteLater);
     audioThread.start();
     ratcast::app::CallController call;
+    MobileActions actions(call);
     auto environment = ratcast::app::CallController::Environment::system();
     environment.ask_microphone = {};
     environment.ask_camera = {};
     environment.open_system_sound = {}; // Android cannot capture a system echo source in a call.
-    environment.open_microphone = [audioWorker, open = std::move(environment.open_microphone)](
-            const std::string& device) -> std::unique_ptr<ratcast::AudioSource> {
-        auto source = open(device);
-        return source ? std::make_unique<MobileMicrophone>(*audioWorker, std::move(source)) : nullptr;
+    environment.open_microphone = [audioWorker, &actions, format = environment.voice.microphone](
+            const std::string&) -> std::unique_ptr<ratcast::AudioSource> {
+        return std::make_unique<MobileMicrophone>(
+            *audioWorker, std::make_unique<MobileAudioRecord>(format), actions.microphoneReporter());
     };
     call.setEnvironment(std::move(environment));
     call.setProperty("gameCompanion", true);
@@ -288,7 +348,6 @@ int main(int argc, char* argv[]) {
         QSettings().setValue(nicknameKey, name);
         call.setName(name);
     });
-    MobileActions actions(call);
     actionsForOverlay = &actions;
     app.installEventFilter(&actions);
     QQmlApplicationEngine engine;

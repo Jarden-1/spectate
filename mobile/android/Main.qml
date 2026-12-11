@@ -196,6 +196,14 @@ ApplicationWindow {
             if (hostMarks.ready)
                 hostMarks.sendMark(point ? "point" : "trail", window.call.annotationClock(), JSON.parse(points), id)
         }
+        function onMicrophoneStartingChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
+        function onMicrophoneFailed(message) {
+            window.message = message
+            if (window.watching) {
+                roomActions.close()
+                clearHint.restart()
+            }
+        }
         function onMicrophoneDenied() {
             window.message = "麦克风权限关闭，可在系统设置中开启。"
         }
@@ -598,6 +606,7 @@ ApplicationWindow {
             code: window.code
             nickname: window.call.name
             audioAvailable: window.actions.audioAvailable
+            microphoneStarting: window.actions.microphoneStarting
             muted: window.call.muted
             camera: window.call.camera
             camerasAvailable: window.call.cameras > 0 || window.call.camera

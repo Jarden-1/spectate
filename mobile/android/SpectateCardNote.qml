@@ -33,15 +33,7 @@ Item {
     readonly property string clockArt: artSource("clock-" + tier) || artSource("clock-face")
     readonly property var chips: [card?.size].concat(list(card?.types, 6))
         .filter(label => typeof label === "string" && label.length > 0)
-    readonly property string heroes: list(card?.heroes, 4)
-        .filter(label => typeof label === "string" && label.length > 0).join(" / ").slice(0, 70)
-    readonly property var heroKeys: list(card?.heroKeys, 4)
-    readonly property string heroArt: {
-        if (heroKeys.length === 1 && typeof heroKeys[0] === "string")
-            return heroSource(heroKeys[0]) || artSource("hero/default")
-        if (/^(瓦妮莎|瓦内沙|凡妮莎|Vanessa)$/i.test(heroes)) return heroSource("vanessa")
-        return heroes.length ? artSource("hero/default") : ""
-    }
+    readonly property string heroes: heroLabels()
     readonly property real scrollLimit: Math.max(0, note.implicitHeight + 24 - height)
     readonly property real preferredHeight: note.implicitHeight + 24
     property real scrollOffset: 0
@@ -80,23 +72,27 @@ Item {
             ? text.slice(0, 500).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : ""
     }
 
-    function effectFragment(text, keyword, addIcon) {
-        const style = {
-            "伤害": ["damage", "#ff735b"], "暴击率": ["crit", "#ff735b"], "暴击": ["crit", "#ff735b"],
-            "加速": ["haste", "#59ded2"], "冷却时间": ["cooldown", "#59ded2"], "飞行": ["flying", "#ffdb65"],
-            "弹药": ["ammo", "#ffad58"], "装填": ["reload", "#ffad58"], "怒火": ["rage", "#ff659e"],
-            "暴怒": ["rage", "#ff659e"], "治疗": ["heal", "#a3e86c"], "生命值": ["health", "#a3e86c"],
-            "灼烧": ["burn", "#ff785c"], "中毒": ["poison", "#a3e86c"], "护盾": ["shield", "#87ddec"],
-            "减速": ["slow", "#dab1fa"], "冻结": ["freeze", "#87ddec"], "充能": ["charge", "#ffdb65"]
-        }[keyword]
-        const image = addIcon ? artSource(style[0]) : ""
-        const icon = image ? ' <img src="' + image + '" width="14" height="14">' : ""
-        return '<font color="' + style[1] + '">' + text + '</font>' + icon
-    }
+    readonly property var effectStyles: ({
+        "伤害": ["damage", "#ff735b"], "暴击率": ["crit", "#ff735b"], "暴击": ["crit", "#ff735b"],
+        "加速": ["haste", "#6de2ed"], "冷却时间": ["cooldown", "#59ded2"], "飞行": ["flying", "#ffdb65"],
+        "弹药": ["ammo", "#ffad58"], "装填": ["reload", "#ffad58"], "怒火": ["rage", "#ff659e"],
+        "暴怒": ["rage", "#ff659e"], "治疗": ["heal", "#a3e86c"], "生命值": ["health", "#a3e86c"],
+        "灼烧": ["burn", "#ff785c"], "剧毒": ["poison", "#8be83d"], "中毒": ["poison", "#8be83d"],
+        "毒素": ["poison", "#8be83d"], "生命再生": ["regen", "#71e5b3"], "神灵再生": ["regen", "#71e5b3"],
+        "再生": ["regen", "#71e5b3"], "护盾": ["shield", "#87ddec"],
+        "减速": ["slow", "#dab1fa"], "冻结": ["freeze", "#87ddec"], "充能": ["charge", "#ffdb65"]
+    })
 
-    function formatEffect(effect, addIcons = true) {
-        return escaped(effect).replace(/(?:\d+(?:\.\d+)?%?\s*)?(伤害|暴击率|暴击|加速|冷却时间|飞行|弹药|装填|怒火|暴怒|治疗|生命值|灼烧|中毒|护盾|减速|冻结|充能)/g,
-            (text, keyword) => effectFragment(text, keyword, addIcons))
+    readonly property var effectPattern: new RegExp(
+        "(?:[0-9]+(?:[.][0-9]+)?%?\\s*)?(" + Object.keys(effectStyles).join("|") + ")", "g")
+
+    function formatEffect(effect, sprites = []) {
+        return escaped(effect).replace(effectPattern, (text, keyword) => {
+            const style = effectStyles[keyword]
+            const image = sprites.includes(style[0]) ? "" : artSource(style[0])
+            const icon = image ? ' <img src="' + image + '" width="14" height="14">' : ""
+            return '<font color="' + style[1] + '">' + text + '</font>' + icon
+        })
     }
 
     function lines(value) {
@@ -113,21 +109,45 @@ Item {
         return typeof url === "string" ? url : ""
     }
 
-    function heroSource(key) {
-        const code = key.toLowerCase()
-        const aliases = { doo: "dooley", jul: "jules", kar: "karnok", pyg: "pygmalien", ste: "stelle", dra: "thedragons", van: "vanessa" }
-        return artSource("hero/" + (aliases[code] || code))
+    function heroLabels() {
+        const labels = list(card?.heroes, 4)
+        const names = labels.filter(label => typeof label === "string" && label.trim().length)
+        const input = names.length ? names : list(card?.heroKeys, 4)
+        const aliases = {
+            doo: "杜丽", dooley: "杜丽", van: "瓦妮莎", vanessa: "瓦妮莎",
+            jul: "朱尔斯", jules: "朱尔斯", kar: "卡诺克", karnok: "卡诺克",
+            mak: "马克", pyg: "皮格马利翁", pygmalien: "皮格马利翁",
+            ste: "斯黛尔", stelle: "斯黛尔", dra: "群龙", thedragons: "群龙"
+        }
+        return input.filter(label => typeof label === "string" && label.trim().length)
+            .map(label => {
+                const name = label.trim()
+                const key = name.toLowerCase().replace(/[ _-]/g, "")
+                return Object.prototype.hasOwnProperty.call(aliases, key) ? aliases[key] : name
+            }).join(" / ").slice(0, 70)
+    }
+
+    function spriteKey(name) {
+        const key = name.toLowerCase().replace(/[_-]/g, "")
+        const aliases = { critchance: "crit", criticalhit: "crit", fly: "flying",
+            toxic: "poison", poisoned: "poison", regeneration: "regen", regenerate: "regen" }
+        return Object.prototype.hasOwnProperty.call(aliases, key) ? aliases[key] : key
     }
 
     function nativeEffect(value) {
         const symbols = { fusion: "»", damage: "✦", haste: "◴", flying: "➤", fly: "➤",
-            ammo: "▮▮▮", burn: "♨", poison: "◆", rage: "◉", cooldown: "◷", critchance: "◎",
-            crit: "◎", criticalhit: "◎", shield: "◇", heal: "✚", health: "✚", slow: "◴", freeze: "❄", charge: "ϟ" }
+            ammo: "▮▮▮", burn: "♨", poison: "⚛", rage: "◉", cooldown: "◷", critchance: "◎",
+            crit: "◎", criticalhit: "◎", shield: "◇", heal: "✚", health: "✚", slow: "◴", freeze: "❄",
+            regen: "↻", charge: "ϟ" }
         const iconColors = { damage: "#ff735b", critchance: "#ff735b", crit: "#ff735b", criticalhit: "#ff735b",
-            haste: "#59ded2", cooldown: "#59ded2", flying: "#ffdb65", fly: "#ffdb65", ammo: "#ffad58", rage: "#ff659e" }
+            haste: "#6de2ed", cooldown: "#59ded2", flying: "#ffdb65", ammo: "#ffad58",
+            rage: "#ff659e", poison: "#8be83d", regen: "#71e5b3" }
         if (!/<(?:\/?color\b|sprite\s+)/i.test(value)) return formatEffect(value)
+        const spriteTag = /^<sprite\s+name\s*=\s*["']?([a-z0-9_-]{1,48})["']?\s*\/?>$/i
+        const segments = value.split(/(<[^<>]+>)/g)
+        const sprites = segments.map(part => spriteTag.exec(part)).filter(Boolean).map(match => spriteKey(match[1]))
         let colorDepth = 0
-        const html = value.split(/(<[^<>]+>)/g).map(part => {
+        const html = segments.map(part => {
             const color = /^<color=(#[a-f0-9]{6})>$/i.exec(part)
             if (color) {
                 ++colorDepth
@@ -138,16 +158,15 @@ Item {
                 --colorDepth
                 return "</font>"
             }
-            const sprite = /^<sprite\s+name\s*=\s*["']?([a-z0-9_-]{1,48})["']?\s*\/?>$/i.exec(part)
+            const sprite = spriteTag.exec(part)
             if (sprite) {
-                const key = sprite[1].toLowerCase().replace(/[_-]/g, "")
+                const key = spriteKey(sprite[1])
                 if (key === "fusion") return '<font color="#a9d5d8"><b>»</b></font>'
-                const iconKey = key === "critchance" || key === "criticalhit" ? "crit" : key === "fly" ? "flying" : key
-                const image = artSource(iconKey)
+                const image = artSource(key)
                 if (image) return '<img src="' + image + '" width="16" height="16">'
                 return symbols[key] ? '<font color="' + (iconColors[key] || "#ffdaae") + '"><b>' + symbols[key] + '</b></font>' : ""
             }
-            return formatEffect(part, false)
+            return formatEffect(part, sprites)
         }).join("")
         return html + "</font>".repeat(colorDepth)
     }
@@ -253,31 +272,18 @@ Item {
                     font.bold: true
                 }
             }
-            Item {
+            Text {
                 id: affiliation
-                visible: heroEmblem.visible || cardNote.heroes.length > 0
-                width: heroEmblem.visible ? 50 : Math.min(heroText.implicitWidth, parent.width * .32)
-                height: heroEmblem.visible ? 44 : 24
-                Accessible.name: cardNote.heroes
-                Image {
-                    id: heroEmblem
-                    anchors.fill: parent
-                    visible: status === Image.Ready
-                    source: cardNote.heroArt
-                    fillMode: Image.PreserveAspectFit
-                }
-                Text {
-                    id: heroText
-                    anchors.fill: parent
-                    visible: !heroEmblem.visible
-                    text: cardNote.heroes
-                    textFormat: Text.PlainText
-                    elide: Text.ElideRight
-                    horizontalAlignment: Text.AlignRight
-                    verticalAlignment: Text.AlignVCenter
-                    font.pixelSize: 12
-                    color: "#e6c58c"
-                }
+                objectName: "cardHeroName"
+                visible: cardNote.heroes.length > 0
+                width: Math.min(implicitWidth, parent.width * .4)
+                text: cardNote.heroes
+                textFormat: Text.PlainText
+                wrapMode: Text.WrapAnywhere
+                horizontalAlignment: Text.AlignRight
+                color: "#edcb91"
+                font.pixelSize: 13
+                font.bold: true
             }
         }
         Rectangle { width: parent.width; height: 1; color: Qt.darker(cardNote.rim, 1.55) }
@@ -396,7 +402,7 @@ Item {
                 required property var modelData
                 width: note.width
                 text: '<font color="#edc283"><b>' + cardNote.escaped(modelData?.name)
-                    + (modelData?.current ? " · 当前" : "") + '</b></font>　' + cardNote.formatEffect(modelData?.effect)
+                    + (modelData?.current ? " · 当前" : "") + '</b></font>　' + cardNote.nativeEffect(typeof modelData?.effect === "string" ? modelData.effect : "")
                 textFormat: Text.StyledText
                 wrapMode: Text.Wrap
                 color: "#f0d1ab"

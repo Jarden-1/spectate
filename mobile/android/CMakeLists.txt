@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.4 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.5 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -67,6 +67,8 @@ configure_file(src/build_config.h.in generated/build_config.h @ONLY)
 
 qt_add_executable(spectate_mobile
     src/main.cpp
+    src/mobile_audio_record.cpp
+    src/mobile_audio_record.h
     src/room_session.cpp
     src/room_session.h
 )
@@ -99,15 +101,6 @@ qt_add_resources(spectate_mobile mobile_card_art PREFIX /spectate/card-art
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/haste.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/heal.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/health.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/default.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/dooley.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/jules.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/karnok.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/mak.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/pygmalien.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/stelle.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/thedragons.png"
-        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/vanessa.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/multicast.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/poison.png"
         "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/rage.png"
@@ -127,6 +120,8 @@ configure_file(android/src/spectate/mobile/GameLauncher.java
     "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
 configure_file(android/src/spectate/mobile/GameOverlay.java
     "${android_package}/src/spectate/mobile/GameOverlay.java" COPYONLY)
+configure_file(android/src/spectate/mobile/MicrophoneRecorder.java
+    "${android_package}/src/spectate/mobile/MicrophoneRecorder.java" COPYONLY)
 configure_file(android/src/spectate/mobile/ProjectionService.java
     "${android_package}/src/ratcast/engine/ProjectionService.java" COPYONLY)
 configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
@@ -167,6 +162,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 5
+    QT_ANDROID_VERSION_CODE 6
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

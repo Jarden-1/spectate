@@ -1,5 +1,6 @@
 package ratcast.engine;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
@@ -11,6 +12,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
@@ -23,7 +25,7 @@ import java.util.Date;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-/** Owns only a user-authorized screen projection, independently of room audio and camera. */
+/** Owns a user-authorized screen projection and permits the room microphone while sharing. */
 public final class ProjectionService extends Service {
     private static final String TAG = "SpectateProjection";
     private static final String CHANNEL = "screen-sharing";
@@ -125,8 +127,7 @@ public final class ProjectionService extends Service {
             try {
                 // Even a start cancelled while queued must satisfy Android's
                 // startForegroundService contract before stopping this instance.
-                startForeground(NOTIFICATION, notification(id),
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                promote(id, session != null);
                 if (session == null) {
                     stopSelf(startId);
                     return START_NOT_STICKY;
@@ -152,6 +153,23 @@ public final class ProjectionService extends Service {
             }
         }
         return START_NOT_STICKY;
+    }
+
+    private void promote(int id, boolean sharing) {
+        Notification notice = notification(id);
+        int projection = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
+        if (sharing && Build.VERSION.SDK_INT >= 30
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED) {
+            try {
+                startForeground(NOTIFICATION, notice, projection
+                        | ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+                return;
+            } catch (SecurityException error) {
+                Log.w(TAG, "Could not enable the microphone service type; continuing projection", error);
+            }
+        }
+        startForeground(NOTIFICATION, notice, projection);
     }
 
     private Notification notification(int sessionId) {

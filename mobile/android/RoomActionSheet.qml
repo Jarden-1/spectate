@@ -8,6 +8,7 @@ Popup {
     required property string code
     required property string nickname
     required property bool audioAvailable
+    required property bool microphoneStarting
     required property bool muted
     required property bool camera
     required property bool camerasAvailable
@@ -93,8 +94,8 @@ Popup {
                 ActionRow {
                     visible: sheet.audioAvailable
                     enabled: sheet.inRoom
-                    text: "麦克风"; detail: sheet.muted ? "已关闭" : "已开启"
-                    active: !sheet.muted
+                    text: "麦克风"; detail: sheet.microphoneStarting ? "正在开启 · 可取消" : sheet.muted ? "已关闭" : "已开启"
+                    active: !sheet.muted && !sheet.microphoneStarting
                     onClicked: sheet.toggleMic()
                 }
                 ActionRow {

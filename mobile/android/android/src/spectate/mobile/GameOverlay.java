@@ -62,7 +62,7 @@ public final class GameOverlay {
     }
 
     public static void update(Activity activity, boolean shown, boolean muted, boolean camera,
-                              boolean micAvailable) {
+                              boolean micAvailable, boolean starting) {
         main.post(() -> {
             if (!shown || !allowed(activity)) {
                 if (current != null) current.close();
@@ -76,7 +76,7 @@ public final class GameOverlay {
                 }
                 current.micButton.setEnabled(micAvailable);
                 current.micButton.setVisibility(micAvailable && current.expanded ? View.VISIBLE : View.GONE);
-                current.micButton.setText(muted ? "打开麦克风" : "关闭麦克风");
+                current.micButton.setText(starting ? "正在开麦 · 取消" : muted ? "打开麦克风" : "关闭麦克风");
                 current.cameraButton.setText(camera ? "关闭摄像头" : "打开摄像头");
             } catch (RuntimeException error) {
                 Log.w("SpectateOverlay", "Overlay unavailable", error);
