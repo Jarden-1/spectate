@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.8 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.9 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -176,6 +176,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 9
+    QT_ANDROID_VERSION_CODE 10
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

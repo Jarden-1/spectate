@@ -33,7 +33,7 @@ ApplicationWindow {
     property bool showCameras: false
     property bool watchMenuOpen: false
     property bool fillScreen: false
-    property alias detailCapture: sharingSettings.detailCapture
+    property bool detailCapture: true
     property bool viewerSuspended: false
     property bool overlayAllowed: false
     readonly property bool gameOverlay: host && call.sharing && actions.screenAvailable && Qt.application.state !== Qt.ApplicationActive
@@ -169,11 +169,6 @@ ApplicationWindow {
     Binding on rightPadding { when: window.watching; value: 0 }
 
     Settings {
-        id: sharingSettings
-        category: "Sharing"
-        property bool detailCapture: true
-    }
-    Settings {
         id: dockSettings
         category: "WatchPositions"
         property bool menuRight: false
@@ -293,6 +288,7 @@ ApplicationWindow {
             window.message = ""
             window.code = code
             window.host = host
+            if (host) window.detailCapture = true
             window.annotationsUrl = annotationsUrl.toString()
             window.token = token
             window.call.deafened = false
