@@ -188,7 +188,12 @@ public:
 
     Q_INVOKABLE void toBackground() {
         auto activity = QNativeInterface::QAndroidApplication::context();
-        if (activity.isValid()) activity.callMethod<jboolean>("moveTaskToBack", jboolean(true));
+        if (activity.isValid()) activity.callMethod<void>("keepInBackground");
+    }
+
+    Q_INVOKABLE void setHosting(bool hosting) {
+        const auto activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid()) activity.callMethod<void>("setHosting", jboolean(hosting));
     }
 
     Q_INVOKABLE bool shareEndedOnScreenOff() const {
@@ -206,6 +211,7 @@ public:
     }
 
     Q_INVOKABLE bool openGame() {
+        if (inRoom()) refreshCallService();
         auto context = QNativeInterface::QAndroidApplication::context();
         return context.isValid() &&
                QJniObject::callStaticMethod<jboolean>("spectate/mobile/GameLauncher", "open",

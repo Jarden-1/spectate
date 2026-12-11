@@ -47,6 +47,7 @@ ApplicationWindow {
     property string backgroundReportText: ""
     property bool wasSharing: false
     property bool stoppingShare: false
+    onHostChanged: actions.setHosting(host)
     readonly property bool watching: code.length > 0 && !host
     readonly property bool inRoom: bound && call.state === CallController.InRoom
     readonly property var captureRows: {
@@ -159,7 +160,7 @@ ApplicationWindow {
     }
 
     onClosing: (event) => {
-        if (!actions.quitting && host && (call.sharing || call.choosing)) {
+        if (!actions.quitting && host) {
             event.accepted = false
             actions.toBackground()
         } else if (!actions.quitting && full) {
@@ -510,6 +511,12 @@ ApplicationWindow {
                             onClicked: window.stopSharing()
                         }
                         MobileButton {
+                            visible: window.host && !window.call.sharing && !window.call.choosing
+                            Layout.fillWidth: true
+                            text: "去游戏"
+                            onClicked: window.openGame()
+                        }
+                        MobileButton {
                             visible: window.host
                             Layout.fillWidth: true
                             destructive: true
@@ -534,7 +541,7 @@ ApplicationWindow {
                         spacing: 8
                         Label {
                             Layout.fillWidth: true
-                            text: "先运行《The Bazaar》，进入游戏后再回来创建房间。"
+                            text: "请先打开《The Bazaar》并进入游戏，再打开 Spectate 创建房间。"
                             color: "#d5f6e9"
                             font.pixelSize: 16
                             font.bold: true

@@ -41,6 +41,7 @@ public final class GameLauncher {
         try {
             Intent intent = context.getPackageManager().getLaunchIntentForPackage("com.tempogames.thebazaar");
             if (intent == null) return false;
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
             return true;
         } catch (RuntimeException error) {
