@@ -9,8 +9,17 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- %%INSERT_PERMISSIONS -->
     <!-- %%INSERT_FEATURES -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <queries>
+        <package android:name="com.tempogames.thebazaar" />
+    </queries>
     <application
         android:name="org.qtproject.qt.android.bindings.QtApplication"
         android:label="-- %%INSERT_APP_NAME%% --"
@@ -33,7 +42,7 @@
                 android:value="-- %%INSERT_APP_ARGUMENTS%% --" />
         </activity>
         <service android:name="ratcast.engine.CallService"
-            android:foregroundServiceType="mediaPlayback|mediaProjection"
+            android:foregroundServiceType="mediaPlayback|mediaProjection|camera|microphone"
             android:exported="false" />
         <activity android:name="ratcast.engine.ScreenConsent"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"

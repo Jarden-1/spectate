@@ -19,7 +19,8 @@ public:
     Q_INVOKABLE void close();
 
 Q_SIGNALS:
-    void roomOpened(const QString& code, const QString& link, bool host);
+    void roomOpened(const QString& code, const QString& link, bool host,
+                    const QUrl& annotationsUrl, const QString& token);
     void requestFailed(const QString& message);
     void peersChanged(const QStringList& peers);
     void membershipLost(const QString& message);

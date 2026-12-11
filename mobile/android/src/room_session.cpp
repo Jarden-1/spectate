@@ -108,7 +108,8 @@ public:
             path_ = QStringLiteral("/rooms/") + openedCode;
             host_ = host;
             token_ = token;
-            Q_EMIT roomOpened(openedCode, link, host);
+            Q_EMIT roomOpened(openedCode, link, host,
+                              request(path_ + QStringLiteral("/annotations")).url(), token_);
         });
     }
 
@@ -143,7 +144,8 @@ public:
     }
 
 Q_SIGNALS:
-    void roomOpened(const QString& code, const QString& link, bool host);
+    void roomOpened(const QString& code, const QString& link, bool host,
+                    const QUrl& annotationsUrl, const QString& token);
     void requestFailed(const QString& message);
     void peersChanged(const QStringList& peers);
     void membershipLost(const QString& message);

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.0 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.1 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -33,6 +33,27 @@ if(NOT TARGET PkgConfig::RATCAST_FFMPEG)
     )
 endif()
 
+set(SPECTATE_ANDROID_OPUS_PREFIX "" CACHE PATH "Install prefix of Android arm64 Opus")
+set(SPECTATE_ANDROID_AUDIO OFF)
+if(TARGET PkgConfig::RATCAST_LIBOPUS)
+    set(SPECTATE_ANDROID_AUDIO ON)
+elseif(SPECTATE_ANDROID_OPUS_PREFIX)
+    find_package(Opus 1.3 REQUIRED CONFIG
+        PATHS "${SPECTATE_ANDROID_OPUS_PREFIX}/lib/cmake/Opus"
+        NO_DEFAULT_PATH NO_CMAKE_FIND_ROOT_PATH)
+    get_target_property(engine_sources ratcast_engine SOURCES)
+    list(FILTER engine_sources EXCLUDE REGEX "(^|/)opus_unavailable\\.cpp$")
+    set_property(TARGET ratcast_engine PROPERTY SOURCES "${engine_sources}")
+    target_sources(ratcast_engine PRIVATE
+        "${RATCAST_ROOT}/engine/src/opus/audio_decoder.cpp"
+        "${RATCAST_ROOT}/engine/src/opus/audio_encoder.cpp")
+    target_link_libraries(ratcast_engine PRIVATE Opus::opus)
+    if(Opus_VERSION VERSION_GREATER_EQUAL 1.5)
+        target_compile_definitions(ratcast_engine PRIVATE RATCAST_OPUS_HAS_LBRR)
+    endif()
+    set(SPECTATE_ANDROID_AUDIO ON)
+endif()
+
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 6.10 REQUIRED COMPONENTS Quick QuickControls2 ShaderTools GuiPrivate Network)
 qt_standard_project_setup(REQUIRES 6.10)
@@ -53,15 +74,21 @@ target_include_directories(spectate_mobile PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/
 qt_add_qml_module(spectate_mobile
     URI Spectate.Mobile
     VERSION 1.0
-    QML_FILES Main.qml
+    QML_FILES Main.qml MobileButton.qml WatchTools.qml SpectateMarks.qml
+              SpectateRoomRequest.qml SpectateLaserTrace.qml
     DEPENDENCIES Ratcast.Call Ratcast.Video
 )
+qt_add_resources(spectate_mobile spectate_logo PREFIX /spectate
+    BASE "${RATCAST_ROOT}/app/resources"
+    FILES "${RATCAST_ROOT}/app/resources/ratcast.png")
 target_link_libraries(spectate_mobile PRIVATE
-    Qt6::Quick Qt6::QuickControls2 Qt6::Network ratcast_callplugin ratcast_videoplugin)
+    Qt6::Quick Qt6::QuickControls2 Qt6::Network ratcast_call ratcast_callplugin ratcast_videoplugin)
 ratcast_target_defaults(spectate_mobile)
 
 set(android_package "${CMAKE_CURRENT_BINARY_DIR}/android-package")
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
+configure_file(android/src/spectate/mobile/GameLauncher.java
+    "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
 configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
     "${android_package}/res/drawable/spectate.png" COPYONLY)
 get_target_property(java_dir ratcast_engine RATCAST_ANDROID_JAVA_DIR)
@@ -94,6 +121,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 1
+    QT_ANDROID_VERSION_CODE 2
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

@@ -1,6 +1,6 @@
 # Spectate 安卓端项目记录
 
-最近更新 2026-12-11 · 当前阶段 **0.1.0 视频内测包已签名，等待真机联调** · 桌面对照 `eb89a2a` / Windows `0.3.0-dev.53`
+最近更新 2026-12-11 · 当前阶段 **0.1.1 已签名，等待荣耀手机复测** · 桌面对照 `eb89a2a` / Windows `0.3.0-dev.53`
 
 这份文档记录安卓端的构建顺序、技术决定、问题、实测结果和每次停下的位置。每个阶段收工前更新一次。后续接手时，从最后一条开发记录的「下一步」继续。
 
@@ -31,13 +31,15 @@
 #### 本机初版构建入口
 
 - CMake 源路径为 `mobile/android`，应用 ID 为 `cn.zhanghaoyang.spectate.mobile`。现有 Qt 库从仓库只读构建，根目录的桌面应用目标在该构建树中关闭。
-- 视频内测配置使用现有 Android MediaCodec 硬件编码器和解码器，编解码接线写在本目录。发出的画面使用 H.264 或 HEVC，实际协商依设备能力而定。当前包关闭 FFmpeg 软件回退和 Opus 音频。扩展版通过现有 `arm64-android-release` triplet 准备 FFmpeg 和 Opus，再在独立安卓配置开启相应选项。
+- 视频内测配置使用现有 Android MediaCodec 硬件编码器和解码器，编解码接线写在本目录。发出的画面使用 H.264 或 HEVC，实际协商依设备能力而定。0.1.0 关闭了软件回退和 Opus，0.1.1 通过 `SPECTATE_ANDROID_OPUS_PREFIX` 链接了 Android arm64 的 Opus 1.4，继续使用硬件视频路径。软件视频扩展仍可通过现有 `arm64-android-release` triplet 接入。
 - 配置时传入 Qt Android 的 `qt.toolchain.cmake`、`QT_HOST_PATH`、`ANDROID_ABI=arm64-v8a`、`ANDROID_PLATFORM=android-29`，并让 pkg-config 只查安卓的媒体库。HTTPS 房间服务需要在 `SPECTATE_ANDROID_OPENSSL_DIR` 指定配套的 arm64 OpenSSL 库。使用测试服务可用 `SPECTATE_ANDROID_ROOM_API` 指定服务地址。默认地址与 Windows 版一致。[Qt 安卓 HTTPS 支持](https://doc.qt.io/qt-6.10/android-openssl-support.html)
 - 先通过 `cmake --build <独立构建目录> --target spectate_mobile` 检查原生库和 QML，再用 `cmake --build <独立构建目录> --target apk` 组包。Release 配置默认生成未签名 APK。内测包签名后用 `aapt2 dump badging` 和 `apksigner verify` 核对包名、ABI、SDK 与签名。
 
 2026-12-11 的构建环境为 JDK 21.0.13.0.2、Qt 6.10.3 Windows 主机套件与 Android arm64 套件、NDK 27.2.12479018、SDK/Build Tools 36、CMake 4.4.4、Ninja 1.13.2、Gradle 8.14.3。OpenSSL 库来自 Qt 文档所列的 Android OpenSSL 项目，按提交 `b71f1470962019bd89534a2919f5925f93bc5779` 所列 Git 对象哈希校验。
 
 已交付的桌面文件为 `Spectate-Android-0.1.0-video-preview.apk`，大小 68,133,560 字节，SHA-256 为 `FD0134E2CB886CF3F40F568DEA26C46CAEA090BFAA880A0374D565F2E877137A`。APK 的 ABI 为 `arm64-v8a`，最低 API 29，目标 API 36。原生库中核对到 MediaCodec 编码和解码入口。构建产物和桌面文件哈希一致，签名及 ZIP 对齐检查通过。
+
+0.1.1 桌面 APK 为 `Spectate-Android-0.1.1.apk`，68,854,456 字节，SHA-256 为 `7D0101AC1E35F0A41DF5124E6F73B6DFBEC320378A42A7F3E0A269F3EC3D6EE9`。应用 ID、签名证书与 0.1.0 一致，版本号升到 2。核对了录音、摄像头权限、游戏启动类、Android 媒体初始化和 Opus 符号，以及 APK 对齐。
 
 ### 阶段 2 · 手机看电脑
 
@@ -155,5 +157,12 @@
 | --- | --- | --- | --- |
 | 2026-12-11 | 建档与调研 | 基于 `eb89a2a` 建立独立安卓目录。核对现有安卓构建、采集、房间协议与 Windows 卡片数据。房间服务测试 9/9 通过，另验证了新旧房间入口。登记 AND-001 至 AND-004，APK 与实机验证仍待进行。 | 从阶段 1.1 继续查找安卓套件和 SDK/NDK 路径，接着产出可装机的安卓调试包。 |
 | 2026-12-11 | 阶段 1–3 初版实现 | 建立独立 CMake 入口、Android Manifest、QML 房间页和后台会话租约。安卓会话实现用本地服务通过建房、加入、绑定和退出验证。视频内测 APK 已签名并放到桌面，包信息和复制哈希已核对。按 `spectate-review` 审查构建入口、会话关闭和媒体链接，差异限安卓源码和协作说明，桌面和共用源码对照基线无差异。 | 在 arm64 真机验证安装启动、Windows dev.53 → Android、Android → Windows dev.53，记录首帧、切后台续租、旋转和停止共享。软件回退和音频随后继续。 |
+| 2026-12-11 | 荣耀实测反馈与 0.1.1 | 用户确认 0.1.0 手机看电脑已出画，但播放小，且手机房主没有屏幕授权框。安卓入口补齐 Java 初始化，重做房间与全屏观战，接入激光、物品与成员摄像头，补齐入房权限和 Opus。QML 夹具 5 项通过，房间服务 9 项通过，APK 与旧版证书一致。改动限安卓和项目文档。 | 在用户手机覆盖安装，逐项复测屏幕共享弹窗、授权后回游戏、横屏、录音和摄像头权限、电脑房主的激光与物品。构建机没有连接手机。 |
 
 后续每次追加一行，注明本轮提交、产物或测试证据、关联问题编号、待验证项和下一步。调整计划时保留原有开发记录，并在最新一行说明调整依据。
+
+### AND-006 荣耀实测跟进
+
+关联 [SP-253 至 SP-256](../../docs/SPECTATE-ISSUES.md#sp-253-安卓共享授权框与房间界面)。0.1.0 首次共享在 `Projection::ask()` 缺 Java VM 与 Activity 时直接返回。0.1.1 在安卓自身入口连接既有媒体引擎。收到画面即进入横屏全屏，顶栏保留房间码、退出和恢复竖屏。观战手势使用画面坐标，点物品只展示房主发送且匹配当前播放帧的资料。批注请求、帧筛选和笔迹绘制组件取自 `87845fc` 的桌面实现，在安卓目录维护。
+
+0.1.1 源码审查与验包完成。QML 测试使用桌面夹具验证布局、授权动作及取消、卡片命中与激光坐标，夹具未加载 APK 图标资源。Android 侧实际弹窗、切换游戏、收发声音和摄像头及双端批注仍需真机。Android 房主的物品元数据仍见 AND-003。
