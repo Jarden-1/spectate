@@ -190,7 +190,7 @@ Item {
             }
             const latestLayout = cardSnapshots[cardSnapshots.length - 1]
             const sameLayout = latestLayout && layoutSince <= mark.frame && Math.abs(frame - latestLayout.frame) < 1450
-            if (frame - mark.frame > (sameLayout ? 2100 : hosting ? 440 : 320)) {
+            if (frame - mark.frame > (sameLayout ? 2100 : hosting ? 1500 : 320)) {
                 ++discarded
                 ++timingDrops
                 continue

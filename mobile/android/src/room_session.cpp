@@ -46,6 +46,14 @@ QJsonObject readJson(QNetworkReply* reply) {
     return QJsonDocument::fromJson(reply->readAll()).object();
 }
 
+QString nicknameError(int status, const QJsonObject& body) {
+    const QString error = body.value(QStringLiteral("error")).toString();
+    if (error == QStringLiteral("reserved_nickname")) return QObject::tr("这个昵称不可用，请换一个。");
+    if (error == QStringLiteral("invalid_nickname")) return QObject::tr("昵称格式无效，请换一个。");
+    if (status == 403 || status == 404) return QObject::tr("房间状态已变化，请重试。");
+    return QObject::tr("保存昵称失败，请检查网络后重试。");
+}
+
 }  // namespace
 
 // Lease requests run independently of the window's event loop while the user plays.
@@ -125,6 +133,41 @@ public:
         poll();
     }
 
+    void saveNickname(const QString& input) {
+        if (nicknameReply_) return;
+        const QString name = input.trimmed();
+        if (name.isEmpty() || name.size() > 32) {
+            Q_EMIT nicknameFinished({}, tr("请输入 1 到 32 个字符的昵称。"));
+            return;
+        }
+        const QString token = token_;
+        if (closing_ || (!token.isEmpty() && peer_.isEmpty())) {
+            Q_EMIT nicknameFinished({}, tr("房间正在连接或退出，请稍后重试。"));
+            return;
+        }
+        const QString path = token.isEmpty() ? QStringLiteral("/nicknames/check")
+            : path_ + QStringLiteral("/members/") + peer_ + QStringLiteral("/nickname");
+        const QJsonObject body{{QStringLiteral("name"), name}};
+        auto* reply = network()->post(request(path, token), QJsonDocument(body).toJson(QJsonDocument::Compact));
+        nicknameReply_ = reply;
+        connect(reply, &QNetworkReply::finished, this, [this, reply, token, name] {
+            reply->deleteLater();
+            nicknameReply_ = nullptr;
+            if (!token.isEmpty() && token != token_) {
+                Q_EMIT nicknameFinished({}, tr("房间已结束，请重试。"));
+                return;
+            }
+            const int status = statusOf(reply);
+            const QJsonObject result = readJson(reply);
+            const bool accepted = token.isEmpty() ? result.value(QStringLiteral("ok")).toBool()
+                                                 : result.value(QStringLiteral("nicknames")).isObject();
+            if (status == 200 && accepted)
+                Q_EMIT nicknameFinished(name, {});
+            else
+                Q_EMIT nicknameFinished({}, nicknameError(status, result));
+        });
+    }
+
     void close() {
         if (closing_) return;
         const QString token = token_;
@@ -149,6 +192,7 @@ Q_SIGNALS:
     void requestFailed(const QString& message);
     void peersChanged(const QStringList& peers);
     void membershipLost(const QString& message);
+    void nicknameFinished(const QString& name, const QString& error);
     void closed();
 
 private:
@@ -221,6 +265,7 @@ private:
     bool closing_ = false;
     QNetworkAccessManager* network_ = nullptr;
     QNetworkReply* pending_ = nullptr;
+    QNetworkReply* nicknameReply_ = nullptr;
     QTimer* lease_ = nullptr;
 };
 
@@ -231,6 +276,7 @@ RoomSession::RoomSession(QUrl service) : worker_(new RoomWorker(std::move(servic
     connect(worker_, &RoomWorker::requestFailed, this, &RoomSession::requestFailed);
     connect(worker_, &RoomWorker::peersChanged, this, &RoomSession::peersChanged);
     connect(worker_, &RoomWorker::membershipLost, this, &RoomSession::membershipLost);
+    connect(worker_, &RoomWorker::nicknameFinished, this, &RoomSession::nicknameFinished);
     connect(worker_, &RoomWorker::closed, this, &RoomSession::closed);
     thread_.start();
 }
@@ -247,6 +293,10 @@ void RoomSession::open(const QString& code) {
 
 void RoomSession::bindPeer(const QString& peer) {
     QMetaObject::invokeMethod(worker_, [worker = worker_, peer] { worker->bindPeer(peer); });
+}
+
+void RoomSession::saveNickname(const QString& input) {
+    QMetaObject::invokeMethod(worker_, [worker = worker_, input] { worker->saveNickname(input); });
 }
 
 void RoomSession::close() {

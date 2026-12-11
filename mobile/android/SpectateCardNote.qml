@@ -36,7 +36,12 @@ Item {
     readonly property string heroes: list(card?.heroes, 4)
         .filter(label => typeof label === "string" && label.length > 0).join(" / ").slice(0, 70)
     readonly property var heroKeys: list(card?.heroKeys, 4)
-    readonly property string heroArt: heroKeys.length === 1 && typeof heroKeys[0] === "string" ? heroSource(heroKeys[0]) : ""
+    readonly property string heroArt: {
+        if (heroKeys.length === 1 && typeof heroKeys[0] === "string")
+            return heroSource(heroKeys[0]) || artSource("hero/default")
+        if (/^(瓦妮莎|瓦内沙|凡妮莎|Vanessa)$/i.test(heroes)) return heroSource("vanessa")
+        return heroes.length ? artSource("hero/default") : ""
+    }
     readonly property real scrollLimit: Math.max(0, note.implicitHeight + 24 - height)
     readonly property real preferredHeight: note.implicitHeight + 24
     property real scrollOffset: 0
@@ -75,12 +80,23 @@ Item {
             ? text.slice(0, 500).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;") : ""
     }
 
-    function formatEffect(effect) {
-        const accents = { "伤害": "#ff735b", "暴击率": "#ff735b", "暴击": "#ff735b", "加速": "#59ded2", "冷却时间": "#59ded2",
-            "飞行": "#ffdb65", "弹药": "#ffad58", "装填": "#ffad58", "怒火": "#ff659e", "暴怒": "#ff659e",
-            "治疗": "#a3e86c", "生命值": "#a3e86c" }
-        return escaped(effect).replace(/(?:\d+(?:\.\d+)?%?\s*)?(伤害|暴击率|暴击|加速|冷却时间|飞行|弹药|装填|怒火|暴怒|治疗|生命值)/g,
-            (text, keyword) => '<font color="' + accents[keyword] + '">' + text + '</font>')
+    function effectFragment(text, keyword, addIcon) {
+        const style = {
+            "伤害": ["damage", "#ff735b"], "暴击率": ["crit", "#ff735b"], "暴击": ["crit", "#ff735b"],
+            "加速": ["haste", "#59ded2"], "冷却时间": ["cooldown", "#59ded2"], "飞行": ["flying", "#ffdb65"],
+            "弹药": ["ammo", "#ffad58"], "装填": ["reload", "#ffad58"], "怒火": ["rage", "#ff659e"],
+            "暴怒": ["rage", "#ff659e"], "治疗": ["heal", "#a3e86c"], "生命值": ["health", "#a3e86c"],
+            "灼烧": ["burn", "#ff785c"], "中毒": ["poison", "#a3e86c"], "护盾": ["shield", "#87ddec"],
+            "减速": ["slow", "#dab1fa"], "冻结": ["freeze", "#87ddec"], "充能": ["charge", "#ffdb65"]
+        }[keyword]
+        const image = addIcon ? artSource(style[0]) : ""
+        const icon = image ? ' <img src="' + image + '" width="14" height="14">' : ""
+        return '<font color="' + style[1] + '">' + text + '</font>' + icon
+    }
+
+    function formatEffect(effect, addIcons = true) {
+        return escaped(effect).replace(/(?:\d+(?:\.\d+)?%?\s*)?(伤害|暴击率|暴击|加速|冷却时间|飞行|弹药|装填|怒火|暴怒|治疗|生命值|灼烧|中毒|护盾|减速|冻结|充能)/g,
+            (text, keyword) => effectFragment(text, keyword, addIcons))
     }
 
     function lines(value) {
@@ -131,7 +147,7 @@ Item {
                 if (image) return '<img src="' + image + '" width="16" height="16">'
                 return symbols[key] ? '<font color="' + (iconColors[key] || "#ffdaae") + '"><b>' + symbols[key] + '</b></font>' : ""
             }
-            return formatEffect(part)
+            return formatEffect(part, false)
         }).join("")
         return html + "</font>".repeat(colorDepth)
     }
@@ -297,7 +313,7 @@ Item {
                 Image {
                     id: clockFace
                     anchors.fill: parent
-                    source: cardNote.clockArt
+                    source: cardNote.cooldown ? cardNote.clockArt : ""
                     visible: status === Image.Ready
                     fillMode: Image.PreserveAspectFit
                 }

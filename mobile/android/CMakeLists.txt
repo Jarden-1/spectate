@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.3 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.4 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -77,11 +77,46 @@ qt_add_qml_module(spectate_mobile
     QML_FILES Main.qml MobileButton.qml WatchTools.qml SpectateMarks.qml
               SpectateRoomRequest.qml SpectateLaserTrace.qml SpectateCardNote.qml
               MobileCard.qml WatchIcon.qml DockedTool.qml
+              RoomActionSheet.qml NicknameDialog.qml
     DEPENDENCIES Ratcast.Call Ratcast.Video
 )
 qt_add_resources(spectate_mobile spectate_logo PREFIX /spectate
     BASE "${RATCAST_ROOT}/app/resources"
     FILES "${RATCAST_ROOT}/app/resources/ratcast.png")
+qt_add_resources(spectate_mobile mobile_card_art PREFIX /spectate/card-art
+    BASE "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art"
+    FILES
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/ammo.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/burn.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/charge.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/clock-face.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/coins.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/cooldown.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/crit.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/damage.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/flying.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/freeze.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/haste.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/heal.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/health.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/default.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/dooley.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/jules.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/karnok.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/mak.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/pygmalien.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/stelle.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/thedragons.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/hero/vanessa.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/multicast.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/poison.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/rage.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/regen.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/reload.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/shield.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/slow.png"
+        "${CMAKE_CURRENT_SOURCE_DIR}/assets/card-art/xp.png"
+)
 target_link_libraries(spectate_mobile PRIVATE
     Qt6::Quick Qt6::QuickControls2 Qt6::Network ratcast_call ratcast_callplugin ratcast_videoplugin)
 ratcast_target_defaults(spectate_mobile)
@@ -90,6 +125,8 @@ set(android_package "${CMAKE_CURRENT_BINARY_DIR}/android-package")
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
 configure_file(android/src/spectate/mobile/GameLauncher.java
     "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
+configure_file(android/src/spectate/mobile/GameOverlay.java
+    "${android_package}/src/spectate/mobile/GameOverlay.java" COPYONLY)
 configure_file(android/src/spectate/mobile/ProjectionService.java
     "${android_package}/src/ratcast/engine/ProjectionService.java" COPYONLY)
 configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
@@ -130,6 +167,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 4
+    QT_ANDROID_VERSION_CODE 5
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

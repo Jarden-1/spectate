@@ -18,6 +18,13 @@ Item {
 
     function frameNow() { return video.submittedCaptureMs() }
 
+    function inspectAt(x, y, quiet) {
+        if (surface.width <= 0 || surface.height <= 0 || x < 0 || y < 0 ||
+                x > surface.width || y > surface.height) return
+        card = marks.cardAt(Qt.point(x / surface.width, y / surface.height), frameNow())
+        if (!card && !quiet) emptyCard()
+    }
+
     function appendPoint(x, y) {
         const next = [x / surface.width, y / surface.height]
         if (next[0] < 0 || next[0] > 1 || next[1] < 0 || next[1] > 1) return
@@ -104,11 +111,7 @@ Item {
 
         TapHandler {
             enabled: !tools.drawing
-            onTapped: (point) => {
-                tools.card = marks.cardAt(Qt.point(point.position.x / surface.width,
-                                                  point.position.y / surface.height), tools.frameNow())
-                if (!tools.card) tools.emptyCard()
-            }
+            onTapped: point => tools.inspectAt(point.position.x, point.position.y, false)
         }
 
         MouseArea {
@@ -116,24 +119,36 @@ Item {
             anchors.fill: parent
             enabled: tools.drawing && tools.ready
             preventStealing: true
-            onPressed: (mouse) => {
+            property point origin
+            property bool dragged: false
+            onPressed: mouse => {
                 tools.resetInk()
                 tools.stroke = Date.now()
                 tools.strokeFrame = tools.frameNow()
+                origin = Qt.point(mouse.x, mouse.y)
+                dragged = false
+            }
+            onPositionChanged: mouse => {
+                if (!pressed) return
+                if (!dragged) {
+                    if (Math.hypot(mouse.x - origin.x, mouse.y - origin.y) < 8) return
+                    dragged = true
+                    tools.appendPoint(origin.x, origin.y)
+                    relay.start()
+                }
                 tools.appendPoint(mouse.x, mouse.y)
-                relay.start()
             }
-            onPositionChanged: (mouse) => {
-                if (pressed) tools.appendPoint(mouse.x, mouse.y)
-            }
-            onReleased: {
+            onReleased: mouse => {
                 relay.stop()
-                if (tools.localLine.length === 1) {
-                    marks.sendMark("point", tools.strokeFrame, tools.points, tools.stroke)
-                    tools.points = []
-                } else {
+                if (dragged) {
+                    tools.appendPoint(mouse.x, mouse.y)
                     tools.flush()
                     if (tools.points.length > 1) relay.restart()
+                } else {
+                    tools.appendPoint(mouse.x, mouse.y)
+                    marks.sendMark("point", tools.strokeFrame, tools.points, tools.stroke)
+                    tools.points = []
+                    tools.inspectAt(mouse.x, mouse.y, true)
                 }
                 linger.restart()
             }

@@ -33,7 +33,14 @@ ApplicationWindow {
     property bool showCameras: false
     property bool watchMenuOpen: false
     property bool fillScreen: false
-    property bool detailCapture: false
+    property alias detailCapture: dockSettings.detailCapture
+    property bool overlayAllowed: false
+    readonly property bool gameOverlay: host && call.sharing && Qt.application.state !== Qt.ApplicationActive
+    onGameOverlayChanged: {
+        actions.updateOverlay(gameOverlay)
+        if (gameOverlay) actions.displayMarks(JSON.stringify(hostMarks.visibleMarks))
+    }
+    onOverlayAllowedChanged: if (gameOverlay) actions.updateOverlay(true)
     property string message: ""
     property string backgroundReportText: ""
     property bool wasSharing: false
@@ -85,7 +92,7 @@ ApplicationWindow {
         host = false
         connecting = false
         requestedPermissions = false
-        watchMenuOpen = false
+        roomActions.close()
         showCameras = false
         watchTools.drawing = false
         setFull(false)
@@ -108,8 +115,9 @@ ApplicationWindow {
         if (!inRoom || call.choosing) return
         message = ""
         autoGame = true
+        actions.prepareHostMedia()
         actions.setCaptureQuality(detailCapture)
-        call.shareSize = "720"
+        call.shareSize = detailCapture ? "original" : "1080"
         call.shareFrameRate = 30
         call.share(true, false)
     }
@@ -144,19 +152,38 @@ ApplicationWindow {
     Settings {
         id: dockSettings
         category: "WatchPositions"
+        property bool detailCapture: false
         property bool menuRight: false
         property real menuLevel: .12
         property bool laserRight: true
         property real laserLevel: .50
     }
 
-    Component.onCompleted: backgroundReportText = actions.backgroundReport()
+    Component.onCompleted: {
+        backgroundReportText = actions.backgroundReport()
+        overlayAllowed = actions.overlayAllowed()
+    }
+
+    SpectateMarks {
+        id: hostMarks
+        roomUrl: window.annotationsUrl
+        token: window.token
+        receiving: window.host && window.call.sharing
+        hosting: true
+        showOthers: true
+        frameNow: () => window.call.annotationClock()
+        memberName: () => ""
+        onVisibleMarksChanged: if (window.gameOverlay) window.actions.displayMarks(JSON.stringify(visibleMarks))
+    }
+
 
     Connections {
         target: Qt.application
         function onStateChanged() {
-            if (Qt.application.state === Qt.ApplicationActive)
+            if (Qt.application.state === Qt.ApplicationActive) {
                 window.backgroundReportText = window.actions.backgroundReport()
+                window.overlayAllowed = window.actions.overlayAllowed()
+            }
             if (Qt.application.state === Qt.ApplicationActive &&
                     window.inRoom && !window.requestedPermissions)
                 permissionDelay.restart()
@@ -165,6 +192,10 @@ ApplicationWindow {
 
     Connections {
         target: window.actions
+        function onHostStroke(points, point, id) {
+            if (hostMarks.ready)
+                hostMarks.sendMark(point ? "point" : "trail", window.call.annotationClock(), JSON.parse(points), id)
+        }
         function onMicrophoneDenied() {
             window.message = "麦克风权限关闭，可在系统设置中开启。"
         }
@@ -176,6 +207,8 @@ ApplicationWindow {
             if (window.code && window.call.state === CallController.Idle)
                 window.leaveRoom(window.notice || "媒体连接已结束，请重新加入。")
         }
+        function onMutedChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
+        function onCameraChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
         function onSharingChanged() {
             if (window.call.sharing) {
                 window.wasSharing = true
@@ -213,6 +246,9 @@ ApplicationWindow {
             window.host = host
             window.annotationsUrl = annotationsUrl.toString()
             window.token = token
+            window.call.deafened = false
+            window.call.shareVolume = 1.0
+            window.call.roomVoiceVolume = 1.0
             window.call.openSpectateRoom(link, host, true)
             const peer = window.call.spectatePeerId()
             if (window.call.state === CallController.Idle || !peer.length) {
@@ -260,6 +296,12 @@ ApplicationWindow {
                 window.actions.requestRoomPermissions()
             }
         }
+    }
+
+    NicknameDialog {
+        id: nicknameDialog
+        parent: Overlay.overlay
+        session: window.roomSession
     }
 
     ScrollView {
@@ -423,20 +465,17 @@ ApplicationWindow {
                     onClicked: window.openRoom("")
                 }
 
-                RowLayout {
-                    visible: window.host
+                MobileButton {
+                    visible: window.host && !window.overlayAllowed
                     Layout.fillWidth: true
-                    MobileButton {
-                        visible: window.actions.audioAvailable
-                        text: window.call.muted ? "开麦" : "关麦"
-                        enabled: window.inRoom
-                        onClicked: window.actions.toggleMicrophone()
-                    }
-                    MobileButton {
-                        text: window.call.camera ? "关闭摄像头" : "打开摄像头"
-                        enabled: window.inRoom
-                        onClicked: window.call.camera = !window.call.camera
-                    }
+                    text: "允许游戏内悬浮控件"
+                    onClicked: window.actions.requestOverlay()
+                }
+
+                MobileButton {
+                    Layout.fillWidth: true
+                    text: window.call.name ? "我的昵称 · " + window.call.name : "设置昵称"
+                    onClicked: nicknameDialog.edit(window.call.name)
                 }
 
                 RowLayout {
@@ -446,14 +485,14 @@ ApplicationWindow {
                         compact: true
                         selected: !window.detailCapture
                         enabled: !window.call.sharing && !window.call.choosing
-                        text: "流畅"
+                        text: "标准"
                         onClicked: window.detailCapture = false
                     }
                     MobileButton {
                         compact: true
                         selected: window.detailCapture
                         enabled: !window.call.sharing && !window.call.choosing
-                        text: "清晰"
+                        text: "高清"
                         onClicked: window.detailCapture = true
                     }
                     MobileButton {
@@ -546,84 +585,41 @@ ApplicationWindow {
             symbol: "menu"
             label: window.watchMenuOpen ? "收起房间控件" : "展开房间控件"
             selected: window.watchMenuOpen
-            onActivated: window.watchMenuOpen = !window.watchMenuOpen
+            onActivated: roomActions.open()
             onDocked: (right, level) => {
                 dockSettings.menuRight = right
                 dockSettings.menuLevel = level
             }
         }
 
-        Frame {
-            id: watchBar
-            objectName: "watchBar"
-            visible: window.watchMenuOpen
-            x: Math.max(theater.margins.left + 4,
-                Math.min(theater.width - theater.margins.right - width - 4,
-                    menuButton.rightEdge ? menuButton.x - width - 5 : menuButton.x + menuButton.width + 5))
-            y: Math.max(theater.margins.top + 4,
-                Math.min(theater.height - theater.margins.bottom - height - 4, menuButton.y))
-            padding: 8
-            background: Rectangle { color: "#ee172723"; radius: 13; border.color: "#6682948d" }
-            ColumnLayout {
-                anchors.fill: parent
-                spacing: 6
-                RowLayout {
-                    Layout.fillWidth: true
-                    Label {
-                        Layout.fillWidth: true
-                        text: window.code
-                        color: "#dcece5"
-                        font.pixelSize: 14
-                        font.letterSpacing: 1
-                    }
-                    MobileButton {
-                        compact: true
-                        text: "复制"
-                        onClicked: window.call.copy(window.code)
-                    }
-                }
-                RowLayout {
-                    spacing: 4
-                    WatchIcon {
-                        visible: window.actions.audioAvailable
-                        symbol: window.call.muted ? "mic-off" : "mic"
-                        text: window.call.muted ? "开麦" : "关麦"
-                        selected: !window.call.muted
-                        onClicked: window.actions.toggleMicrophone()
-                    }
-                    WatchIcon {
-                        symbol: window.call.camera ? "camera" : "camera-off"
-                        text: window.call.camera ? "关闭摄像头" : "打开摄像头"
-                        selected: window.call.camera
-                        onClicked: window.call.camera = !window.call.camera
-                    }
-                    WatchIcon {
-                        visible: window.call.cameras > 0 || window.call.camera
-                        symbol: "people"
-                        text: window.showCameras ? "隐藏成员视频" : "显示成员视频"
-                        selected: window.showCameras
-                        onClicked: window.showCameras = !window.showCameras
-                    }
-                    WatchIcon {
-                        symbol: "fit"
-                        text: window.fillScreen ? "完整画面" : "铺满画面"
-                        selected: !window.fillScreen
-                        onClicked: window.fillScreen = !window.fillScreen
-                    }
-                }
-                RowLayout {
-                    MobileButton {
-                        compact: true
-                        text: "退出"
-                        onClicked: window.leaveRoom("")
-                    }
-                    MobileButton {
-                        compact: true
-                        text: window.full ? "竖屏" : "全屏"
-                        onClicked: window.setFull(!window.full)
-                    }
-                }
+        RoomActionSheet {
+            id: roomActions
+            parent: Overlay.overlay
+            code: window.code
+            nickname: window.call.name
+            audioAvailable: window.actions.audioAvailable
+            muted: window.call.muted
+            camera: window.call.camera
+            camerasAvailable: window.call.cameras > 0 || window.call.camera
+            showCameras: window.showCameras
+            fillScreen: window.fillScreen
+            full: window.full
+            inRoom: window.inRoom
+            onOpened: window.watchMenuOpen = true
+            onClosed: window.watchMenuOpen = false
+            onCopyCode: {
+                window.call.copy(window.code)
+                close()
+                window.message = "已复制房间码"
+                clearHint.restart()
             }
+            onEditNickname: { close(); nicknameDialog.edit(window.call.name) }
+            onToggleMic: window.actions.toggleMicrophone()
+            onToggleCamera: window.actions.toggleCamera()
+            onToggleCameras: window.showCameras = !window.showCameras
+            onToggleFit: window.fillScreen = !window.fillScreen
+            onEnterFullScreen: { close(); window.setFull(true) }
+            onLeaveRoom: window.leaveRoom("")
         }
 
         Row {
@@ -689,7 +685,7 @@ ApplicationWindow {
             selected: watchTools.drawing
             onActivated: {
                 if (!watchTools.ready) return
-                window.watchMenuOpen = false
+                roomActions.close()
                 watchTools.drawing = !watchTools.drawing
             }
             onDocked: (right, level) => {

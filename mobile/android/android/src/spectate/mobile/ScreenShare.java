@@ -38,7 +38,7 @@ public final class ScreenShare {
     private static final String TAG = "ratcast";
     /** How long project() waits for the dedicated foreground service. */
     private static final long FOREGROUND_MILLIS = 5000;
-    private static volatile int nextLongestSide = 1280;
+    private static volatile int nextLongestSide = 1728;
 
     /** The share ScreenConsent asks for; null when none is asking. */
     private static ScreenShare asking;
@@ -56,9 +56,12 @@ public final class ScreenShare {
     private ProjectionService.Session projectionSession;
     private final int longestSide = nextLongestSide;
     private volatile int[] contentSize;
+    private static volatile int[] overlayCaptureSize;
+
+    public static int[] capturedSize() { return overlayCaptureSize; }
 
     public static void setQuality(boolean detail) {
-        nextLongestSide = detail ? 1920 : 1280;
+        nextLongestSide = detail ? 1920 : 1728;
     }
 
     public ScreenShare(Context context) {
@@ -153,6 +156,7 @@ public final class ScreenShare {
             public void onCapturedContentResize(int width, int height) {
                 if (width <= 0 || height <= 0) return;
                 contentSize = new int[] {width, height};
+                overlayCaptureSize = contentSize;
                 Log.i(TAG, "projection content " + width + "x" + height
                         + ", longest side budget " + longestSide);
             }
@@ -163,6 +167,7 @@ public final class ScreenShare {
                 projectionSession.stop("系统结束了录屏会话");
             }
         }, main);
+        overlayCaptureSize = null;
         projectionSession.startedProjection();
         return true;
     }
@@ -254,6 +259,7 @@ public final class ScreenShare {
 
     /** The screen shared no more: the display and projection let go. */
     public void close() {
+        overlayCaptureSize = null;
         if (projectionSession != null) projectionSession.stop("共享已停止");
         if (display != null) display.release();
         display = null;

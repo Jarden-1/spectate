@@ -16,6 +16,7 @@ public:
 
     Q_INVOKABLE void open(const QString& code);
     Q_INVOKABLE void bindPeer(const QString& peer);
+    Q_INVOKABLE void saveNickname(const QString& input);
     Q_INVOKABLE void close();
 
 Q_SIGNALS:
@@ -24,6 +25,7 @@ Q_SIGNALS:
     void requestFailed(const QString& message);
     void peersChanged(const QStringList& peers);
     void membershipLost(const QString& message);
+    void nicknameFinished(const QString& name, const QString& error);
     void closed();
 
 private:

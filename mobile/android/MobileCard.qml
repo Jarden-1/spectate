@@ -7,6 +7,16 @@ Popup {
     required property var card
     signal dismissed()
     property bool enchants: false
+    readonly property var builtinArt: {
+        const urls = {}
+        const keys = ["ammo", "burn", "charge", "coins", "cooldown", "crit", "damage",
+            "flying", "freeze", "haste", "heal", "health", "multicast", "poison",
+            "rage", "regen", "reload", "shield", "slow", "xp", "clock-face",
+            "hero/default", "hero/vanessa", "hero/dooley", "hero/jules", "hero/karnok",
+            "hero/mak", "hero/pygmalien", "hero/stelle", "hero/thedragons"]
+        for (const key of keys) urls[key] = "qrc:/spectate/card-art/" + key + ".png"
+        return urls
+    }
     modal: true
     padding: 8
     closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
@@ -36,7 +46,7 @@ Popup {
             Layout.preferredHeight: preferredHeight
             surface: panel.parent
             videoRect: Qt.rect(0, 0, 0, 0)
-            cardArt: ({})
+            cardArt: panel.builtinArt
             card: panel.card
             touchMode: true
             inspectEnchants: panel.enchants
