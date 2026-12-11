@@ -22,6 +22,8 @@ import android.view.Surface;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import spectate.mobile.ScreenEvents;
+
 /**
  * The screen shared through MediaProjection, for the engine's captures of
  * the screen and of what the applications play (engine/src/android/
@@ -164,7 +166,7 @@ public final class ScreenShare {
             @Override
             public void onStop() {
                 stopped = true;
-                projectionSession.stop(ProjectionService.screenReady(application)
+                projectionSession.stop(ScreenEvents.isReady(application)
                         ? "系统结束了录屏会话" : ProjectionService.SCREEN_OFF);
             }
         }, main);

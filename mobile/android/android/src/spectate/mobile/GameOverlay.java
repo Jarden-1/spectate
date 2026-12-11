@@ -1,7 +1,6 @@
 package spectate.mobile;
 
 import android.app.Activity;
-import android.app.KeyguardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -19,7 +18,6 @@ import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.PowerManager;
 import android.os.SystemClock;
 import android.provider.Settings;
 import android.util.Log;
@@ -83,17 +81,10 @@ public final class GameOverlay {
         });
     }
 
-    private static boolean canShow(Context context) {
-        PowerManager screen = context.getSystemService(PowerManager.class);
-        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
-        return (screen == null || screen.isInteractive())
-                && (keyguard == null || !keyguard.isKeyguardLocked());
-    }
-
     public static void update(Activity activity, boolean shown, boolean muted, boolean camera,
                               boolean micAvailable, boolean starting) {
         main.post(() -> {
-            if (!shown || !allowed(activity) || !canShow(activity)) {
+            if (!shown || !allowed(activity) || !ScreenEvents.isReady(activity)) {
                 if (current != null) current.close();
                 current = null;
                 return;

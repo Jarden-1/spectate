@@ -23,6 +23,7 @@
 class MobileActions final : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool audioAvailable READ audioAvailable CONSTANT)
+    Q_PROPERTY(bool screenAvailable READ screenAvailable NOTIFY screenAvailableChanged)
     Q_PROPERTY(bool quitting READ quitting NOTIFY quittingChanged)
     Q_PROPERTY(bool microphoneStarting READ microphoneStarting NOTIFY microphoneStartingChanged)
 
@@ -37,6 +38,30 @@ public:
     bool audioAvailable() const { return SPECTATE_ANDROID_AUDIO; }
     bool quitting() const { return quitting_; }
     bool microphoneStarting() const { return microphoneStarting_; }
+
+    bool screenAvailable() const { return screenAvailable_; }
+
+    void watchScreen(bool enabled) {
+        const auto context = QNativeInterface::QAndroidApplication::context();
+        if (!context.isValid()) return;
+        if (enabled) refreshScreenAvailable();
+        QJniObject::callStaticMethod<void>("spectate/mobile/ScreenEvents", "watch",
+            "(Landroid/content/Context;Z)V", context.object(), jboolean(enabled));
+    }
+
+    Q_INVOKABLE void refreshScreenAvailable() {
+        const auto context = QNativeInterface::QAndroidApplication::context();
+        if (context.isValid())
+            setScreenAvailable(QJniObject::callStaticMethod<jboolean>(
+                "spectate/mobile/ScreenEvents", "isReady", "(Landroid/content/Context;)Z",
+                context.object()));
+    }
+
+    void setScreenAvailable(bool ready) {
+        if (screenAvailable_ == ready) return;
+        screenAvailable_ = ready;
+        Q_EMIT screenAvailableChanged();
+    }
 
     MobileMicrophone::Report microphoneReporter() {
         const auto attempt = microphoneAttempt_;
@@ -211,6 +236,7 @@ Q_SIGNALS:
     void microphoneFailed(const QString& message);
     void microphoneStartingChanged();
     void hostStroke(const QString& points, bool point, qint64 id);
+    void screenAvailableChanged();
     void quittingChanged();
 
 private:
@@ -294,6 +320,7 @@ private:
     bool microphoneStarting_ = false;
     bool cameraPending_ = false;
     bool quitting_ = false;
+    bool screenAvailable_ = true;
 };
 
 namespace {
@@ -315,6 +342,14 @@ extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_stroke(
             if (actionsForOverlay) actionsForOverlay->overlayStroke(value, point, id);
         }, Qt::QueuedConnection);
     }
+}
+
+extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_ScreenEvents_readyChanged(
+        JNIEnv*, jclass, jboolean ready) {
+    if (auto* app = QCoreApplication::instance())
+        QMetaObject::invokeMethod(app, [ready] {
+            if (actionsForOverlay) actionsForOverlay->setScreenAvailable(ready);
+        }, Qt::QueuedConnection);
 }
 
 int main(int argc, char* argv[]) {
@@ -356,6 +391,7 @@ int main(int argc, char* argv[]) {
         call.setName(name);
     });
     actionsForOverlay = &actions;
+    actions.watchScreen(true);
     app.installEventFilter(&actions);
     QQmlApplicationEngine engine;
     engine.setInitialProperties({
@@ -366,6 +402,7 @@ int main(int argc, char* argv[]) {
     engine.loadFromModule(QStringLiteral("Spectate.Mobile"), QStringLiteral("Main"));
     const int result = engine.rootObjects().isEmpty() ? 1 : app.exec();
     actionsForOverlay = nullptr;
+    actions.watchScreen(false);
     actions.onLeave();
     call.leave();
     QMetaObject::invokeMethod(audioWorker, [] {}, Qt::BlockingQueuedConnection);

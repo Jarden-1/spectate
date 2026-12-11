@@ -36,12 +36,13 @@ ApplicationWindow {
     property alias detailCapture: sharingSettings.detailCapture
     property bool viewerSuspended: false
     property bool overlayAllowed: false
-    readonly property bool gameOverlay: host && call.sharing && Qt.application.state !== Qt.ApplicationActive
+    readonly property bool gameOverlay: host && call.sharing && actions.screenAvailable && Qt.application.state !== Qt.ApplicationActive
     onGameOverlayChanged: {
         actions.updateOverlay(gameOverlay)
         if (gameOverlay) actions.displayMarks(JSON.stringify(hostMarks.visibleMarks))
     }
     onOverlayAllowedChanged: if (gameOverlay) actions.updateOverlay(true)
+    onWatchingChanged: if (watching && !actions.screenAvailable) suspendViewer()
     property string message: ""
     property string backgroundReportText: ""
     property bool wasSharing: false
@@ -119,7 +120,9 @@ ApplicationWindow {
     }
 
     function resumeWatching() {
-        if (watching && viewerSuspended) resumeViewer.restart()
+        if (watching && viewerSuspended && actions.screenAvailable &&
+                Qt.application.state === Qt.ApplicationActive)
+            resumeViewer.restart()
     }
 
     function openGame() {
@@ -204,6 +207,7 @@ ApplicationWindow {
                     Qt.application.state === Qt.ApplicationHidden)
                 window.suspendViewer()
             if (Qt.application.state === Qt.ApplicationActive) {
+                window.actions.refreshScreenAvailable()
                 window.resumeWatching()
                 window.backgroundReportText = window.actions.backgroundReport()
                 window.overlayAllowed = window.actions.overlayAllowed()
@@ -216,6 +220,10 @@ ApplicationWindow {
 
     Connections {
         target: window.actions
+        function onScreenAvailableChanged() {
+            if (window.actions.screenAvailable) window.resumeWatching()
+            else window.suspendViewer()
+        }
         function onHostStroke(points, point, id) {
             if (hostMarks.ready)
                 hostMarks.sendMark(point ? "point" : "trail", window.call.annotationClock(), JSON.parse(points), id)
@@ -315,7 +323,8 @@ ApplicationWindow {
     Timer {
         id: resumeViewer
         interval: 120
-        onTriggered: if (window.watching && Qt.application.state === Qt.ApplicationActive)
+        onTriggered: if (window.watching && window.actions.screenAvailable &&
+                          Qt.application.state === Qt.ApplicationActive)
             window.viewerSuspended = false
     }
     Timer {

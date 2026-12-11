@@ -4,7 +4,6 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
 import android.app.ApplicationExitInfo;
-import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -29,6 +28,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import spectate.mobile.GameOverlay;
+import spectate.mobile.ScreenEvents;
 
 /** Owns a user-authorized screen projection and permits the room microphone while sharing. */
 public final class ProjectionService extends Service {
@@ -63,12 +63,6 @@ public final class ProjectionService extends Service {
         IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenEvents, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(screenEvents, filter);
-    }
-
-    static boolean screenReady(Context context) {
-        PowerManager power = context.getSystemService(PowerManager.class);
-        KeyguardManager lock = context.getSystemService(KeyguardManager.class);
-        return (power == null || power.isInteractive()) && (lock == null || !lock.isKeyguardLocked());
     }
 
     public static boolean endedOnScreenOff(Context context) {
@@ -124,7 +118,7 @@ public final class ProjectionService extends Service {
 
     static Session begin(Activity activity) {
         Context app = activity.getApplicationContext();
-        if (!screenReady(app)) return null;
+        if (!ScreenEvents.isReady(app)) return null;
         synchronized (LOCK) {
             if (active != null) return null;
             Session session = new Session(app, ++nextId);
@@ -165,7 +159,7 @@ public final class ProjectionService extends Service {
                 // Even a start cancelled while queued must satisfy Android's
                 // startForegroundService contract before stopping this instance.
                 promote(id, session != null);
-                if (session == null || !screenReady(this)) {
+                if (session == null || !ScreenEvents.isReady(this)) {
                     if (session != null) session.endLocked(SCREEN_OFF);
                     stopSelf(startId);
                     return START_NOT_STICKY;
