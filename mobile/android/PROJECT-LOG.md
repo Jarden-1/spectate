@@ -1,6 +1,6 @@
 # Spectate 安卓端项目记录
 
-最近更新 2026-12-12 · 当前阶段 **0.1.18 手机房主切屏、声音、弹幕与查卡，等荣耀与电脑复测** · 桌面对照 `eb89a2a` / Windows `0.3.0-dev.53`
+最近更新 2026-12-12 · 当前阶段 **0.1.20 后台下载已发内测，等待荣耀实机和电脑复测** · 桌面对照 `db8cc63` / Windows `0.3.0-dev.55`
 
 安卓问题按编号查阅 [ISSUES.md](ISSUES.md)，收到反馈先登记。
 
@@ -412,3 +412,7 @@ SP-304 至 SP-307。用户补充游戏声音、房主菜单复制、电脑与手
 spectate-review 对比 192223a。检查 AppUpdates 前台大厅、UpdateDownloadService 的 dataSync 生命周期、UpdateTransfer 回调编号、UpdatePackage 缓存校验和 FileProvider。更新手册登记串行检查与下载、显式取消、回大厅安装确认和进程终止限制。无协议调整，未发现阻塞。Windows 用例首次失败及复测见 SP-315。
 
 cmake --build <安卓构建目录> --target apk、javac 与 java 运行 UpdateTransferTest 和 UpdateReleaseTest、zipalign -P 16、apksigner、publish-preview.py 本地校验通过。APK 0.1.20 版本码 21，89,269,437 字节，SHA-256 为 90e3d1f6675b49dbe694859819f13b3943701287b4a06de505b63a0ec7e45c8c。adb devices 为空。真机验证需用本版下载后续更新，检查关闭进度、切游戏、锁屏、回大厅、取消重试和授权安装。
+
+### 0.1.20 内测发布回查
+
+提交 db8cc63 已合并 main。仅推送安卓受限渠道。用 publish-preview.py 分阶段上传，源站通过本机 HTTPS 回读完整包，保留域名、证书与渠道校验，SHA-256 一致后按脚本发布清单。本机公网匿名访问 APK 返回 403，授权读取头、中、尾各 4096 字节返回 206，与签名包一致。用 UpdateRelease.latest 和 copyVerified 核对线上版本与桌面 APK，确认 0.1.19 可升级到 0.1.20，同版及更高版本忽略。公网完整下载较慢，源站全量和公网分段核验后结束重复下载。设备未连接，SP-316 与历史真机待测项保留。
