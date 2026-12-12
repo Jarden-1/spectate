@@ -49,7 +49,7 @@ Item {
     Component {
         id: fakeRoom
         QtObject {
-            signal roomOpened(string code, string link, bool host, url annotationsUrl, string token)
+            signal roomOpened(string code, string link, bool host, url annotationsUrl, string token, string directory, bool restored)
             signal requestFailed(string message)
             signal peersChanged(var peers)
             signal membershipLost(string message)
@@ -59,7 +59,13 @@ Item {
                 if (name === "保留") nicknameFinished("", "这个昵称不可用")
                 else nicknameFinished(name, "")
             }
-            function open(code) { roomOpened(code || "QWER2345", "rats://test", !code, "", "") }
+            property var lastCards: []
+            property double lastFrame: 0
+            function sendCards(cards, frame) { lastCards = cards; lastFrame = frame }
+            property int wakes: 0
+            function wake() { ++wakes }
+            function restoreHost() { requestFailed("") }
+            function open(code) { roomOpened(code || "QWER2345", "rats://test", !code, "", "", code ? "" : "host", false) }
             function bindPeer(peer) { peersChanged([peer]) }
             function close() { closed() }
         }
@@ -82,6 +88,7 @@ Item {
             signal hostStroke(string points, bool point, double id)
             signal hostDetailChanged(var cards, double frame)
             signal resumeSharingRequested()
+            signal encoderStalled()
             signal stopSharingRequested()
             function showResumeControl(visible) {}
             signal closeRoomRequested()
@@ -95,6 +102,8 @@ Item {
             function toggleMicrophone() {}
             function toggleCamera() {}
             function openGame() { return true }
+            property string hostDir: ""
+            function setHostDirectory(dir) { hostDir = dir }
             function setHosting(value) { hosting = value }
             function setWide(next) { wide = next }
             function setCaptureQuality(next) { limit = next }
@@ -181,27 +190,21 @@ Item {
         verify(!page.fillScreen)
     }
 
-    function test_pendingCardsFlushedOnceAndNotAcrossRooms() {
+    function test_cardsDoNotWaitForLaserPollOrCrossRooms() {
         const page = newWindow()
         page.openRoom("")
         page.call.sharing = true
-        const marks = findChild(page.contentItem, "hostMarks")
-        page.actions.hostDetailChanged([{id: "old"}], 100)
+        verify(!findChild(page.contentItem, "hostMarks").ready)
         page.actions.hostDetailChanged([{id: "new"}], 200)
-        compare(marks.queuedCards.cards[0].id, "new")
-        compare(marks.lastCardsAt, 0)
-        marks.roomUrl = "http://127.0.0.1:1/annotations"
-        marks.token = "test"
-        marks.ready = true
-        page.actions.hostDetailChanged([{id: "new"}], 200)
-        marks.flushCards()
-        compare(JSON.parse(marks.lastCardsKey)[0].id, "new")
-        compare(marks.queuedCards, null)
-        marks.ready = false
-        page.actions.hostDetailChanged([{id: "stale"}], 300)
+        compare(page.roomSession.lastCards[0].id, "new")
+        compare(page.roomSession.lastFrame, 200)
         page.call.sharing = false
-        compare(marks.queuedCards, null)
+        page.actions.hostDetailChanged([{id: "stale"}], 300)
+        compare(page.roomSession.lastFrame, 200)
         page.leaveRoom("")
+        page.openRoom("QWER2345")
+        page.actions.hostDetailChanged([{id: "old"}], 400)
+        compare(page.roomSession.lastFrame, 200)
     }
 
     function test_mobileFitAndCoverWithDifferentSourceRatios() {
@@ -275,13 +278,13 @@ Item {
         const skill = {id: "android-detail-2", kind: "skill", skill: true, name: "再生",
             tier: 0, rect: [.4, .3, .15, .15], details: "获得再生"}
         page.actions.hostDetailChanged([monster, skill], 1000)
-        compare(JSON.parse(marks.lastCardsKey)[0].name, monster.name)
-        compare(JSON.parse(marks.lastCardsKey)[0].kind, "monster")
-        compare(JSON.parse(marks.lastCardsKey)[0].health, monster.health)
-        compare(JSON.parse(marks.lastCardsKey)[1].kind, "skill")
-        compare(JSON.parse(marks.lastCardsKey)[1].details, skill.details)
+        compare(page.roomSession.lastCards[0].name, monster.name)
+        compare(page.roomSession.lastCards[0].kind, "monster")
+        compare(page.roomSession.lastCards[0].health, monster.health)
+        compare(page.roomSession.lastCards[1].kind, "skill")
+        compare(page.roomSession.lastCards[1].details, skill.details)
         page.actions.hostDetailChanged([], 2000)
-        compare(marks.lastCardsKey, "[]")
+        compare(page.roomSession.lastCards.length, 0)
     }
 
     function test_pcLaserUsesTheRoomNickname() {
@@ -395,6 +398,36 @@ Item {
         page.actions.audioAvailable = false
         page.beginSharing()
         verify(!page.call.withSound)
+    }
+
+    function test_recoveryRequiresFreshConsentAndNeverReusesIdentityAsViewer() {
+        const page = newWindow()
+        page.connecting = true
+        page.roomSession.roomOpened("QWER2345", "rats://test", true, "", "", "host", true)
+        verify(page.inRoom && page.host && page.resumeNeeded)
+        verify(!page.call.sharing && !page.call.choosing && page.call.muted)
+        compare(page.actions.hostDir, "host")
+        page.actions.screenAvailable = false
+        page.actions.screenAvailable = true
+        compare(page.roomSession.wakes, 1)
+        page.leaveRoom("")
+        page.openRoom("QWER2345")
+        compare(page.actions.hostDir, "")
+        verify(!page.resumeNeeded)
+    }
+
+    function test_stallKeepsHostAndWaitsForConsent() {
+        const page = newWindow()
+        page.openRoom("")
+        page.call.sharing = true
+        page.actions.screenAvailable = false
+        page.actions.encoderStalled()
+        page.actions.screenAvailable = true
+        verify(page.inRoom && page.resumeNeeded && !page.call.sharing && !page.call.choosing)
+        compare(page.code, "QWER2345")
+        page.leaveRoom("")
+        page.actions.encoderStalled()
+        verify(!page.resumeNeeded)
     }
 
     function test_hostSleepKeepsRoomAndExplainsRestart() {

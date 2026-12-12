@@ -11,7 +11,6 @@ import android.text.TextPaint;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.KeyEvent;
-import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.inputmethod.EditorInfo;
@@ -42,6 +41,27 @@ final class OverlayChat {
     private final Line[] lanes = new Line[3];
     private final ArrayDeque<String> waiting = new ArrayDeque<>();
     private LinearLayout editor;
+    private Button submit;
+    private EditText draft;
+    private static volatile long activeRequest;
+
+    static boolean pending(long request) {
+        return request != 0 && activeRequest == request;
+    }
+    private static long sequence;
+    private long pending;
+
+    void result(long request, boolean accepted) {
+        if (pending != request || submit == null) return;
+        activeRequest = pending = 0;
+        if (accepted) dismiss();
+        else {
+            draft.setEnabled(true);
+            submit.setEnabled(true);
+            submit.setText("重试");
+            GameOverlay.toast(layer.getContext(), "弹幕未发出，请确认观众已连接后重试");
+        }
+    }
 
     OverlayChat(View layer, WindowManager windows, String room) {
         this.layer = layer;
@@ -111,25 +131,32 @@ final class OverlayChat {
         send.setOnClickListener(v -> {
             String text = input.getText().toString().trim();
             if (text.isEmpty() || editor != bar || ScreenEvents.sleeping()) return;
-            GameOverlay.sendChat(room, text);
-            dismiss();
+            if (pending != 0) return;
+            activeRequest = pending = ++sequence;
+            draft = input;
+            input.setEnabled(false);
+            submit = send;
+            send.setEnabled(false);
+            send.setText("发送中");
+            GameOverlay.sendChat(room, text, pending);
         });
         input.setOnEditorActionListener((v, action, event) -> {
-            if (action != EditorInfo.IME_ACTION_SEND) return false;
+            if (event != null && event.getKeyCode() == KeyEvent.KEYCODE_ENTER) {
+                if (event.getAction() == KeyEvent.ACTION_UP) send.performClick();
+                return true;
+            }
+            if (action != EditorInfo.IME_ACTION_SEND && action != EditorInfo.IME_ACTION_DONE) return false;
             return send.performClick();
         });
         bar.addView(send);
         Button cancel = action(context, "取消");
         cancel.setOnClickListener(v -> dismiss());
         bar.addView(cancel);
-        bar.setOnTouchListener((v, e) -> {
-            if (e.getActionMasked() != MotionEvent.ACTION_OUTSIDE) return false;
-            dismiss();
-            return true;
-        });
+        // The keyboard and its candidate strip are separate windows. An
+        // outside touch there must not cancel the draft before IME_ACTION_SEND.
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 Math.min(dp(520), layer.getWidth()), -2, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
                 PixelFormat.TRANSLUCENT);
         params.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
         params.softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE;
@@ -159,6 +186,10 @@ final class OverlayChat {
     private void dismiss() {
         LinearLayout bar = editor;
         editor = null;
+        submit = null;
+        draft = null;
+        if (activeRequest == pending) activeRequest = 0;
+        pending = 0;
         if (bar == null || bar.getParent() == null) return;
         try {
             windows.removeView(bar);

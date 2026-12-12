@@ -1,5 +1,8 @@
 #include "room_session.h"
 
+#include <QDateTime>
+#include <QElapsedTimer>
+#include <QFile>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -7,9 +10,11 @@
 #include <QNetworkReply>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QStandardPaths>
 #include <QTimer>
 #include <QUuid>
 
+#include <algorithm>
 #include <utility>
 
 namespace {
@@ -48,7 +53,8 @@ QJsonObject readJson(QNetworkReply* reply) {
 
 QString nicknameError(int status, const QJsonObject& body) {
     const QString error = body.value(QStringLiteral("error")).toString();
-    if (error == QStringLiteral("reserved_nickname")) return QObject::tr("这个昵称不可用，请换一个。");
+    if (error == QStringLiteral("reserved_nickname"))
+        return QObject::tr("这个昵称不可用，请换一个。");
     if (error == QStringLiteral("invalid_nickname")) return QObject::tr("昵称格式无效，请换一个。");
     if (status == 403 || status == 404) return QObject::tr("房间状态已变化，请重试。");
     return QObject::tr("保存昵称失败，请检查网络后重试。");
@@ -62,6 +68,58 @@ class RoomWorker final : public QObject {
 
 public:
     RoomWorker(QUrl service, QString key) : service_(std::move(service)), key_(std::move(key)) {}
+
+    void restoreHost() {
+        if (closing_ || pending_ || !token_.isEmpty()) return;
+        QSettings saved;
+        saved.beginGroup(QStringLiteral("rooms/recovery"));
+        const auto code = saved.value("code").toString();
+        const auto now = QDateTime::currentMSecsSinceEpoch();
+        const auto at = saved.value("at").toLongLong();
+        const auto peer = saved.value("peer").toString();
+        // An old timestamp only rules out stale recovery. The server alone
+        // decides if the token and peer still own this lease.
+        if (at > now || at < now - 35000 || !roomCode.match(code).hasMatch() ||
+            !peerId.match(peer).hasMatch() || saved.value("service").toUrl() != service_ ||
+            !QFile::exists(hostDir() + "/identity.key") ||
+            saved.value("token").toString().isEmpty() || saved.value("link").toString().isEmpty()) {
+            forgetHost();
+            Q_EMIT requestFailed({});
+            return;
+        }
+        host_ = restoring_ = true;
+        path_ = "/rooms/" + code;
+        token_ = saved.value("token").toString();
+        link_ = saved.value("link").toString();
+        peer_ = peer;
+        poll();
+    }
+
+    // The Qt Quick animation clock can pause while the game owns the
+    // display. Drive host uploads on the lease worker, independently of
+    // rendering and of the long poll for other members' laser strokes.
+    void sendCards(const QVariantList& cards, double frame) {
+        if (!host_ || restoring_ || peer_.isEmpty() || frame <= 0) return;
+        QJsonObject packet{{"kind", "cards"},
+                           {"frame", qint64(frame)},
+                           {"cards", QJsonArray::fromVariantList(cards)}};
+        queuedCards_ = QJsonDocument(packet).toJson(QJsonDocument::Compact);
+        if (queuedCards_.size() > 65536) {
+            queuedCards_.clear();
+            Q_EMIT cardStatus(tr("卡片超出发送上限"));
+            return;
+        }
+        cardRetries_ = 0;
+        flushCards();
+    }
+
+    void wake() {
+        if (!host_ || !lease_ || !lease_->isActive() || restoring_) return;
+        // A suspended socket may still be waiting on the old network.
+        if (auto* reply = std::exchange(pending_, nullptr)) reply->abort();
+        network()->clearConnectionCache();
+        poll();
+    }
 
     void open(const QString& input) {
         if (closing_ || pending_ || !token_.isEmpty()) return;
@@ -87,7 +145,8 @@ public:
 
         const QString path = host ? QStringLiteral("/rooms")
                                   : QStringLiteral("/rooms/") + code + QStringLiteral("/join");
-        auto* reply = network()->post(request(path), QJsonDocument(body).toJson(QJsonDocument::Compact));
+        auto* reply =
+            network()->post(request(path), QJsonDocument(body).toJson(QJsonDocument::Compact));
         pending_ = reply;
         connect(reply, &QNetworkReply::finished, this, [this, reply, host, code] {
             reply->deleteLater();
@@ -116,13 +175,23 @@ public:
             path_ = QStringLiteral("/rooms/") + openedCode;
             host_ = host;
             token_ = token;
+            if (host_) {
+                forgetHost();
+                link_ = link;
+            }
             Q_EMIT roomOpened(openedCode, link, host,
-                              request(path_ + QStringLiteral("/annotations")).url(), token_);
+                              request(path_ + QStringLiteral("/annotations")).url(), token_,
+                              host ? hostDir() : QString{}, false);
         });
     }
 
     void bindPeer(const QString& peer) {
         if (token_.isEmpty() || !peerId.match(peer).hasMatch()) return;
+        if (!peer_.isEmpty() && peer != peer_) {
+            reset();
+            Q_EMIT membershipLost(tr("房间身份已变化，无法恢复共享。"));
+            return;
+        }
         peer_ = peer;
         if (!lease_) {
             lease_ = new QTimer(this);
@@ -146,9 +215,11 @@ public:
             return;
         }
         const QString path = token.isEmpty() ? QStringLiteral("/nicknames/check")
-            : path_ + QStringLiteral("/members/") + peer_ + QStringLiteral("/nickname");
+                                             : path_ + QStringLiteral("/members/") + peer_ +
+                                                   QStringLiteral("/nickname");
         const QJsonObject body{{QStringLiteral("name"), name}};
-        auto* reply = network()->post(request(path, token), QJsonDocument(body).toJson(QJsonDocument::Compact));
+        auto* reply = network()->post(request(path, token),
+                                      QJsonDocument(body).toJson(QJsonDocument::Compact));
         nicknameReply_ = reply;
         connect(reply, &QNetworkReply::finished, this, [this, reply, token, name] {
             reply->deleteLater();
@@ -159,8 +230,9 @@ public:
             }
             const int status = statusOf(reply);
             const QJsonObject result = readJson(reply);
-            const bool accepted = token.isEmpty() ? result.value(QStringLiteral("ok")).toBool()
-                                                 : result.value(QStringLiteral("nicknames")).isObject();
+            const bool accepted = token.isEmpty()
+                                      ? result.value(QStringLiteral("ok")).toBool()
+                                      : result.value(QStringLiteral("nicknames")).isObject();
             if (status == 200 && accepted)
                 Q_EMIT nicknameFinished(name, {});
             else
@@ -187,13 +259,14 @@ public:
     }
 
 Q_SIGNALS:
-    void roomOpened(const QString& code, const QString& link, bool host,
-                    const QUrl& annotationsUrl, const QString& token);
+    void roomOpened(const QString& code, const QString& link, bool host, const QUrl& annotationsUrl,
+                    const QString& token, const QString& directory, bool restored);
     void requestFailed(const QString& message);
     void peersChanged(const QStringList& peers);
     void membershipLost(const QString& message);
     void nicknameFinished(const QString& name, const QString& error);
     void closed();
+    void cardStatus(const QString& report);
 
 private:
     QNetworkAccessManager* network() {
@@ -215,7 +288,72 @@ private:
         return request;
     }
 
+    void flushCards() {
+        if (cardReply_ || queuedCards_.isEmpty() || cardDelay_) return;
+        if (lastPost_.isValid() && lastPost_.elapsed() < 205) {
+            delayCards(int(205 - lastPost_.elapsed()));
+            return;
+        }
+        lastPost_.start();
+        const QByteArray packet = std::exchange(queuedCards_, {});
+        auto req = request(path_ + "/annotations", token_);
+        req.setTransferTimeout(1600);
+        cardReply_ = network()->post(req, packet);
+        connect(cardReply_, &QNetworkReply::finished, this, [this, reply = cardReply_, packet] {
+            reply->deleteLater();
+            if (reply != cardReply_) return;
+            cardReply_ = nullptr;
+            const int status = statusOf(reply);
+            const bool retry = !status || status == 429 || status >= 500;
+            if (queuedCards_.isEmpty() && retry && cardRetries_++ == 0) queuedCards_ = packet;
+            Q_EMIT cardStatus(tr("卡片上传 HTTP %1").arg(status));
+            if (retry && !queuedCards_.isEmpty()) {
+                delayCards(220);
+            } else
+                flushCards();
+        });
+    }
+
+    void delayCards(int ms) {
+        cardDelay_ = new QTimer(this);
+        cardDelay_->setSingleShot(true);
+        connect(cardDelay_, &QTimer::timeout, this, [this] {
+            std::exchange(cardDelay_, nullptr)->deleteLater();
+            flushCards();
+        });
+        cardDelay_->start(std::max(1, ms));
+    }
+
+    static QString hostDir() {
+        return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/host-lease";
+    }
+
+    static void forgetHost() {
+        QSettings().remove(QStringLiteral("rooms/recovery"));
+        QFile::remove(hostDir() + "/identity.key");
+    }
+
+    void rememberHost() {
+        QSettings saved;
+        saved.beginGroup(QStringLiteral("rooms/recovery"));
+        saved.setValue("service", service_);
+        saved.setValue("code", path_.mid(7));
+        saved.setValue("peer", peer_);
+        saved.setValue("token", token_);
+        saved.setValue("link", link_);
+        saved.setValue("at", QDateTime::currentMSecsSinceEpoch());
+    }
+
     void reset() {
+        if (auto* reply = std::exchange(cardReply_, nullptr)) reply->abort();
+        delete std::exchange(cardDelay_, nullptr);
+        queuedCards_.clear();
+        lastPost_.invalidate();
+        Q_EMIT cardStatus({});
+        if (host_) forgetHost();
+        link_.clear();
+        restoring_ = host_ = false;
+        retriedRestore_ = false;
         if (lease_) lease_->stop();
         if (auto* reply = std::exchange(pending_, nullptr)) reply->abort();
         token_.clear();
@@ -234,6 +372,27 @@ private:
             if (pending_ != reply) return;
             pending_ = nullptr;
             const int status = statusOf(reply);
+            if (restoring_) {
+                if ((!status || status >= 500 || status == 429) && !retriedRestore_) {
+                    retriedRestore_ = true;
+                    network()->clearConnectionCache();
+                    QTimer::singleShot(350, this, [this] {
+                        if (restoring_) poll();
+                    });
+                    return;
+                }
+                restoring_ = false;
+                if (status == 200 && readJson(reply).value("peers").toArray().contains(peer_)) {
+                    rememberHost();
+                    Q_EMIT roomOpened(path_.mid(7), link_, true,
+                                      request(path_ + "/annotations").url(), token_, hostDir(),
+                                      true);
+                } else {
+                    reset();
+                    Q_EMIT requestFailed(tr("上次共享已中断，无法恢复原房间。"));
+                }
+                return;
+            }
             if (status == 403 || status == 404 || status == 409) {
                 reset();
                 Q_EMIT membershipLost(tr("房间已结束或成员资格已失效，请重新加入。"));
@@ -250,7 +409,10 @@ private:
                 if (!peerId.match(id).hasMatch()) return;
                 ids.append(id);
             }
-            if (ids.contains(peer_)) Q_EMIT peersChanged(ids);
+            if (ids.contains(peer_)) {
+                if (host_) rememberHost();
+                Q_EMIT peersChanged(ids);
+            }
         });
     }
 
@@ -261,6 +423,14 @@ private:
     QString path_;
     QString token_;
     QString peer_;
+    QElapsedTimer lastPost_;
+    QByteArray queuedCards_;
+    QNetworkReply* cardReply_ = nullptr;
+    QTimer* cardDelay_ = nullptr;
+    int cardRetries_ = 0;
+    QString link_;
+    bool restoring_ = false;
+    bool retriedRestore_ = false;
     bool host_ = false;
     bool closing_ = false;
     QNetworkAccessManager* network_ = nullptr;
@@ -278,6 +448,8 @@ RoomSession::RoomSession(QUrl service) : worker_(new RoomWorker(std::move(servic
     connect(worker_, &RoomWorker::membershipLost, this, &RoomSession::membershipLost);
     connect(worker_, &RoomWorker::nicknameFinished, this, &RoomSession::nicknameFinished);
     connect(worker_, &RoomWorker::closed, this, &RoomSession::closed);
+    connect(worker_, &RoomWorker::cardStatus, this,
+            [this](const QString& report) { cardReport_ = report; });
     thread_.start();
 }
 
@@ -286,6 +458,15 @@ RoomSession::~RoomSession() {
     thread_.quit();
     thread_.wait();
 }
+
+void RoomSession::restoreHost() { QMetaObject::invokeMethod(worker_, &RoomWorker::restoreHost); }
+
+void RoomSession::sendCards(const QVariantList& cards, double frame) {
+    QMetaObject::invokeMethod(
+        worker_, [worker = worker_, cards, frame] { worker->sendCards(cards, frame); });
+}
+
+void RoomSession::wake() { QMetaObject::invokeMethod(worker_, &RoomWorker::wake); }
 
 void RoomSession::open(const QString& code) {
     QMetaObject::invokeMethod(worker_, [worker = worker_, code] { worker->open(code); });
@@ -299,8 +480,6 @@ void RoomSession::saveNickname(const QString& input) {
     QMetaObject::invokeMethod(worker_, [worker = worker_, input] { worker->saveNickname(input); });
 }
 
-void RoomSession::close() {
-    QMetaObject::invokeMethod(worker_, &RoomWorker::close);
-}
+void RoomSession::close() { QMetaObject::invokeMethod(worker_, &RoomWorker::close); }
 
 #include "room_session.moc"

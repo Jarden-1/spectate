@@ -1,6 +1,6 @@
 #include "mobile_card_capture.h"
-#include "mobile_card_recognizer.h"
 #include "mobile_capture_image.h"
+#include "mobile_card_recognizer.h"
 
 #include <QFile>
 
@@ -18,7 +18,8 @@ constexpr int minimumPostMs = 210;
 const auto previewIndex = QStringLiteral(":/spectate/card-index/card-index.json");
 
 double milliseconds(ratcast::Timestamp stamp) {
-    return double(std::chrono::duration_cast<std::chrono::milliseconds>(stamp.time_since_epoch()).count());
+    return double(
+        std::chrono::duration_cast<std::chrono::milliseconds>(stamp.time_since_epoch()).count());
 }
 
 }  // namespace
@@ -28,7 +29,9 @@ public:
     class Tap final : public ratcast::VideoSource {
     public:
         Tap(std::unique_ptr<ratcast::VideoSource> source, std::shared_ptr<Frames> frames)
-            : source_(std::move(source)), frames_(std::move(frames)), owner_(++frames_->nextOwner_) {}
+            : source_(std::move(source)),
+              frames_(std::move(frames)),
+              owner_(++frames_->nextOwner_) {}
         ~Tap() override { stop(); }
 
         ratcast::Result<void> start(Sink sink, EndHandler ended) override {
@@ -37,7 +40,8 @@ public:
             const auto started = source_->start(
                 [frames = frames_, owner = owner_](ratcast::VideoFrame frame) {
                     frames->record(owner, std::move(frame));
-                }, [frames = frames_, owner = owner_](ratcast::Result<void> result) {
+                },
+                [frames = frames_, owner = owner_](ratcast::Result<void> result) {
                     frames->ended(owner, std::move(result));
                 });
             started_ = bool(started);
@@ -86,7 +90,8 @@ public:
     }
 
 private:
-    void replace(quint64 owner, ratcast::VideoSource::Sink sink, ratcast::VideoSource::EndHandler ended) {
+    void replace(quint64 owner, ratcast::VideoSource::Sink sink,
+                 ratcast::VideoSource::EndHandler ended) {
         ratcast::VideoFrame old;
         std::lock_guard lock(mutex_);
         owner_ = owner;
@@ -98,7 +103,8 @@ private:
     void record(quint64 owner, ratcast::VideoFrame frame) {
         std::lock_guard lock(mutex_);
         const quint64 visibility = visibility_;
-        if (hostUiVisible_ || owner_ != owner || !sink_ || frame.capture_time() <= publishedAt_) return;
+        if (hostUiVisible_ || owner_ != owner || !sink_ || frame.capture_time() <= publishedAt_)
+            return;
         std::swap(last_, frame);
         lastVisibility_ = visibility;
         publishedAt_ = last_.capture_time();
@@ -121,11 +127,12 @@ private:
         // The source callbacks hold a reference to Frames until stop returns.
         // The application retains Frames longer than any capture.
         ++*pendingStops_;
-        QThreadPool::globalInstance()->start([source = std::move(source), pending = pendingStops_]() mutable {
-            source->stop();
-            source.reset();
-            --*pending;
-        });
+        QThreadPool::globalInstance()->start(
+            [source = std::move(source), pending = pendingStops_]() mutable {
+                source->stop();
+                source.reset();
+                --*pending;
+            });
     }
 
     std::mutex mutex_;
@@ -141,7 +148,8 @@ private:
     std::shared_ptr<std::atomic_int> pendingStops_ = std::make_shared<std::atomic_int>(0);
 };
 
-MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_(std::make_shared<Frames>()) {
+MobileCardCapture::MobileCardCapture(QObject* parent)
+    : QObject(parent), frames_(std::make_shared<Frames>()) {
     automaticWorker_.setMaxThreadCount(1);
     automaticWorker_.setThreadPriority(QThread::LowPriority);
     automaticTimer_.setTimerType(Qt::PreciseTimer);
@@ -149,11 +157,10 @@ MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_
     connect(&automaticTimer_, &QTimer::timeout, this, &MobileCardCapture::scanAutomatically);
 }
 
-MobileCardCapture::~MobileCardCapture() {
-    automaticWorker_.waitForDone();
-}
+MobileCardCapture::~MobileCardCapture() { automaticWorker_.waitForDone(); }
 
-std::function<MobileCardCapture::Source(MobileCardCapture::Source)> MobileCardCapture::sourceTap() const {
+std::function<MobileCardCapture::Source(MobileCardCapture::Source)> MobileCardCapture::sourceTap()
+    const {
     return [frames = frames_](Source source) {
         return std::make_unique<Frames::Tap>(std::move(source), frames);
     };
@@ -167,6 +174,10 @@ void MobileCardCapture::setHostUiVisible(bool visible) {
 }
 
 void MobileCardCapture::setSharing(bool sharing) {
+    if (sharing && !sharing_) {
+        failedReads_ = 0;
+        automaticScanMs_ = -1;
+    }
     sharing_ = sharing;
     if (!sharing) clear();
     if (sharing && !hostUiVisible_ && QFile::exists(previewIndex)) {
@@ -195,11 +206,14 @@ void MobileCardCapture::scanAutomatically() {
             automaticPending_ = true;
             automaticWorker_.start([this, generation = automaticGeneration_] {
                 const double frame = frames_->verifiedFrame(true);
-                QMetaObject::invokeMethod(this, [this, generation, frame] {
-                    automaticPending_ = false;
-                    if (generation == automaticGeneration_ && sharing_ && !hostUiVisible_)
-                        publishAutomatic(frame);
-                }, Qt::QueuedConnection);
+                QMetaObject::invokeMethod(
+                    this,
+                    [this, generation, frame] {
+                        automaticPending_ = false;
+                        if (generation == automaticGeneration_ && sharing_ && !hostUiVisible_)
+                            publishAutomatic(frame);
+                    },
+                    Qt::QueuedConnection);
             });
         }
         return;
@@ -210,18 +224,29 @@ void MobileCardCapture::scanAutomatically() {
         QElapsedTimer duration;
         duration.start();
         if (!recognizer_) recognizer_ = std::make_unique<MobileCardRecognizer>(previewIndex);
-        auto cards = recognizer_->available() ? recognizer_->read(mobileCaptureImage(frame, 960)) : QVariantList{};
+        const auto picture = mobileCaptureImage(frame, 960);
+        auto cards = recognizer_->available() ? recognizer_->read(picture) : QVariantList{};
         const auto frameTime = milliseconds(frame.capture_time());
-        const auto elapsed = duration.elapsed();
-        QMetaObject::invokeMethod(this, [this, generation, frameTime, cards = std::move(cards), elapsed]() mutable {
-            automaticFinished(generation, frameTime, std::move(cards), elapsed);
-        }, Qt::QueuedConnection);
+        const auto elapsed =
+            picture.isNull() || !recognizer_->available() ? -1 : duration.elapsed();
+        QMetaObject::invokeMethod(
+            this,
+            [this, generation, frameTime, cards = std::move(cards), elapsed]() mutable {
+                automaticFinished(generation, frameTime, std::move(cards), elapsed);
+            },
+            Qt::QueuedConnection);
     });
 }
 
-void MobileCardCapture::automaticFinished(qint64 generation, double frame, QVariantList cards, qint64 elapsed) {
+void MobileCardCapture::automaticFinished(qint64 generation, double frame, QVariantList cards,
+                                          qint64 elapsed) {
     automaticPending_ = false;
     if (generation != automaticGeneration_ || !sharing_ || hostUiVisible_) return;
+    if (elapsed < 0) {
+        ++failedReads_;
+        lastScan_ = {};
+        return;
+    }
     if (elapsed > 700 && milliseconds(frames_->latest().capture_time()) > frame + 300) return;
     automaticScanMs_ = elapsed;
     automaticCount_ = cards.size();
@@ -230,7 +255,9 @@ void MobileCardCapture::automaticFinished(qint64 generation, double frame, QVari
     if (cards != automaticCards_) automaticDirty_ = true;
     automaticCards_ = std::move(cards);
     automaticFrame_ = frame;
-    if (!automaticDirty_ && lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < refreshCardsMs) return;
+    if (!automaticDirty_ && lastAutomaticPost_.isValid() &&
+        lastAutomaticPost_.elapsed() < refreshCardsMs)
+        return;
     publishAutomatic(frame);
 }
 
@@ -248,8 +275,13 @@ void MobileCardCapture::publishAutomatic(double frame) {
 }
 
 QString MobileCardCapture::automaticReport() const {
-    if (automaticScanMs_ < 0) return {};
-    return tr("自动查卡　最近 %1 毫秒，命中 %2 张").arg(automaticScanMs_).arg(automaticCount_);
+    if (failedReads_ == 0 && automaticScanMs_ < 0) return {};
+    QString report;
+    if (automaticScanMs_ >= 0)
+        report =
+            tr("自动查卡　最近 %1 毫秒，命中 %2 张").arg(automaticScanMs_).arg(automaticCount_);
+    if (failedReads_) report += tr("　读取画面或图鉴失败 %1 次").arg(failedReads_);
+    return report;
 }
 
 bool MobileCardCapture::captureStopping() const { return frames_->stopping(); }
@@ -260,6 +292,5 @@ void MobileCardCapture::clear() {
     automaticCards_.clear();
     automaticDirty_ = false;
     lastAutomaticPost_.invalidate();
-    if (std::exchange(automaticPublished_, false))
-        Q_EMIT cardsUpdated({}, 0);
+    if (std::exchange(automaticPublished_, false)) Q_EMIT cardsUpdated({}, 0);
 }

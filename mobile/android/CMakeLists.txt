@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.18 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.19 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -66,6 +66,24 @@ qt_standard_project_setup(REQUIRES 6.10)
 add_compile_definitions(QT_NO_KEYWORDS)
 add_subdirectory("${RATCAST_ROOT}/app/video" ratcast-video)
 add_subdirectory("${RATCAST_ROOT}/app/call" ratcast-call)
+
+# Keep the shared controller and desktop build untouched. Only the private
+# Android target may reuse a node, and only for the same live host lease.
+set(controller "${RATCAST_ROOT}/app/call/call_controller.cpp")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${controller}")
+file(READ "${controller}" mobile_controller)
+if(NOT mobile_controller MATCHES "config[.]data_dir[.]clear[(][)][;]")
+    message(FATAL_ERROR "Review the Android room identity override against CallController::start")
+endif()
+string(REPLACE "config.data_dir.clear();"
+    "config.data_dir = property(\"mobileHostDirectory\").toString().toStdString();"
+    mobile_controller "${mobile_controller}")
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/mobile_controller.cpp"
+    CONTENT "${mobile_controller}" @ONLY)
+get_target_property(call_sources ratcast_call SOURCES)
+list(FILTER call_sources EXCLUDE REGEX "(^|/)call_controller[.]cpp$")
+set_property(TARGET ratcast_call PROPERTY SOURCES "${call_sources}")
+target_sources(ratcast_call PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mobile_controller.cpp")
 
 set(SPECTATE_ANDROID_ROOM_API "https://api.zhanghaoyang.cn/spectate" CACHE STRING
     "Room service base URL used by this APK")
@@ -201,6 +219,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 19
+    QT_ANDROID_VERSION_CODE 20
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

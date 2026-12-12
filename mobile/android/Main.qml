@@ -221,6 +221,8 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        connecting = true
+        roomSession.restoreHost()
         if (actions.updateLobby) actions.updateLobby(lobbyAvailable, false)
         backgroundReportText = actions.backgroundReport()
         overlayAllowed = actions.overlayAllowed()
@@ -266,11 +268,18 @@ ApplicationWindow {
             resumeHost.attempts = 0
             resumeHost.restart()
         }
+        function onEncoderStalled() {
+            if (!window.host || !window.call.sharing) return
+            window.stopSharing()
+            window.resumeNeeded = true
+            window.message = "录屏编码超时，房间还在。请稍后点「恢复共享」。"
+        }
         function onStopSharingRequested() { window.stopSharing() }
         function onCloseRoomRequested() { window.leaveRoom("") }
         function onScreenAvailableChanged() {
             if (window.actions.screenAvailable) {
                 window.resumeWatching()
+                if (window.host) window.roomSession.wake()
                 if (window.sleptDuringShare) settleWake.restart()
             } else {
                 window.suspendViewer()
@@ -283,8 +292,8 @@ ApplicationWindow {
             }
         }
         function onHostDetailChanged(cards, frame) {
-            if (!window.host || !window.call.sharing) return
-            hostMarks.sendCards({frame: frame > 0 ? frame : window.call.annotationClock(), cards})
+            if (window.host && window.call.sharing)
+                window.roomSession.sendCards(cards, frame > 0 ? frame : window.call.annotationClock())
         }
         function onHostStroke(points, point, id) {
             if (hostMarks.ready)
@@ -355,7 +364,7 @@ ApplicationWindow {
 
     Connections {
         target: window.roomSession
-        function onRoomOpened(code, link, host, annotationsUrl, token) {
+        function onRoomOpened(code, link, host, annotationsUrl, token, directory, restored) {
             if (!window.connecting) return
             window.message = ""
             window.host = host
@@ -370,7 +379,12 @@ ApplicationWindow {
             window.call.deafened = false
             window.call.shareVolume = 1.0
             window.call.roomVoiceVolume = 1.0
+            window.actions.setHostDirectory(host ? directory : "")
             window.call.openSpectateRoom(link, host, true)
+            if (restored) {
+                window.resumeNeeded = true
+                window.message = "已回到原房间。点「恢复共享」重新授权。"
+            }
             const peer = window.call.spectatePeerId()
             if (window.call.state === CallController.Idle || !peer.length) {
                 window.leaveRoom(window.notice || "无法建立媒体连接。")

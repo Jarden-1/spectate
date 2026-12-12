@@ -46,6 +46,7 @@ private:
     ratcast::Timestamp lastScan_;
     double automaticFrame_ = 0;
     qsizetype automaticCount_ = 0;
+    qint64 failedReads_ = 0;
     qint64 automaticScanMs_ = -1;
     bool automaticDirty_ = false;
     qint64 automaticGeneration_ = 0;

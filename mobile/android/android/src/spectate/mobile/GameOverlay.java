@@ -60,7 +60,14 @@ public final class GameOverlay {
         }
         if (next != null) next.run();
     };
-    static native void sendChat(String code, String text);
+    static native void sendChat(String code, String text, long request);
+
+    public static void chatResult(String code, long request, boolean accepted) {
+        main.post(() -> {
+            if (current != null && current.roomCode.equals(code))
+                current.chat.result(request, accepted);
+        });
+    }
     private static native void command(int action);
     private static native void stroke(String points, boolean point, long id);
 

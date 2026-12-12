@@ -43,10 +43,12 @@ Item {
     width: 800; height: 480
     readonly property string route: "${room}/annotations"
     readonly property var board: ${JSON.stringify(cards)}
-    Phone.SpectateMarks {
-        id: source
-        roomUrl: route; token: "${host.token}"; receiving: true; hosting: true
-        showOthers: true; memberName: () => ""; frameNow: () => 1000
+    function publish(frame, cards) {
+        const xhr = new XMLHttpRequest()
+        xhr.open("POST", route)
+        xhr.setRequestHeader("Authorization", "Bearer ${host.token}")
+        xhr.setRequestHeader("Content-Type", "application/json")
+        xhr.send(JSON.stringify({kind: "cards", frame, cards}))
     }
     PC.SpectateMarks {
         id: desktopMarks
@@ -69,7 +71,7 @@ Item {
         name: "AndroidHostCardRoute"
         when: windowShown
         function test_bothViewers() {
-            source.sendCards({frame: 980, cards: board})
+            publish(980, board)
             let x, y
             for (const c of board) {
                 x = (c.rect[0] + c.rect[2] / 2) * 640
@@ -79,7 +81,8 @@ Item {
                 viewer.inspectAt(x, y)
                 tryVerify(() => viewer.card?.details === c.details)
             }
-            source.sendCards({frame: 990, cards: []})
+            wait(210)
+            publish(990, [])
             tryVerify(() => !layer.inspectedCard)
             viewer.inspectAt(x, y)
             compare(viewer.card, null)
