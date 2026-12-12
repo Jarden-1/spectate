@@ -397,3 +397,9 @@ SP-304 至 SP-307。用户补充游戏声音、房主菜单复制、电脑与手
 - SP-313。OverlayChat 不再将键盘区触摸当作取消，发送时锁定草稿。src/main.cpp 的 sendChat 在当前房间检查有效观众与请求代次，等待重连，提交失败保留重试。查到 MediaSession::say 在零接收者时也能成功，用户现场触发情况待确认。后台诊断记录人数、提交结果、识别与 HTTP 状态，不记录内容。使用现有 Windows 测试构建运行 ctest -R 'WhatIsSaid|ChatModel|ChatLog|MediaSession.*Chat'，14 项通过，含多成员收取。未覆盖真实输入法、JNI 触发和跨设备送达。
 - 验证按手册运行独立 tests 的 CMake 和 CTest，2/2。首个旧编码探针未链接 buffer.cpp，改用仓库测试入口。首次房间测试夹具错误地改变读取编码导致 HTTP 400，改为旁路收集字节后 980 和 1000 两帧均 200，中间替换被合并。模拟进程退出未发 DELETE，重启续租同房号，主动退出后无法恢复。使用模拟 peer 和身份文件。阻塞销毁请求 115 微秒返回，阻塞编码 915 毫秒，无迟到帧。mic_smoke、speaker_smoke 通过。qmltestrunner -platform offscreen 分别运行安卓生命周期 33 项、电脑 marks 19 项、quick_chat 5 项通过。安卓夹具使用 tests/imports 和 Basic，缺打包资源与组织名警告保留。node --test server/rooms/annotations.test.mjs 10 项通过。javac、java 执行 CaptureTransitionTest、CaptureSizeTest 和 UpdateReleaseTest 通过。
 - cmake --build <安卓构建目录> --target apk 通过。clang-format 20.1.8 首查包含原有格式差异，对涉及的 C++ 文件格式化后复查并重建。Qt 导入扫描对桌面平台样式和 Ratcast.Call、Ratcast.Video 有警告，核对注册代码与包内模块。首次检索资源名按 ASCII 未找到，改查 Qt UTF-16 名并对比完整索引字节通过。zipalign、apksigner、aapt2、publish-preview.py 本地校验通过。APK 版本码 20，SDK 29/36、arm64、89,253,053 字节，SHA-256 为 6f2bc40771204dee857c6b2dc4d4fbb53dbf0d26a127adb900c933439fb9dabc。核对 JNI、DEX、剥离后的原生库和桌面签名包。adb devices 无设备。荣耀实机息屏、冷启动、连续共享、实际牌面与双向弹幕保留未通过记录。审查未发现本次新增的合并阻塞项。
+
+### 0.1.19 内测发布回查
+
+源码 d92b5f9 已合并 main。发布仅限安卓受限内测通道。SSH 直连超时，使用已配置的跳板运行 publish-preview.py，上传后远端校验通过。本机全量 HTTPS 下载缓慢，源站走公网域名回读也超时。改在源站通过本地 443 回读，保留域名、TLS 证书和内测凭据校验。复用发布脚本的 fetch 校验全包长度及 SHA-256 后执行原脚本 publish 步骤并从本机核对公网清单，随后停止重复下载。
+
+本机通过 Python HTTPS 再查，匿名取包 403，授权取包头、中、尾各 4096 字节均为 206，与桌面签名包逐字节相同。用应用的 UpdateRelease.latest 读取线上版本码 20，确认 0.1.18 可更新，同版及更高版本不提示。Java CheckVersion19 调用 copyVerified，按线上清单校验桌面 APK 通过。本机未跑完公网全包下载。SP-311～314 的离线测试与实机验收分开记录，暂无连接的安卓设备，原实机未通过项保留。
