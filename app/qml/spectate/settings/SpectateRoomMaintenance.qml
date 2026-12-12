@@ -22,6 +22,8 @@ QtObject {
     property bool autoChecked: false
     property var now: () => Date.now()
 
+    readonly property bool canHideDownload: settingsPage === "update-progress" &&
+        operationStartedAt > 0 && !uninstallPending
     readonly property bool canCheckUpdate: !checking && !operationStartedAt && !uninstallPending
     readonly property bool canUninstall: !practiceMode && canCheckUpdate && !stagedVersion.length
     readonly property bool fallbackUpdateAvailable: !overlayAvailable && !!offeredVersion && !checking &&

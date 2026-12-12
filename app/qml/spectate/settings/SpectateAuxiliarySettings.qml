@@ -33,7 +33,7 @@ ColumnLayout {
         color: updatePanel.settingsInk
         font.pixelSize: 15
         text: updatePanel.page === "update"
-            ? updatePanel.testVersion + " → " + updatePanel.offeredVersion + "\n下载后将在退出游戏时安装。"
+            ? updatePanel.testVersion + " → " + updatePanel.offeredVersion + "\n可在后台静默下载，退出游戏后自动安装。"
             : updatePanel.page === "uninstall"
               ? "退出游戏后将删除观战插件目录。请先移出保存在该目录里的个人文件。"
               : updatePanel.page === "nickname"

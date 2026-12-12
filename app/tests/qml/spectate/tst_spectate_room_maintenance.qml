@@ -105,6 +105,11 @@ Item {
             flow.startOfferedUpdate(true)
             compare(fakeUpdater.updates, 1)
             compare(events, [version, "clear reminder", "update-progress"])
+            flow.settingsPage = "update-progress"
+            verify(flow.canHideDownload)
+            flow.settingsPage = "main"
+            verify(!flow.canHideDownload)
+            verify(!flow.canCheckUpdate)
             compare(flow.operationStartedAt, 19999)
             verify(!flow.canUninstall)
             fakeUpdater.status = "正在下载…"
@@ -120,6 +125,18 @@ Item {
             fakeUpdater.testUpdateChecked("available|" + version)
             compare(flow.message, fakeUpdater.status)
             compare(events.length, 3)
+        }
+
+        function test_download_button_resets_after_failure_or_success() {
+            for (const status of ["下载失败", version + " 已下载"]) {
+                const flow = createTemporaryObject(workflow, fixture, { settingsPage: "update-progress" })
+                flow.offeredVersion = version
+                flow.startOfferedUpdate(false)
+                verify(flow.canHideDownload)
+                fakeUpdater.status = status
+                flow.pollStatus()
+                verify(!flow.canHideDownload)
+            }
         }
 
         function test_fallback_apply_requires_embedded_room_without_overlay() {
@@ -152,6 +169,8 @@ Item {
             fakeUpdater.launchSucceeds = true
             flow.startUninstall()
             verify(flow.uninstallPending)
+            flow.settingsPage = "uninstall-progress"
+            verify(!flow.canHideDownload)
             compare(flow.message, "正在准备卸载…")
             flow.startUninstall()
             flow.checkUpdate(true)
@@ -161,6 +180,7 @@ Item {
             flow.pollStatus()
             verify(flow.canUninstall)
             compare(flow.message, "卸载程序未返回状态，请检查安装目录。")
+            flow.settingsPage = "uninstall"
             flow.startUninstall()
             fakeUpdater.status = "已确认卸载，将在退出游戏后完成。"
             flow.pollStatus()

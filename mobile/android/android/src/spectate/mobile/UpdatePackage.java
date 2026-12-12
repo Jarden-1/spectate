@@ -59,8 +59,7 @@ final class UpdatePackage {
         }
     }
 
-    File prepare(UpdateRelease release, IntConsumer progress) throws Exception {
-        if (!directory.mkdirs() && !directory.isDirectory()) throw new IOException("No cache");
+    File verifiedCache(UpdateRelease release, IntConsumer progress) throws Exception {
         File ready = new File(directory, release.digest + ".apk");
         if (ready.isFile()) {
             try (FileInputStream in = new FileInputStream(ready)) {
@@ -72,6 +71,14 @@ final class UpdatePackage {
             }
         }
 
+        return null;
+    }
+
+    File prepare(UpdateRelease release, IntConsumer progress) throws Exception {
+        if (!directory.mkdirs() && !directory.isDirectory()) throw new IOException("No cache");
+        File ready = verifiedCache(release, progress);
+        if (ready != null) return ready;
+        ready = new File(directory, release.digest + ".apk");
         File partial = File.createTempFile("download-", ".apk", directory);
         try {
             try (FileOutputStream out = new FileOutputStream(partial)) {

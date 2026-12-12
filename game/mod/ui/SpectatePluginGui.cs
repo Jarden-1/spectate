@@ -333,7 +333,7 @@ namespace BazaarSpectate
             GUILayout.BeginHorizontal();
             GUILayout.Label(state.version, rowLabel, GUILayout.Height(38));
             GUILayout.FlexibleSpace();
-            if (state.updateAvailable && GUILayout.Button("下载更新", primaryButton, GUILayout.Width(108), GUILayout.Height(38)))
+            if (state.updateAvailable && GUILayout.Button("后台静默下载", primaryButton, GUILayout.Width(132), GUILayout.Height(38)))
                 Send("applyUpdate");
             if (GUILayout.Button("检查更新", textButton, GUILayout.Width(94), GUILayout.Height(38)))
             {

@@ -1291,8 +1291,11 @@ ApplicationWindow {
             SpectateButton {
                 visible: root.settingsOpen && root.settingsPage !== "update" && root.settingsPage !== "uninstall"
                     && root.settingsPage !== "nickname"
-                text: "返回"
-                onClicked: root.closeSettingsPage()
+                text: maintenance.canHideDownload ? "后台静默下载" : "返回"
+                onClicked: {
+                    if (maintenance.canHideDownload) root.returnToSettings = false
+                    root.closeSettingsPage()
+                }
             }
         }
     }

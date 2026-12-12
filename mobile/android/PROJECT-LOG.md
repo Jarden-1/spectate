@@ -403,3 +403,12 @@ SP-304 至 SP-307。用户补充游戏声音、房主菜单复制、电脑与手
 源码 d92b5f9 已合并 main。发布仅限安卓受限内测通道。SSH 直连超时，使用已配置的跳板运行 publish-preview.py，上传后远端校验通过。本机全量 HTTPS 下载缓慢，源站走公网域名回读也超时。改在源站通过本地 443 回读，保留域名、TLS 证书和内测凭据校验。复用发布脚本的 fetch 校验全包长度及 SHA-256 后执行原脚本 publish 步骤并从本机核对公网清单，随后停止重复下载。
 
 本机通过 Python HTTPS 再查，匿名取包 403，授权取包头、中、尾各 4096 字节均为 206，与桌面签名包逐字节相同。用应用的 UpdateRelease.latest 读取线上版本码 20，确认 0.1.18 可更新，同版及更高版本不提示。Java CheckVersion19 调用 copyVerified，按线上清单校验桌面 APK 通过。本机未跑完公网全包下载。SP-311～314 的离线测试与实机验收分开记录，暂无连接的安卓设备，原实机未通过项保留。
+
+
+### 2026-12-12 · SP-316 后台下载
+
+先拆开检查与下载生命周期，再验证关闭进度、切游戏、锁屏、取消及安装确认。沿用受限渠道、包校验和系统安装授权。桌面 SP-315 独立修改更新提示并回归下载、卸载和返回，不改共用媒体或房间协议。
+
+spectate-review 对比 192223a。检查 AppUpdates 前台大厅、UpdateDownloadService 的 dataSync 生命周期、UpdateTransfer 回调编号、UpdatePackage 缓存校验和 FileProvider。更新手册登记串行检查与下载、显式取消、回大厅安装确认和进程终止限制。无协议调整，未发现阻塞。Windows 用例首次失败及复测见 SP-315。
+
+cmake --build <安卓构建目录> --target apk、javac 与 java 运行 UpdateTransferTest 和 UpdateReleaseTest、zipalign -P 16、apksigner、publish-preview.py 本地校验通过。APK 0.1.20 版本码 21，89,269,437 字节，SHA-256 为 90e3d1f6675b49dbe694859819f13b3943701287b4a06de505b63a0ec7e45c8c。adb devices 为空。真机验证需用本版下载后续更新，检查关闭进度、切游戏、锁屏、回大厅、取消重试和授权安装。
