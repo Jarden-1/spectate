@@ -11,6 +11,10 @@
 #include <utility>
 
 namespace {
+// Both viewers expire snapshots after 1450 ms. Leave room for transport
+// jitter and a missed scan even when the picture has not changed.
+constexpr int refreshCardsMs = 800;
+constexpr int minimumPostMs = 210;
 const auto previewIndex = QStringLiteral(":/spectate/card-index/card-index.json");
 
 double milliseconds(ratcast::Timestamp stamp) {
@@ -143,7 +147,6 @@ MobileCardCapture::MobileCardCapture(QObject* parent) : QObject(parent), frames_
     automaticTimer_.setTimerType(Qt::PreciseTimer);
     automaticTimer_.setInterval(100);
     connect(&automaticTimer_, &QTimer::timeout, this, &MobileCardCapture::scanAutomatically);
-
 }
 
 MobileCardCapture::~MobileCardCapture() {
@@ -188,7 +191,7 @@ void MobileCardCapture::scanAutomatically() {
     if (frame.capture_time() == lastScan_) {
         if (automaticDirty_)
             publishAutomatic(automaticFrame_);
-        else if (!automaticCards_.isEmpty() && lastAutomaticPost_.elapsed() >= 1050) {
+        else if (!automaticCards_.isEmpty() && lastAutomaticPost_.elapsed() >= refreshCardsMs) {
             automaticPending_ = true;
             automaticWorker_.start([this, generation = automaticGeneration_] {
                 const double frame = frames_->verifiedFrame(true);
@@ -221,12 +224,13 @@ void MobileCardCapture::automaticFinished(qint64 generation, double frame, QVari
     if (generation != automaticGeneration_ || !sharing_ || hostUiVisible_) return;
     if (elapsed > 700 && milliseconds(frames_->latest().capture_time()) > frame + 300) return;
     automaticScanMs_ = elapsed;
+    automaticCount_ = cards.size();
     const int nextInterval = int(std::clamp(elapsed * 2, qint64(100), qint64(400)));
     if (automaticTimer_.interval() != nextInterval) automaticTimer_.setInterval(nextInterval);
     if (cards != automaticCards_) automaticDirty_ = true;
     automaticCards_ = std::move(cards);
     automaticFrame_ = frame;
-    if (!automaticDirty_ && lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < 1050) return;
+    if (!automaticDirty_ && lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < refreshCardsMs) return;
     publishAutomatic(frame);
 }
 
@@ -236,7 +240,7 @@ void MobileCardCapture::publishAutomatic(double frame) {
         automaticDirty_ = false;
         return;
     }
-    if (lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < 200) return;
+    if (lastAutomaticPost_.isValid() && lastAutomaticPost_.elapsed() < minimumPostMs) return;
     automaticPublished_ = !automaticCards_.isEmpty();
     automaticDirty_ = false;
     lastAutomaticPost_.start();
@@ -245,7 +249,7 @@ void MobileCardCapture::publishAutomatic(double frame) {
 
 QString MobileCardCapture::automaticReport() const {
     if (automaticScanMs_ < 0) return {};
-    return tr("自动查卡　最近 %1 毫秒").arg(automaticScanMs_);
+    return tr("自动查卡　最近 %1 毫秒，命中 %2 张").arg(automaticScanMs_).arg(automaticCount_);
 }
 
 bool MobileCardCapture::captureStopping() const { return frames_->stopping(); }

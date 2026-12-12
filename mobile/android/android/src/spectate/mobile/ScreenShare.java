@@ -53,6 +53,8 @@ public final class ScreenShare {
     private Intent data;
     private ScreenConsent consent;  // while it shows the dialog
     private MediaProjection projection;
+    private MediaProjection.Callback callback;
+    private int[] lastSize;
     private VirtualDisplay display;
     private volatile boolean stopped;
     private ProjectionService.Session projectionSession;
@@ -63,7 +65,7 @@ public final class ScreenShare {
     public static int[] capturedSize() { return overlayCaptureSize; }
 
     public static void setQuality(boolean detail) {
-        nextLongestSide = detail ? 1920 : 1728;
+        nextLongestSide = detail ? 1920 : 1800;
     }
 
     public ScreenShare(Context context) {
@@ -153,10 +155,10 @@ public final class ScreenShare {
             projectionSession.stop("系统未创建录屏会话");
             return false;
         }
-        projection.registerCallback(new MediaProjection.Callback() {
+        callback = new MediaProjection.Callback() {
             @Override
             public void onCapturedContentResize(int width, int height) {
-                if (width <= 0 || height <= 0) return;
+                if (stopped || width <= 0 || height <= 0) return;
                 contentSize = new int[] {width, height};
                 overlayCaptureSize = contentSize;
                 Log.i(TAG, "projection content " + width + "x" + height
@@ -166,11 +168,18 @@ public final class ScreenShare {
             @Override
             public void onStop() {
                 stopped = true;
-                projectionSession.stop(ScreenEvents.isReady(application)
+                projectionSession.stop(!ScreenEvents.sleeping() && ScreenEvents.isReady(application)
                         ? "系统结束了录屏会话" : ProjectionService.SCREEN_OFF);
             }
-        }, main);
+        };
         overlayCaptureSize = null;
+        try {
+            projection.registerCallback(callback, main);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Projection callback unavailable", error);
+            close();
+            return false;
+        }
         projectionSession.startedProjection();
         return true;
     }
@@ -178,6 +187,8 @@ public final class ScreenShare {
     /** The screen as it is now: width, height (as it is turned) and density. */
     @SuppressWarnings("deprecation")  // getRealMetrics(), the same from Android 10 on
     public int[] screen() {
+        // Do not rebuild the virtual display and encoder for the lock screen's orientation.
+        if (ScreenEvents.sleeping() && lastSize != null) return lastSize;
         Display shown = application.getSystemService(DisplayManager.class)
                 .getDisplay(Display.DEFAULT_DISPLAY);
         DisplayMetrics metrics = new DisplayMetrics();
@@ -190,7 +201,8 @@ public final class ScreenShare {
             width = Math.max(2, (int) ((long) width * longestSide / longest) & ~1);
             height = Math.max(2, (int) ((long) height * longestSide / longest) & ~1);
         }
-        return new int[] {width, height, metrics.densityDpi};
+        lastSize = new int[] {width, height, metrics.densityDpi};
+        return lastSize;
     }
 
     /** The screen mirrored into `surface`, `width` x `height`; false if it cannot be. */
@@ -214,7 +226,11 @@ public final class ScreenShare {
 
     /** Mirrored no more, until shown again. */
     public void hide() {
-        if (display != null) display.setSurface(null);
+        try {
+            if (display != null && !stopped) display.setSurface(null);
+        } catch (RuntimeException error) {
+            Log.w(TAG, "Display already detached", error);
+        }
     }
 
     /** Whether the projection was stopped: by the user, or by another. */
@@ -263,11 +279,29 @@ public final class ScreenShare {
 
     /** The screen shared no more: the display and projection let go. */
     public void close() {
+        stopped = true;
         overlayCaptureSize = null;
         if (projectionSession != null) projectionSession.stop("共享已停止");
-        if (display != null) display.release();
-        display = null;
-        if (projection != null) projection.stop();
-        projection = null;
+        if (display != null) {
+            try {
+                display.release();
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Virtual display already released", error);
+            }
+            display = null;
+        }
+        if (projection != null) {
+            try {
+                if (callback != null) projection.unregisterCallback(callback);
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Projection callback already detached", error);
+            }
+            try {
+                projection.stop();
+            } catch (RuntimeException error) {
+                Log.w(TAG, "Projection already stopped", error);
+            }
+            projection = null;
+        }
     }
 }

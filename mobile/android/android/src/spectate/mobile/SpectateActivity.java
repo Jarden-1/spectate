@@ -10,6 +10,7 @@ import org.qtproject.qt.android.bindings.QtActivity;
 
 /** Keep an open host room running when the user navigates back to the game. */
 public final class SpectateActivity extends QtActivity {
+    private final AppUpdates updates = new AppUpdates(this);
     private boolean hosting;
     private Object hostBack;
 
@@ -21,11 +22,19 @@ public final class SpectateActivity extends QtActivity {
     @Override public void onResume() {
         StallDiagnostics.setForeground(true);
         super.onResume();
+        updates.resume();
     }
 
     @Override public void onPause() {
         StallDiagnostics.setForeground(false);
+        updates.pause();
         super.onPause();
+    }
+
+    public void updateLobby(boolean available, boolean manual) {
+        runOnUiThread(() -> {
+            if (!isDestroyed() && !isFinishing()) updates.lobby(available, manual);
+        });
     }
 
     public void setHosting(boolean active) {
@@ -55,6 +64,7 @@ public final class SpectateActivity extends QtActivity {
     @Override public void onDestroy() {
         if (Build.VERSION.SDK_INT >= 33 && hostBack != null)
             BackNavigation.unregister(this, hostBack);
+        updates.close();
         super.onDestroy();
     }
 

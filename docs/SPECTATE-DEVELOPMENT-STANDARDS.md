@@ -134,7 +134,8 @@ Windows 通过各窗口的 `objectName` 挂接，入口显式声明窗口角色�
 
 - 安卓观众默认以原比例完整显示。裁边铺满用场景缩放，保持视频组件尺寸和播放绑定。菜单和激光浮标可拖动，按安全区吸附并保存边和相对高度。物品和激光以当前变换后的视频矩形换算坐标。录音和摄像头入房后依次申请，由用户手动开启。房主经系统授权后由独立录屏前台服务维持共享，并通过系统回调调整实际尺寸。验证返回手势、切到游戏至少 120 秒、通知停止和电脑首帧。 [安卓项目记录](../mobile/android/PROJECT-LOG.md)
 - 安卓观众的操作面板留在视频上层，默认接收房间语音和房主共享的音频。观战时点按定位物品，没有物品资料的位置保持安静。开启激光后拖动才画线。安卓房主游戏悬浮窗由当前共享生命周期管理，录音与摄像头从悬浮菜单操作，开启设备仍依赖安卓权限。录音硬件在安卓工作线程启动和停止，切麦不得等待硬件结束。 麦克风切换需等当前录音请求收到首批采样才显示开启。处理系统静音、无采样、权限失败和旧请求迟到。物品归属显示房主提供的角色名称，旧数据用角色键回退，效果按名称和颜色区分。验收须覆盖 Windows 与安卓、安卓两台手机、连续切麦和双向标注。
-- 安卓房主游戏上的菜单和激光笔与安卓观众保持一致的图标和贴边手势，房主位置在安卓悬浮窗侧保存。浮标使用实际可显示的左右边缘，纵向位置保留系统安全区。每次创建房间默认高清，手选标准仅在当前房间生效。息屏时移除悬浮窗并结束当前录屏授权。观众隐藏或息屏时暂停可视渲染，保持最近一帧和播放器输入。仅在屏幕解锁且应用回前台时恢复显示。快速退出、回到前台和反复锁屏应覆盖实机。
+- 安卓房主游戏上的菜单和激光笔与安卓观众保持一致的图标和贴边手势，房主位置在安卓悬浮窗侧保存。浮标使用实际可显示的左右边缘，纵向位置保留系统安全区。每次创建房间默认高清，手选标准仅在当前房间生效。息屏时隐藏浮窗、暂停房主帧与查卡。授权仍有效则解锁恢复，系统已撤销时保留房间、提供可关闭的恢复入口，由用户再次确认。观众隐藏或息屏时暂停可视渲染，保持最近一帧和播放器输入。仅在屏幕解锁且应用回前台时恢复显示。快速退出、回到前台和反复锁屏应覆盖实机。
+- [安卓大厅](../mobile/android/RoomLobby.qml) 持有输入草稿，page 来自 Main.qml，editName、checkUpdates 回传请求。连接、退房和房内禁止发起更新。[硬件编码器包装](../mobile/android/src/mobile_encoder.cpp) 只转移界面发起的销毁，发布线程内的切换保持同步。安卓卡片发送在 [SpectateMarks](../mobile/android/SpectateMarks.qml) 中限速，只保留最新替换，重试不跨房。验证运行 `qmltestrunner -platform offscreen -import mobile/android/tests/imports -input mobile/android/tests/tst_mobile_lifecycle.qml` 和 `node mobile/android/tests/check-card-route.mjs <识别结果数组.json>`。仅用测试导入路径运行夹具，真实包加载生产模块。
 - 安卓自动查卡由 [画面读取](../mobile/android/src/mobile_capture_image.cpp)、[卡框及图鉴匹配](../mobile/android/src/mobile_card_recognizer.cpp) 和 [房主采集适配](../mobile/android/src/mobile_card_capture.cpp) 负责。用当前视频帧自动定位，并且沿用既有卡片快照和视频时间。识别使用单个低优先级后台任务，忙时跳过旧帧，保持采集与编码线程独立。仅在测试包显式提供本地索引时启用。回归应同时验证横竖屏、小技能图标、压缩样本、误识别、切场清理及目标安卓设备端到端耗时。索引生成器见 [Android 工具](../mobile/android/tools/make-card-index.py)。
 - 安卓悬浮控件的触发、拖动吸附、闲置收边和活动时展开由 [观众悬浮控件](../mobile/android/DockedTool.qml) 和 [房主悬浮窗](../mobile/android/android/src/spectate/mobile/GameOverlay.java) 分别维护。修改房主菜单尺寸时复用 [逻辑尺寸计算](../mobile/android/android/src/spectate/mobile/OverlayMenuLayout.java)，检查横屏、竖屏、大字号与滚动。停止共享只结束录屏，关闭房间另走退房。录屏资源在后台释放，清理完成前延后新一次授权。切换麦克风时保留房间混音和订阅，由 [安卓播放设备包装器](../mobile/android/src/mobile_speaker.h) 在音频工作线程启动、停止和恢复硬件。界面侧停止先撤销旧回调，房间关闭无需等待硬件关闭。用 [卡顿采样](../mobile/android/android/src/spectate/mobile/StallDiagnostics.java) 核对从 Android 主线程或 Qt 界面开始阻塞的时点，现场仅保留在本机后台诊断。
 - 安卓房主在房间内按系统返回时，由 [SpectateActivity](../mobile/android/android/src/spectate/mobile/SpectateActivity.java) 把任务退到后台。Qt 窗口关闭事件也沿用该行为，包含尚未录屏、等待授权、共享中和停流后的状态。去游戏使用独立任务，关闭房间走明确的退出入口。验证开房后立即切换、回到同一房间、重新共享和显式关房。
@@ -347,6 +348,14 @@ PR 描述可用以下结构。验证结果按实际填写，保留未执行和�
 | Spectate 游戏插件、官网与在线更新 | [统一入口](../tools/release-spectate.ps1) 调用 [构建脚本](../tools/build-game-mod.ps1) 和 [测试清单脚本](../tools/publish-test-update.ps1)，输出版本化本地候选目录。显式提供发布主机后，由 [站点发布器](../tools/publish-spectate-site.py) 在远端验包、替换对象与公开文件，再由入口回查公网版本和哈希。 | 候选包先独立装机。发布后比对同一版本的页面、ZIP、清单和 SHA-256，实际执行旧版发现新版与同版不更新。旧域名的下载页面可以重定向，依赖旧地址的更新器需要清单与对象直接响应，按 [Nginx 配置](../server/deploy/spectate-download.nginx) 单独核查。远端依次替换多个公开文件，清单最后切换。中途失败时分别查公网三个端点，再判断重试或恢复。 |
 
 发布器拒绝用更低版本替换在线清单，也拒绝同版本换成不同清单。客户端同样校验版本并防降级。用户已装入有问题的新版本时，按现有递增版本机制出修复包并验证升级；单纯将网站指针改回旧清单无法让这些客户端自动降级。研究或代码审查可先验证本地产物和历史证据，公网动作取决于本次任务的发布范围。
+
+### 安卓内测更新
+
+安卓通道与 Windows 独立。[AppUpdates](../mobile/android/android/src/spectate/mobile/AppUpdates.java) 管理前台大厅提示，启动时检查一次，允许手查。下载前确认，离开大厅取消。[清单](../mobile/android/android/src/spectate/mobile/UpdateRelease.java) 限定 HTTPS 同源，只有版本码、版本名、字节数、SHA-256。用 [UpdatePackage](../mobile/android/android/src/spectate/mobile/UpdatePackage.java) 复核签名、包名和版本，私有缓存经 FileProvider 只读交给系统。拒绝授权或取消安装可手查继续。0.1.15 及以下须手动覆盖一次。权限设置参考 [Android PackageManager](https://developer.android.com/reference/android/content/pm/PackageManager#canRequestPackageInstalls())。
+
+- 递增 CMake 项目版本与安卓版本码，配置 `SPECTATE_ANDROID_UPDATE_KEY_FILE` 指向仓库外 64 位小写十六进制内测访问码。未提供时禁用检查。保管原签名证书和密钥，禁止提交。嵌入 APK 的访问码可提取，不等于用户身份认证，含图鉴索引的内测包不开放匿名下载。
+- 首次开通经授权后在部署机运行 [enable-preview.py](../mobile/android/tools/enable-preview.py)，标准输入提供访问码。只给正式域名加独立 include，若重装官网配置需保留该 include。备份原站点并通过 nginx -t 后平滑重载。核对免凭据 403、原页面和桌面清单哈希。
+- 配置 ANDROID_HOME 和 JDK。`python mobile/android/tools/publish-preview.py <已签名APK> <访问码文件>` 只检查。经授权加 `--host <SSH主机>` 发布，`--stage-only` 仅上传验包。服务端锁内拒绝降级和同号换包，HTTPS 回读完整 APK 后再切清单。出现异常先停更，再发更高版本。用生成的 UpdateChannel.java、UpdateRelease.java 和 [JVM 测试](../mobile/android/tests/UpdateReleaseTest.java) 编译后运行 `spectate.mobile.UpdateReleaseTest --online <版本码>`，再用真机验证取消、授权、覆盖和保留配置。
 
 ### 发布前按顺序核对
 

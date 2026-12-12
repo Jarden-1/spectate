@@ -10,6 +10,7 @@ Item {
     property var memberName: () => ""
     property bool drawing: false
     property var card: null
+    property var pendingInspection: null
     property var points: []
     property var localLine: []
     property double stroke: 0
@@ -21,7 +22,12 @@ Item {
     function inspectAt(x, y) {
         if (surface.width <= 0 || surface.height <= 0 || x < 0 || y < 0 ||
                 x > surface.width || y > surface.height) return
-        card = marks.cardAt(Qt.point(x / surface.width, y / surface.height), frameNow())
+        const point = Qt.point(x / surface.width, y / surface.height)
+        const frame = frameNow()
+        card = marks.cardAt(point, frame)
+        pendingInspection = !card && frame > 0 ? { point, frame } : null
+        if (pendingInspection) retryInspection.restart()
+        else retryInspection.stop()
     }
 
     function appendPoint(x, y) {
@@ -39,7 +45,16 @@ Item {
             points = points.slice(-1)
     }
 
+    // A snapshot may arrive shortly after the matching video frame. Never
+    // apply a future layout to a tap on an earlier scene.
+    Timer {
+        id: retryInspection
+        interval: 550
+        onTriggered: tools.pendingInspection = null
+    }
+
     function resetInk() {
+        pendingInspection = null
         points = []
         localLine = []
         relay.stop()
@@ -55,6 +70,7 @@ Item {
         card = null
     }
     onPictureChanged: resetInk()
+    onVisibleChanged: if (!visible) pendingInspection = null
 
     SpectateMarks {
         id: marks
@@ -65,6 +81,15 @@ Item {
         showOthers: true
         frameNow: tools.frameNow
         memberName: tools.memberName
+        onCardSnapshotsChanged: {
+            const pending = tools.pendingInspection
+            if (!pending || !tools.visible || tools.card) return
+            const hit = cardAt(pending.point, pending.frame)
+            if (hit) {
+                tools.pendingInspection = null
+                tools.card = hit
+            }
+        }
     }
 
     Item {

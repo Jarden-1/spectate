@@ -58,6 +58,7 @@ Popup {
             Label {
                 Layout.maximumWidth: Math.max(80, row.width * .46)
                 text: row.detail
+                textFormat: Text.PlainText
                 color: row.active ? "#9ce4cf" : "#abbfb6"
                 font.pixelSize: 13
                 elide: Text.ElideRight
@@ -118,16 +119,10 @@ Popup {
                 ActionRow { visible: !sheet.full; text: "进入全屏"; detail: ""; onClicked: sheet.enterFullScreen() }
             }
         }
-        Button {
-            id: leave
+        MobileButton {
             Layout.fillWidth: true
-            implicitHeight: 44
+            destructive: true
             text: "退出房间"
-            background: Rectangle { radius: 10; color: leave.down || leave.visualFocus ? "#633c38" : "#482c2b" }
-            contentItem: Label {
-                text: leave.text; color: "#ffbfb8"; horizontalAlignment: Text.AlignHCenter
-                verticalAlignment: Text.AlignVCenter; font.pixelSize: 15; font.bold: true
-            }
             onClicked: sheet.leaveRoom()
         }
     }

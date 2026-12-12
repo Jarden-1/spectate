@@ -4,6 +4,7 @@
 #include "mobile_audio_record.h"
 #include "mobile_card_capture.h"
 #include "mobile_speaker.h"
+#include "mobile_encoder.h"
 #include "call_controller.h"
 #include "ratcast/engine/android.h"
 
@@ -38,7 +39,7 @@ public:
             cardCapture_.setSharing(call_.sharing());
         });
         connect(qApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
-            cardCapture_.setHostUiVisible(state == Qt::ApplicationActive);
+            cardCapture_.setHostUiVisible(!screenAvailable_ || state == Qt::ApplicationActive);
         });
         cardCapture_.setHostUiVisible(QGuiApplication::applicationState() == Qt::ApplicationActive);
         uiPulse_.setInterval(500);
@@ -63,6 +64,12 @@ public:
 
     bool screenAvailable() const { return screenAvailable_; }
 
+    Q_INVOKABLE void updateLobby(bool available, bool manual) {
+        const auto activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid())
+            activity.callMethod<void>("updateLobby", jboolean(available), jboolean(manual));
+    }
+
     Q_INVOKABLE void markUi(const QString& step) {
         QJniObject::callStaticMethod<void>("spectate/mobile/StallDiagnostics", "mark",
             "(Ljava/lang/String;)V", QJniObject::fromString(step).object());
@@ -86,7 +93,7 @@ public:
     void setScreenAvailable(bool ready) {
         if (screenAvailable_ == ready) return;
         screenAvailable_ = ready;
-        if (!ready) cardCapture_.clear();
+        cardCapture_.setHostUiVisible(!ready || QGuiApplication::applicationState() == Qt::ApplicationActive);
         Q_EMIT screenAvailableChanged();
     }
 
@@ -121,6 +128,13 @@ public:
                 jboolean(microphoneStarting()));
     }
 
+    Q_INVOKABLE void showResumeControl(bool visible) {
+        const auto activity = QNativeInterface::QAndroidApplication::context();
+        if (activity.isValid())
+            QJniObject::callStaticMethod<void>("spectate/mobile/GameOverlay", "resumeControl",
+                "(Landroid/app/Activity;Z)V", activity.object(), jboolean(visible));
+    }
+
     Q_INVOKABLE void displayMarks(const QString& marks) {
         QJniObject::callStaticMethod<void>("spectate/mobile/GameOverlay", "marks",
             "(Ljava/lang/String;)V", QJniObject::fromString(marks).object());
@@ -150,7 +164,8 @@ public:
             return;
         }
         cameraPending_ = true;
-        qApp->requestPermission(permission, this, [this](const QPermission& response) {
+        qApp->requestPermission(permission, this, [this, room = roomGeneration_](const QPermission& response) {
+            if (room != roomGeneration_) return;
             if (!std::exchange(cameraPending_, false) || !inRoom()) return;
             if (response.status() == Qt::PermissionStatus::Granted) {
                 refreshCallService();
@@ -163,10 +178,15 @@ public:
 
     void setSpeakerRecovery(std::function<void()> recovery) { recoverSpeaker_ = std::move(recovery); }
 
-    Q_INVOKABLE bool captureStopping() const { return cardCapture_.captureStopping(); }
+    Q_INVOKABLE bool captureStopping() const { return cardCapture_.captureStopping() || MobileEncoder::stopping(); }
 
     void overlayCommand(int action) {
-        if (!inRoom() || !call_.sharing()) return;
+        if (!inRoom()) return;
+        if (action == 5 && !call_.sharing()) {
+            Q_EMIT resumeSharingRequested();
+            return;
+        }
+        if (!call_.sharing()) return;
         switch (action) {
             case 1: toggleMicrophone(); break;
             case 2: toggleCamera(); break;
@@ -238,7 +258,8 @@ public:
         if (asked_ || !inRoom()) return;
         asked_ = true;
         if (audioAvailable() && qApp->checkPermission(QMicrophonePermission{}) == Qt::PermissionStatus::Undetermined) {
-            qApp->requestPermission(QMicrophonePermission{}, this, [this](const QPermission&) {
+            qApp->requestPermission(QMicrophonePermission{}, this, [this, room = roomGeneration_](const QPermission&) {
+                if (room != roomGeneration_ || !inRoom()) return;
                 refreshCallService();
                 requestCamera();
             });
@@ -267,7 +288,8 @@ public:
             return;
         }
         microphonePending_ = true;
-        qApp->requestPermission(permission, this, [this](const QPermission& response) {
+        qApp->requestPermission(permission, this, [this, room = roomGeneration_](const QPermission& response) {
+            if (room != roomGeneration_) return;
             if (!microphonePending_) return;
             microphonePending_ = false;
             if (!inRoom()) return;
@@ -279,16 +301,20 @@ public:
     }
 
     Q_INVOKABLE void onLeave() {
+        ++roomGeneration_;
+        asked_ = false;
         microphonePending_ = false;
         resetMicrophoneAttempt();
         cameraPending_ = false;
         speakerRecovery_.stop();
         cardCapture_.clear();
         updateOverlay(false);
+        showResumeControl(false);
     }
 
 Q_SIGNALS:
     void stopSharingRequested();
+    void resumeSharingRequested();
     void closeRoomRequested();
     void microphoneDenied();
     void microphoneFailed(const QString& message);
@@ -368,12 +394,14 @@ private:
     void requestCamera() {
         const QCameraPermission permission;
         if (inRoom() && qApp->checkPermission(permission) == Qt::PermissionStatus::Undetermined)
-            qApp->requestPermission(permission, this, [this](const QPermission&) {
-                if (inRoom()) refreshCallService();
+            qApp->requestPermission(permission, this, [this, room = roomGeneration_](const QPermission&) {
+                if (room != roomGeneration_ || !inRoom()) return;
+                refreshCallService();
             });
     }
 
     ratcast::app::CallController& call_;
+    quint64 roomGeneration_ = 0;
     bool asked_ = false;
     MobileCardCapture cardCapture_;
     QTimer microphoneWatch_;
@@ -423,6 +451,7 @@ int main(int argc, char* argv[]) {
                             QNativeInterface::QAndroidApplication::context().object());
     app.styleHints()->setColorScheme(Qt::ColorScheme::Dark);
     app.setOrganizationName(QStringLiteral("Bazaar Spectate"));
+    app.setApplicationVersion(QStringLiteral(SPECTATE_ANDROID_VERSION));
     app.setApplicationName(QStringLiteral("Spectate Mobile"));
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 

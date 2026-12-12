@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.15 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.16 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -67,6 +67,8 @@ configure_file(src/build_config.h.in generated/build_config.h @ONLY)
 
 qt_add_executable(spectate_mobile
     src/main.cpp
+    src/mobile_encoder.cpp
+    src/mobile_encoder.h
     src/mobile_audio_record.cpp
     src/mobile_audio_record.h
     src/mobile_card_capture.cpp
@@ -82,7 +84,7 @@ target_include_directories(spectate_mobile PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/
 qt_add_qml_module(spectate_mobile
     URI Spectate.Mobile
     VERSION 1.0
-    QML_FILES Main.qml MobileButton.qml WatchTools.qml SpectateMarks.qml
+    QML_FILES Main.qml RoomLobby.qml MobileButton.qml WatchTools.qml SpectateMarks.qml
               SpectateRoomRequest.qml SpectateLaserTrace.qml SpectateCardNote.qml
               MobileCard.qml WatchIcon.qml DockedTool.qml
               RoomActionSheet.qml NicknameDialog.qml
@@ -134,22 +136,25 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${qt_android_gra
 file(READ "${qt_android_gradle}" SPECTATE_QT_GRADLE_TEMPLATE)
 configure_file(android/build.gradle.in "${android_package}/build.gradle" @ONLY)
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
-configure_file(android/src/spectate/mobile/GameLauncher.java
-    "${android_package}/src/spectate/mobile/GameLauncher.java" COPYONLY)
-configure_file(android/src/spectate/mobile/SpectateActivity.java
-    "${android_package}/src/spectate/mobile/SpectateActivity.java" COPYONLY)
-configure_file(android/src/spectate/mobile/StallDiagnostics.java
-    "${android_package}/src/spectate/mobile/StallDiagnostics.java" COPYONLY)
-configure_file(android/src/spectate/mobile/ScreenEvents.java
-    "${android_package}/src/spectate/mobile/ScreenEvents.java" COPYONLY)
-configure_file(android/src/spectate/mobile/GameOverlay.java
-    "${android_package}/src/spectate/mobile/GameOverlay.java" COPYONLY)
-configure_file(android/src/spectate/mobile/OverlayDockPosition.java
-    "${android_package}/src/spectate/mobile/OverlayDockPosition.java" COPYONLY)
-configure_file(android/src/spectate/mobile/OverlayMenuLayout.java
-    "${android_package}/src/spectate/mobile/OverlayMenuLayout.java" COPYONLY)
-configure_file(android/src/spectate/mobile/MicrophoneRecorder.java
-    "${android_package}/src/spectate/mobile/MicrophoneRecorder.java" COPYONLY)
+foreach(name IN ITEMS GameLauncher SpectateActivity StallDiagnostics ScreenEvents GameOverlay
+                      OverlayDockPosition OverlayMenuLayout MicrophoneRecorder
+                      AppUpdates UpdateRelease UpdateProvider UpdatePackage)
+    configure_file("android/src/spectate/mobile/${name}.java"
+        "${android_package}/src/spectate/mobile/${name}.java" COPYONLY)
+endforeach()
+set(SPECTATE_ANDROID_UPDATE_KEY_FILE "" CACHE FILEPATH "Local preview channel access key")
+set(UPDATE_KEY "")
+if(SPECTATE_ANDROID_UPDATE_KEY_FILE)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SPECTATE_ANDROID_UPDATE_KEY_FILE}")
+    file(READ "${SPECTATE_ANDROID_UPDATE_KEY_FILE}" UPDATE_KEY)
+    string(STRIP "${UPDATE_KEY}" UPDATE_KEY)
+    string(LENGTH "${UPDATE_KEY}" key_length)
+    if(NOT key_length EQUAL 64 OR NOT UPDATE_KEY MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "Invalid Android update key")
+    endif()
+endif()
+configure_file(android/UpdateChannel.java.in "${android_package}/src/spectate/mobile/UpdateChannel.java" @ONLY)
+configure_file(android/update_paths.xml "${android_package}/res/xml/update_paths.xml" COPYONLY)
 configure_file(android/src/spectate/mobile/ProjectionService.java
     "${android_package}/src/ratcast/engine/ProjectionService.java" COPYONLY)
 configure_file("${RATCAST_ROOT}/app/resources/ratcast.png"
@@ -190,6 +195,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 16
+    QT_ANDROID_VERSION_CODE 17
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

@@ -1,0 +1,6 @@
+package spectate.mobile;
+
+final class UpdateChannel {
+    static final String KEY = "@UPDATE_KEY@";
+    private UpdateChannel() {}
+}

@@ -13,6 +13,18 @@ import android.os.PowerManager;
 public final class ScreenEvents {
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static BroadcastReceiver receiver;
+    private static int wakeCycle;
+    private static volatile boolean sleeping;
+
+    public static boolean sleeping() { return sleeping; }
+
+    private static void checkUnlock(Context app, int cycle, int attempts) {
+        if (cycle != wakeCycle || receiver == null) return;
+        sleeping = !isReady(app);
+        readyChanged(!sleeping);
+        if (sleeping && attempts > 0)
+            main.postDelayed(() -> checkUnlock(app, cycle, attempts - 1), 350);
+    }
 
     private ScreenEvents() {}
 
@@ -27,7 +39,10 @@ public final class ScreenEvents {
 
     public static void refresh(Context context) {
         Context app = context.getApplicationContext();
-        main.post(() -> readyChanged(isReady(app)));
+        main.post(() -> {
+            sleeping = !isReady(app);
+            readyChanged(!sleeping);
+        });
     }
 
     public static void watch(Context context, boolean enabled) {
@@ -46,9 +61,14 @@ public final class ScreenEvents {
             filter.addAction(Intent.ACTION_USER_PRESENT);
             BroadcastReceiver events = new BroadcastReceiver() {
                 @Override public void onReceive(Context context, Intent intent) {
-                    boolean sleeping = Intent.ACTION_SCREEN_OFF.equals(intent.getAction());
-                    if (sleeping) GameOverlay.hideForScreenOff();
-                    readyChanged(!sleeping && isReady(context));
+                    int cycle = ++wakeCycle;
+                    if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                        sleeping = true;
+                        GameOverlay.hideForScreenOff();
+                        readyChanged(false);
+                    } else {
+                        checkUnlock(app, cycle, 16);
+                    }
                 }
             };
             if (Build.VERSION.SDK_INT >= 33)
@@ -56,7 +76,7 @@ public final class ScreenEvents {
             else
                 app.registerReceiver(events, filter);
             receiver = events;
-            readyChanged(isReady(app));
+            checkUnlock(app, ++wakeCycle, 0);
         });
     }
 }

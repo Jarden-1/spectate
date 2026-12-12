@@ -9,10 +9,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.Service;
-import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
@@ -27,7 +25,6 @@ import java.util.Date;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
-import spectate.mobile.GameOverlay;
 import spectate.mobile.ScreenEvents;
 
 /** Owns a user-authorized screen projection and permits the room microphone while sharing. */
@@ -45,26 +42,6 @@ public final class ProjectionService extends Service {
     private Session owner;
     private PowerManager.WakeLock wakeLock;
 
-    private final BroadcastReceiver screenEvents = new BroadcastReceiver() {
-        @Override public void onReceive(Context context, Intent intent) {
-            if (!Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) return;
-            GameOverlay.hideForScreenOff();
-            synchronized (LOCK) {
-                if (owner != null && active == owner) {
-                    owner.endLocked(SCREEN_OFF);
-                    stopSelf();
-                }
-            }
-        }
-    };
-
-    @Override public void onCreate() {
-        super.onCreate();
-        IntentFilter filter = new IntentFilter(Intent.ACTION_SCREEN_OFF);
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(screenEvents, filter, Context.RECEIVER_NOT_EXPORTED);
-        else registerReceiver(screenEvents, filter);
-    }
-
     public static boolean endedOnScreenOff(Context context) {
         return SCREEN_OFF.equals(history(context).getString("event", ""));
     }
@@ -74,6 +51,8 @@ public final class ProjectionService extends Service {
         private final int id;
         private final CountDownLatch ready = new CountDownLatch(1);
         private volatile boolean foreground;
+        private ProjectionService service;
+        private int startId;
         private volatile boolean ended;
 
         Session(Context app, int id) {
@@ -99,13 +78,16 @@ public final class ProjectionService extends Service {
         }
 
         void stop(String reason) {
+            boolean stopService;
             synchronized (LOCK) {
                 if (active != this) return;
                 endLocked(reason);
                 // A queued initial start will promote and then stop itself. A
                 // foreground service already running can be stopped immediately.
-                if (foreground) app.stopService(new Intent(app, ProjectionService.class));
+                stopService = foreground;
             }
+            // Do not hold the session monitor across a binder call. Only stop this start.
+            if (stopService && service != null) service.stopSelf(startId);
         }
 
         private void endLocked(String reason) {
@@ -175,6 +157,8 @@ public final class ProjectionService extends Service {
                     }
                 }
                 record(this, "录屏前台服务运行中", true);
+                session.service = this;
+                session.startId = startId;
                 session.foreground = true;
                 session.ready.countDown();
             } catch (RuntimeException e) {
@@ -226,7 +210,6 @@ public final class ProjectionService extends Service {
 
     @Override
     public void onDestroy() {
-        unregisterReceiver(screenEvents);
         synchronized (LOCK) {
             if (owner != null && active == owner) owner.endLocked("录屏前台服务已退出");
             if (wakeLock != null && wakeLock.isHeld()) wakeLock.release();

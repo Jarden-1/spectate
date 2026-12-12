@@ -46,6 +46,11 @@ ApplicationWindow {
     property string message: ""
     property string backgroundReportText: ""
     property bool wasSharing: false
+    property bool sleptDuringShare: false
+    property bool resumeNeeded: false
+    readonly property bool showRecovery: host && inRoom && resumeNeeded && !call.sharing &&
+        !call.choosing && actions.screenAvailable && Qt.application.state !== Qt.ApplicationActive
+    onShowRecoveryChanged: actions.showResumeControl(showRecovery)
     property bool stoppingShare: false
     onHostChanged: actions.setHosting(host)
     readonly property bool watching: code.length > 0 && !host
@@ -86,9 +91,14 @@ ApplicationWindow {
         if (active) actions.markUi("退出房间")
         autoGame = false
         wasSharing = false
+        resumeNeeded = false
+        sleptDuringShare = false
+        resumeHost.stop()
+        settleWake.stop()
         switchToGame.stop()
         permissionDelay.stop()
         actions.onLeave()
+        if (active) leaving = true
         code = ""
         token = ""
         annotationsUrl = ""
@@ -97,15 +107,14 @@ ApplicationWindow {
         connecting = false
         requestedPermissions = false
         roomActions.close()
+        nicknameDialog.close()
+        fillScreen = false
         showCameras = false
         resumeViewer.stop()
         viewerSuspended = false
         watchTools.drawing = false
         setFull(false)
-        if (active) {
-            leaving = true
-            roomSession.close()
-        }
+        if (active) roomSession.close()
         if (call.state !== CallController.Idle) call.leave()
         call.muted = true
         call.camera = false
@@ -119,6 +128,7 @@ ApplicationWindow {
         viewerSuspended = true
         if (watchMenuOpen) roomActions.close()
         watchTools.card = null
+        watchTools.pendingInspection = null
         watchTools.drawing = false
     }
 
@@ -140,11 +150,12 @@ ApplicationWindow {
     }
 
     function beginSharing() {
-        if (!inRoom || call.choosing) return
+        if (!host || !inRoom || call.choosing || call.sharing || stoppingShare) return
         if (actions.captureStopping()) {
             message = "正在结束上次共享，请稍后再试。"
             return
         }
+        resumeHost.stop()
         message = ""
         autoGame = true
         actions.prepareHostMedia()
@@ -200,6 +211,7 @@ ApplicationWindow {
     }
 
     Component.onCompleted: {
+        if (actions.updateLobby) actions.updateLobby(lobbyAvailable, false)
         backgroundReportText = actions.backgroundReport()
         overlayAllowed = actions.overlayAllowed()
     }
@@ -216,7 +228,6 @@ ApplicationWindow {
         memberName: window.annotationMemberName
         onVisibleMarksChanged: if (window.gameOverlay) window.actions.displayMarks(JSON.stringify(visibleMarks))
     }
-
 
     Connections {
         target: Qt.application
@@ -240,15 +251,30 @@ ApplicationWindow {
 
     Connections {
         target: window.actions
+        function onResumeSharingRequested() {
+            if (!window.host || !window.resumeNeeded) return
+            resumeHost.attempts = 0
+            resumeHost.restart()
+        }
         function onStopSharingRequested() { window.stopSharing() }
         function onCloseRoomRequested() { window.leaveRoom("") }
         function onScreenAvailableChanged() {
-            if (window.actions.screenAvailable) window.resumeWatching()
-            else window.suspendViewer()
+            if (window.actions.screenAvailable) {
+                window.resumeWatching()
+                if (window.sleptDuringShare) settleWake.restart()
+            } else {
+                window.suspendViewer()
+                resumeHost.stop()
+                if (window.host && window.call.sharing) {
+                    settleWake.stop()
+                    window.sleptDuringShare = true
+                    window.actions.markUi("息屏暂停共享画面")
+                }
+            }
         }
         function onHostDetailChanged(cards, frame) {
-            if (window.host && window.call.sharing && hostMarks.ready)
-                hostMarks.sendCards({frame: frame > 0 ? frame : window.call.annotationClock(), cards})
+            if (!window.host || !window.call.sharing) return
+            hostMarks.sendCards({frame: frame > 0 ? frame : window.call.annotationClock(), cards})
         }
         function onHostStroke(points, point, id) {
             if (hostMarks.ready)
@@ -275,18 +301,24 @@ ApplicationWindow {
         function onSharingChanged() {
             if (window.call.sharing) {
                 window.wasSharing = true
+                window.resumeNeeded = false
+                window.sleptDuringShare = !window.actions.screenAvailable
                 if (window.autoGame) {
                     window.autoGame = false
                     switchToGame.restart()
                 }
             } else {
-                if (window.wasSharing && window.host && !window.stoppingShare)
-                    window.message = window.actions.shareEndedOnScreenOff()
-                        ? "手机息屏后已结束共享。解锁后可重新开始共享。"
+                if (window.wasSharing && window.host && !window.stoppingShare) {
+                    window.resumeNeeded = window.sleptDuringShare || window.actions.shareEndedOnScreenOff()
+                    window.message = window.resumeNeeded
+                        ? "系统已停止录屏。房间还在，点「恢复共享」重新授权。"
                         : "共享已中断。可以重新开始共享，或复制后台诊断。"
+                }
+                window.sleptDuringShare = false
                 window.wasSharing = false
             }
-            window.backgroundReportText = window.actions.backgroundReport()
+            if (Qt.application.state === Qt.ApplicationActive)
+                window.backgroundReportText = window.actions.backgroundReport()
         }
         function onChoosingChanged() {
             if (window.call.choosing) return
@@ -305,10 +337,10 @@ ApplicationWindow {
         target: window.roomSession
         function onRoomOpened(code, link, host, annotationsUrl, token) {
             if (!window.connecting) return
-            window.connecting = false
             window.message = ""
-            window.code = code
             window.host = host
+            window.code = code
+            window.connecting = false
             if (host) window.detailCapture = true
             window.annotationsUrl = annotationsUrl.toString()
             window.token = token
@@ -344,6 +376,28 @@ ApplicationWindow {
         }
     }
 
+    Timer {
+        id: settleWake
+        interval: 1800
+        onTriggered: window.sleptDuringShare = false
+    }
+    Timer {
+        id: resumeHost
+        interval: 150
+        property int attempts: 0
+        onTriggered: {
+            if (!window.resumeNeeded || !window.host || !window.inRoom ||
+                    window.call.sharing || window.call.choosing) return
+            if (Qt.application.state === Qt.ApplicationActive && window.actions.screenAvailable &&
+                    !window.actions.captureStopping()) {
+                window.beginSharing()
+            } else if (++attempts < 30) {
+                restart()
+            } else {
+                window.message = "请在房间中点「恢复共享」继续。"
+            }
+        }
+    }
     Timer {
         id: resumeViewer
         interval: 250
@@ -385,272 +439,15 @@ ApplicationWindow {
         session: window.roomSession
     }
 
-    ScrollView {
-        id: lobby
-        visible: !window.watching
+    readonly property bool lobbyAvailable: !code && !connecting && !leaving
+    onLobbyAvailableChanged: if (actions && actions.updateLobby) actions.updateLobby(lobbyAvailable, false)
+
+    RoomLobby {
         anchors.fill: parent
-        contentWidth: availableWidth
-        ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
-        Item {
-            width: lobby.availableWidth
-            implicitHeight: lobbyContent.implicitHeight + 48
-
-            ColumnLayout {
-                id: lobbyContent
-                width: Math.min(parent.width - 36, 470)
-                anchors.horizontalCenter: parent.horizontalCenter
-                y: 24
-                spacing: 18
-
-                RowLayout {
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Rectangle {
-                        Layout.preferredWidth: 46
-                        Layout.preferredHeight: 46
-                        radius: 13
-                        color: "#263a35"
-                        Image {
-                            anchors.centerIn: parent
-                            width: 31
-                            height: 31
-                            source: "qrc:/spectate/ratcast.png"
-                            fillMode: Image.PreserveAspectFit
-                        }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        text: "Bazaar Spectate"
-                        font.pixelSize: 22
-                        font.weight: Font.Bold
-                        color: "#f0f6f2"
-                    }
-                }
-
-                Frame {
-                    Layout.fillWidth: true
-                    padding: 18
-                    background: Rectangle {
-                        radius: 22
-                        color: "#1b2a27"
-                        border.color: "#324440"
-                    }
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 12
-                        Label {
-                            text: window.host ? "共享游戏画面" : "加入观战"
-                            font.pixelSize: 25
-                            font.weight: Font.Bold
-                            color: "#f0f6f2"
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            color: "#a8bcb5"
-                            text: !window.host ? "输入朋友发来的房间码。"
-                                : window.call.sharing ? "返回游戏后继续传送画面，电脑可通过房间码观战。"
-                                : window.call.choosing ? "请在安卓系统弹窗中确认共享。"
-                                : "开始共享后，如果系统可以选择单个应用，请选择《The Bazaar》。"
-                        }
-                        TextField {
-                            id: codeInput
-                            visible: !window.host
-                            Layout.fillWidth: true
-                            Layout.preferredHeight: 51
-                            placeholderText: "8 位房间码"
-                            Accessible.name: "房间码"
-                            maximumLength: 8
-                            inputMethodHints: Qt.ImhPreferUppercase | Qt.ImhNoPredictiveText
-                            font.pixelSize: 19
-                            font.letterSpacing: 3
-                            leftPadding: 14
-                            background: Rectangle {
-                                radius: 12
-                                color: "#11201e"
-                                border.color: codeInput.activeFocus ? "#9ce4cf" : "#415450"
-                            }
-                            onAccepted: if (joinButton.enabled) joinButton.clicked()
-                        }
-                        RowLayout {
-                            visible: window.host
-                            Layout.fillWidth: true
-                            Label {
-                                Layout.fillWidth: true
-                                text: window.code
-                                color: "#9ce4cf"
-                                font.pixelSize: 24
-                                font.letterSpacing: 2
-                                font.bold: true
-                            }
-                            MobileButton {
-                                compact: true
-                                text: "复制房间码"
-                                onClicked: {
-                                    window.call.copy(window.code)
-                                    window.message = "已复制房间码"
-                                }
-                            }
-                        }
-                        MobileButton {
-                            id: joinButton
-                            visible: !window.host
-                            Layout.fillWidth: true
-                            primary: true
-                            text: window.connecting ? "正在连接…" : "加入房间"
-                            enabled: !window.connecting && !window.leaving
-                                     && /^[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}$/.test(codeInput.text.toUpperCase())
-                            onClicked: {
-                                Qt.inputMethod.hide()
-                                codeInput.focus = false
-                                window.openRoom(codeInput.text)
-                            }
-                        }
-                        MobileButton {
-                            visible: window.host
-                            Layout.fillWidth: true
-                            enabled: window.inRoom && !window.call.choosing
-                            primary: true
-                            text: window.call.sharing ? "返回游戏" : window.call.choosing
-                                                        ? "等待系统授权…" : "开始共享"
-                            onClicked: {
-                                if (window.call.sharing) window.openGame()
-                                else window.beginSharing()
-                            }
-                        }
-                        MobileButton {
-                            visible: window.host && window.call.sharing
-                            Layout.fillWidth: true
-                            text: "停止共享"
-                            onClicked: window.stopSharing()
-                        }
-                        MobileButton {
-                            visible: window.host && !window.call.sharing && !window.call.choosing
-                            Layout.fillWidth: true
-                            text: "去游戏"
-                            onClicked: window.openGame()
-                        }
-                        MobileButton {
-                            visible: window.host
-                            Layout.fillWidth: true
-                            destructive: true
-                            text: "关闭房间"
-                            onClicked: window.leaveRoom("")
-                        }
-                    }
-                }
-
-                Frame {
-                    objectName: "runGameBeforeHosting"
-                    visible: !window.host
-                    Layout.fillWidth: true
-                    padding: 12
-                    background: Rectangle {
-                        color: "#203a34"
-                        border.color: "#569781"
-                        radius: 12
-                    }
-                    ColumnLayout {
-                        anchors.fill: parent
-                        spacing: 8
-                        Label {
-                            Layout.fillWidth: true
-                            text: "请先打开《The Bazaar》并进入游戏，再打开 Spectate 创建房间。"
-                            color: "#d5f6e9"
-                            font.pixelSize: 16
-                            font.bold: true
-                            wrapMode: Text.Wrap
-                        }
-                        MobileButton {
-                            text: "打开游戏"
-                            compact: true
-                            onClicked: window.openGame()
-                        }
-                    }
-                }
-
-                MobileButton {
-                    visible: !window.host
-                    Layout.fillWidth: true
-                    text: "创建房间"
-                    enabled: !window.connecting && !window.leaving
-                    onClicked: window.openRoom("")
-                }
-
-                MobileButton {
-                    visible: window.host && !window.overlayAllowed
-                    Layout.fillWidth: true
-                    text: "允许游戏内悬浮控件"
-                    onClicked: window.actions.requestOverlay()
-                }
-
-                MobileButton {
-                    Layout.fillWidth: true
-                    text: window.call.name ? "我的昵称 · " + window.call.name : "设置昵称"
-                    onClicked: nicknameDialog.edit(window.call.name)
-                }
-
-                RowLayout {
-                    objectName: "hostQualityAndDiagnostics"
-                    visible: window.host || window.backgroundReportText.length > 0
-                    Layout.fillWidth: true
-                    spacing: 5
-                    MobileButton {
-                        visible: window.host
-                        compact: true
-                        selected: !window.detailCapture
-                        enabled: !window.call.sharing && !window.call.choosing
-                        text: "标准"
-                        onClicked: window.detailCapture = false
-                    }
-                    MobileButton {
-                        visible: window.host
-                        compact: true
-                        selected: window.detailCapture
-                        enabled: !window.call.sharing && !window.call.choosing
-                        text: "高清"
-                        onClicked: window.detailCapture = true
-                    }
-                    MobileButton {
-                        visible: window.host
-                        compact: true
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        enabled: window.captureRows.length > 0
-                        text: "画面诊断"
-                        Accessible.name: "复制画面诊断"
-                        onClicked: {
-                            const names = {"Size": "输出尺寸", "Encoder": "编码器", "Frame rate": "发送与采集帧率",
-                                "Bitrate": "码率", "Encode": "编码耗时", "Skipped, keyframes, dropped": "跳帧、关键帧、丢帧"}
-                            window.call.copy(window.captureRows.filter(row => names[row.label])
-                                .map(row => names[row.label] + "  " + row.value).join("\n"))
-                            window.message = "已复制画面诊断"
-                        }
-                    }
-                    MobileButton {
-                        compact: true
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        enabled: window.backgroundReportText.length > 0
-                        text: window.host ? "后台诊断" : "复制后台诊断"
-                        Accessible.name: "复制后台诊断"
-                        onClicked: {
-                            window.backgroundReportText = window.actions.backgroundReport()
-                            window.call.copy(window.backgroundReportText)
-                            window.message = "已复制后台诊断"
-                        }
-                    }
-                }
-
-                Label {
-                    visible: text.length > 0
-                    Layout.fillWidth: true
-                    wrapMode: Text.Wrap
-                    color: "#c3d3cd"
-                    text: window.leaving ? "正在离开房间…" : window.message || window.notice
-                }
-            }
-        }
+        visible: !window.watching
+        page: window
+        onEditName: nicknameDialog.edit(window.call.name)
+        onCheckUpdates: window.actions.updateLobby(true, true)
     }
 
     Item {

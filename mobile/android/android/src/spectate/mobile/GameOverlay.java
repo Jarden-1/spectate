@@ -50,6 +50,7 @@ public final class GameOverlay {
     private static final int DOCK_TAB = 27;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static GameOverlay current;
+    private static View resumeView;
     private static Runnable pendingUpdate;
     private static final Runnable applyPending = () -> {
         Runnable next;
@@ -94,7 +95,60 @@ public final class GameOverlay {
         main.post(() -> Toast.makeText(context, text, Toast.LENGTH_SHORT).show());
     }
 
+    private static void hideResume() {
+        View view = resumeView;
+        resumeView = null;
+        if (view == null || view.getParent() == null) return;
+        try {
+            view.getContext().getSystemService(WindowManager.class).removeView(view);
+        } catch (IllegalArgumentException ignored) {
+            // The activity may already have lost its windows.
+        }
+    }
+
+    public static void resumeControl(Activity activity, boolean visible) {
+        main.post(() -> {
+            hideResume();
+            if (!visible || activity.isDestroyed() || !allowed(activity) || !ScreenEvents.isReady(activity)) return;
+            try {
+                int type = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+                Context context = Build.VERSION.SDK_INT >= 30 ? activity.createWindowContext(type, null) : activity;
+                WindowManager.LayoutParams params = new WindowManager.LayoutParams(-2, -2, type,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+                params.gravity = Gravity.START | Gravity.CENTER_VERTICAL;
+                LinearLayout bar = new LinearLayout(context);
+                bar.setBackgroundColor(PANEL_COLOR);
+                Button recover = new Button(context, null, android.R.attr.borderlessButtonStyle);
+                recover.setText("恢复共享");
+                recover.setTextColor(0xff9ce4cf);
+                recover.setOnClickListener(v -> {
+                    if (resumeView != bar || !ScreenEvents.isReady(activity)) return;
+                    try {
+                        activity.startActivity(new Intent(activity, SpectateActivity.class)
+                                .addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                        hideResume();
+                        command(5);
+                    } catch (RuntimeException error) {
+                        toast(activity, "请打开 Spectate 恢复共享");
+                    }
+                });
+                Button dismiss = new Button(context, null, android.R.attr.borderlessButtonStyle);
+                dismiss.setText("×");
+                dismiss.setTextColor(0xffedf6f1);
+                dismiss.setContentDescription("隐藏恢复提示");
+                dismiss.setOnClickListener(v -> hideResume());
+                bar.addView(recover);
+                bar.addView(dismiss, Math.round(48 * context.getResources().getDisplayMetrics().density), -2);
+                context.getSystemService(WindowManager.class).addView(bar, params);
+                resumeView = bar;
+            } catch (RuntimeException error) {
+                Log.w("SpectateOverlay", "Could not show resume control", error);
+            }
+        });
+    }
+
     public static void hideForScreenOff() {
+        main.post(GameOverlay::hideResume);
         postUpdate(() -> {
             if (current != null) current.close();
             current = null;
@@ -259,7 +313,12 @@ public final class GameOverlay {
         laserDock.stopIdle();
         ink.reset();
         for (View view : new View[] {laser, menu, ink}) {
-            if (view.isAttachedToWindow()) windows.removeView(view);
+            if (view.getParent() == null) continue;
+            try {
+                windows.removeView(view);
+            } catch (IllegalArgumentException ignored) {
+                // A concurrent activity teardown has already detached this window.
+            }
         }
     }
 

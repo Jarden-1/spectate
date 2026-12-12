@@ -1,4 +1,5 @@
-// Android demo backend. The non-video entries follow engine/src/ffmpeg_unavailable.cpp.
+// Android hardware backend. The non-video entries follow engine/src/ffmpeg_unavailable.cpp.
+#include "mobile_encoder.h"
 #include "about/libraries_backend.h"
 #include "android/mediacodec_encoder.h"
 #include "ratcast/engine/file_source.h"
@@ -47,7 +48,10 @@ Result<std::unique_ptr<VideoEncoder>> open_video_encoder(const VideoEncoderConfi
     const auto* name = encoder_name(config.codec);
     if (!name || !config.allow_hardware || (!config.encoder.empty() && config.encoder != name))
         return fail(Errc::Unavailable);
-    return android::open_mediacodec_encoder(config);
+    auto encoder = android::open_mediacodec_encoder(config);
+    if (!encoder) return fail(encoder.error());
+    std::unique_ptr<VideoEncoder> wrapped = std::make_unique<MobileEncoder>(std::move(*encoder));
+    return wrapped;
 }
 
 Result<std::unique_ptr<VideoDecoder>> open_video_decoder(const VideoDecoderConfig&) {

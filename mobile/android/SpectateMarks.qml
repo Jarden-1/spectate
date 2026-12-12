@@ -1,6 +1,5 @@
 import QtQuick
 
-
 Item {
     id: marks
     visible: false
@@ -31,6 +30,8 @@ Item {
     }
     property double lastSend: 0
     property double lastCardsAt: 0
+    property var queuedCards: null
+    property int retryCount: 0
     property string lastCardsKey: ""
     property string layout: ""
     property double layoutSince: 0
@@ -60,6 +61,11 @@ Item {
         visibleMarks = []
         cardSnapshots = []
         recentStrokes = []
+        cardPost.cancel()
+        cardPost.sent = null
+        sendDelay.stop()
+        queuedCards = null
+        retryCount = 0
         lastCardsKey = ""
         lastCardsAt = 0
         lastSend = 0
@@ -146,14 +152,47 @@ Item {
         return true
     }
 
+    // One outstanding snapshot and the latest replacement only. A slow POST
+    // must never let a stale board overtake a newer one.
+    SpectateRoomRequest {
+        id: cardPost
+        timeoutMs: 1600
+        property var sent: null
+        onCompleted: (reply, timedOut) => {
+            if (!marks.receiving || !marks.hosting) return
+            const retryable = timedOut || !reply.status || reply.status === 429 || reply.status >= 500
+            if (!marks.queuedCards && retryable && marks.retryCount < 1) {
+                ++marks.retryCount
+                marks.queuedCards = sent
+            }
+            sent = null
+            if (marks.queuedCards) marks.scheduleCards(retryable ? 220 : 0)
+        }
+    }
+    Timer { id: sendDelay; onTriggered: marks.flushCards() }
+    onReadyChanged: if (ready && queuedCards) scheduleCards(0)
+
     function sendCards(snapshot) {
-        if (!hosting || !ready || !snapshot || !snapshot.cards) return
-        const key = JSON.stringify(snapshot.cards)
-        const stamp = Date.now()
-        if (lastCardsKey === key && stamp - lastCardsAt < 1050) return
-        lastCardsKey = key
-        lastCardsAt = stamp
-        post({ kind: "cards", frame: snapshot.frame, cards: snapshot.cards })
+        if (!hosting || !receiving || !snapshot || !snapshot.cards || snapshot.frame <= 0) return
+        lastCardsKey = JSON.stringify(snapshot.cards)
+        queuedCards = snapshot
+        retryCount = 0
+        scheduleCards(0)
+    }
+
+    function scheduleCards(delay) {
+        if (!ready || !queuedCards || cardPost.active || sendDelay.running) return
+        sendDelay.interval = Math.max(delay, 205 - (Date.now() - lastCardsAt), 0)
+        sendDelay.start()
+    }
+
+    function flushCards() {
+        if (!ready || !receiving || !hosting || !queuedCards || !roomUrl || !token) return
+        const snapshot = queuedCards
+        queuedCards = null
+        cardPost.sent = snapshot
+        lastCardsAt = Date.now()
+        cardPost.send("POST", roomUrl, token, { kind: "cards", frame: snapshot.frame, cards: snapshot.cards })
     }
 
     function cardAt(point, frame) {
