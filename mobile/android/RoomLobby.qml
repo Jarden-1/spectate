@@ -31,6 +31,17 @@ ScrollView {
         }
     }
 
+    component QualityButton: MobileButton {
+        required property int limit
+        visible: lobby.page.host
+        compact: true
+        leftPadding: 7
+        selected: lobby.page.captureLimit === limit
+        enabled: !lobby.sharing && !lobby.page.call.choosing && !lobby.page.stoppingShare
+        Accessible.description: (selected ? "已选，" : "") + "长边最多 " + limit + " 像素"
+        onClicked: lobby.page.captureLimit = limit
+    }
+
     component Heading: Label {
         Layout.fillWidth: true
         font.pixelSize: 21
@@ -250,23 +261,10 @@ ScrollView {
                 objectName: "hostQualityAndDiagnostics"
                 visible: page.host || page.backgroundReportText.length > 0
                 Layout.fillWidth: true
-                spacing: 5
-                MobileButton {
-                    visible: page.host
-                    compact: true
-                    selected: !page.detailCapture
-                    enabled: !page.call.sharing && !page.call.choosing
-                    text: "标准"
-                    onClicked: page.detailCapture = false
-                }
-                MobileButton {
-                    visible: page.host
-                    compact: true
-                    selected: page.detailCapture
-                    enabled: !page.call.sharing && !page.call.choosing
-                    text: "高清"
-                    onClicked: page.detailCapture = true
-                }
+                spacing: 4
+                QualityButton { text: "标准"; limit: page.standardLimit }
+                QualityButton { text: "高清"; limit: page.hdLimit }
+                QualityButton { text: "超清"; limit: page.ultraLimit }
                 MobileButton {
                     visible: page.host
                     compact: true
@@ -278,7 +276,7 @@ ScrollView {
                     onClicked: {
                         const names = {"Size": "输出尺寸", "Encoder": "编码器", "Frame rate": "发送与采集帧率",
                             "Bitrate": "码率", "Encode": "编码耗时", "Skipped, keyframes, dropped": "跳帧、关键帧、丢帧"}
-                        page.call.copy(page.captureRows.filter(row => names[row.label])
+                        page.call.copy("所选长边上限  " + page.captureLimit + "\n" + page.captureRows.filter(row => names[row.label])
                             .map(row => names[row.label] + "  " + row.value).join("\n"))
                         page.message = "已复制画面诊断"
                     }
@@ -296,6 +294,13 @@ ScrollView {
                         page.message = "已复制后台诊断"
                     }
                 }
+            }
+
+            Hint {
+                objectName: "ultraHint"
+                visible: page.host && page.captureLimit === page.ultraLimit
+                text: "超清试用 · 长边最高 2560 像素。若发热或卡顿，请先停止共享，再切回高清。"
+                color: "#ffdaa3"
             }
 
             Button {

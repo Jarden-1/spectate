@@ -68,7 +68,7 @@ Item {
             property bool audioAvailable: true
             property bool microphoneStarting: false
             property bool wide: false
-            property bool detail: false
+            property int limit: 0
             property bool endedOnScreenOff: false
             property bool screenAvailable: true
             property bool quitting: false
@@ -94,7 +94,7 @@ Item {
             function openGame() { return true }
             function setHosting(value) { hosting = value }
             function setWide(next) { wide = next }
-            function setCaptureQuality(next) { detail = next }
+            function setCaptureQuality(next) { limit = next }
             function toBackground() { ++backgroundMoves }
             function refreshScreenAvailable() {}
             property bool lobby: false
@@ -435,22 +435,70 @@ Item {
         const page = newWindow()
         page.openRoom("")
         verify(page.inRoom)
-        verify(page.detailCapture)
-        page.detailCapture = false
+        compare(page.captureLimit, 1920)
+        page.captureLimit = page.standardLimit
         page.beginSharing()
         compare(page.call.shareSize, "1080")
-        verify(!page.actions.detail)
+        compare(page.actions.limit, 1800)
         page.call.choosing = false
         page.beginSharing()
-        verify(!page.actions.detail)
+        compare(page.actions.limit, 1800)
         page.call.choosing = false
         page.leaveRoom("")
         page.openRoom("")
         verify(page.inRoom)
-        verify(page.detailCapture)
+        compare(page.captureLimit, 1920)
         page.beginSharing()
-        verify(page.actions.detail)
+        compare(page.actions.limit, 1920)
         compare(page.call.shareSize, "original")
+    }
+
+    function test_ultraOptInAndFreshRoomReset() {
+        const page = newWindow()
+        page.width = 320
+        page.openRoom("")
+        const row = findChild(page.contentItem, "hostQualityAndDiagnostics")
+        const ultra = row.children.find(button => button.text === "超清")
+        const hd = row.children.find(button => button.text === "高清")
+        const hint = findChild(page.contentItem, "ultraHint")
+        verify(hd.selected && ultra.enabled && !ultra.selected && !hint.visible)
+        ultra.clicked()
+        verify(ultra.selected && !hd.selected && hint.visible)
+        tryVerify(() => row.children.every(b => !b.visible || (b.width >= 40 && b.x + b.width <= row.width + 1)))
+        page.beginSharing()
+        compare(page.actions.limit, 2560)
+        compare(page.call.shareSize, "original")
+        compare(page.call.shareFrameRate, 30)
+        verify(!hd.enabled && !ultra.enabled)
+        page.call.choosing = false
+        page.call.sharing = true
+        verify(!hd.enabled && !ultra.enabled)
+        page.stopSharing()
+        verify(ultra.enabled && ultra.selected)
+        page.leaveRoom("")
+        page.openRoom("")
+        verify(hd.selected && !ultra.selected && !hint.visible)
+        page.beginSharing()
+        compare(page.actions.limit, 1920)
+    }
+
+    function test_ultraFailureAllowsHdRetry() {
+        const page = newWindow()
+        page.openRoom("")
+        page.captureLimit = page.ultraLimit
+        page.beginSharing()
+        page.call.choosing = false
+        tryCompare(page, "message", "已结束授权，可重新开始共享。")
+        compare(page.captureLimit, 2560)
+        page.beginSharing()
+        page.call.choosing = false
+        page.call.sharing = true
+        page.call.sharing = false
+        page.call.notice = "Sharing failed (Unavailable)."
+        compare(page.captureLimit, 1920)
+        verify(page.message.includes("切回高清"))
+        page.beginSharing()
+        compare(page.actions.limit, 1920)
     }
 
     function test_hostStartsSystemRequest() {
@@ -460,14 +508,14 @@ Item {
         verify(page.host)
         page.beginSharing()
         verify(page.call.choosing)
-        compare(page.actions.detail, true)
+        compare(page.actions.limit, 1920)
         compare(page.call.shareSize, "original")
         compare(page.call.shareFrameRate, 30)
         page.call.choosing = false
         tryCompare(page, "message", "已结束授权，可重新开始共享。")
-        page.detailCapture = false
+        page.captureLimit = page.standardLimit
         page.beginSharing()
-        compare(page.actions.detail, false)
+        compare(page.actions.limit, 1800)
         compare(page.call.shareSize, "1080")
     }
 

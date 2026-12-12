@@ -249,9 +249,9 @@ public:
         }
     }
 
-    Q_INVOKABLE void setCaptureQuality(bool detail) {
-        QJniObject::callStaticMethod<void>("ratcast/engine/ScreenShare", "setQuality", "(Z)V",
-                                          jboolean(detail));
+    Q_INVOKABLE void setCaptureQuality(int longestSide) {
+        QJniObject::callStaticMethod<void>("ratcast/engine/ScreenShare", "setQuality", "(I)V",
+                                          jint(longestSide));
     }
 
     Q_INVOKABLE void requestRoomPermissions() {

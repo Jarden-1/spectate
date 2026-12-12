@@ -22,6 +22,7 @@ import android.view.Surface;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import spectate.mobile.CaptureSize;
 import spectate.mobile.ScreenEvents;
 
 /**
@@ -40,7 +41,7 @@ public final class ScreenShare {
     private static final String TAG = "ratcast";
     /** How long project() waits for the dedicated foreground service. */
     private static final long FOREGROUND_MILLIS = 5000;
-    private static volatile int nextLongestSide = 1920;
+    private static volatile int nextLongestSide = CaptureSize.HD;
 
     /** The share ScreenConsent asks for; null when none is asking. */
     private static ScreenShare asking;
@@ -64,8 +65,8 @@ public final class ScreenShare {
 
     public static int[] capturedSize() { return overlayCaptureSize; }
 
-    public static void setQuality(boolean detail) {
-        nextLongestSide = detail ? 1920 : 1800;
+    public static void setQuality(int limit) {
+        nextLongestSide = CaptureSize.limit(limit);
     }
 
     public ScreenShare(Context context) {
@@ -196,12 +197,7 @@ public final class ScreenShare {
         int[] content = contentSize;
         int width = content == null ? metrics.widthPixels : content[0];
         int height = content == null ? metrics.heightPixels : content[1];
-        int longest = Math.max(width, height);
-        if (longest > longestSide) {
-            width = Math.max(2, (int) ((long) width * longestSide / longest) & ~1);
-            height = Math.max(2, (int) ((long) height * longestSide / longest) & ~1);
-        }
-        lastSize = new int[] {width, height, metrics.densityDpi};
+        lastSize = CaptureSize.fit(width, height, metrics.densityDpi, longestSide);
         return lastSize;
     }
 

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.16 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.17 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -20,6 +20,12 @@ set(RATCAST_BUILD_BENCH OFF)
 set(RATCAST_WITH_FFMPEG OFF CACHE STRING "Enable software video fallback in the Android app")
 set(RATCAST_WITH_OPUS OFF CACHE STRING "Enable Android room audio")
 add_subdirectory("${RATCAST_ROOT}" ratcast EXCLUDE_FROM_ALL)
+
+# Use the isolated Spectate capture implementation only for this APK.
+get_target_property(engine_sources ratcast_engine SOURCES)
+list(FILTER engine_sources EXCLUDE REGEX "(^|/)android/screen_capture[.]cpp$")
+set_property(TARGET ratcast_engine PROPERTY SOURCES "${engine_sources}")
+target_sources(ratcast_engine PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src/mobile_screen_capture.cpp")
 
 # The Android engine already decodes through MediaCodec. Provide the native
 # encoder behind the same interface when the optional FFmpeg backend is off.
@@ -136,7 +142,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${qt_android_gra
 file(READ "${qt_android_gradle}" SPECTATE_QT_GRADLE_TEMPLATE)
 configure_file(android/build.gradle.in "${android_package}/build.gradle" @ONLY)
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
-foreach(name IN ITEMS GameLauncher SpectateActivity StallDiagnostics ScreenEvents GameOverlay
+foreach(name IN ITEMS CaptureSize GameLauncher SpectateActivity StallDiagnostics ScreenEvents GameOverlay
                       OverlayDockPosition OverlayMenuLayout MicrophoneRecorder
                       AppUpdates UpdateRelease UpdateProvider UpdatePackage)
     configure_file("android/src/spectate/mobile/${name}.java"
@@ -195,6 +201,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 17
+    QT_ANDROID_VERSION_CODE 18
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

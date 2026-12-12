@@ -33,7 +33,10 @@ ApplicationWindow {
     property bool showCameras: false
     property bool watchMenuOpen: false
     property bool fillScreen: false
-    property bool detailCapture: true
+    readonly property int standardLimit: 1800
+    readonly property int hdLimit: 1920
+    readonly property int ultraLimit: 2560
+    property int captureLimit: hdLimit
     property bool viewerSuspended: false
     property bool overlayAllowed: false
     readonly property bool gameOverlay: host && call.sharing && actions.screenAvailable && Qt.application.state !== Qt.ApplicationActive
@@ -159,8 +162,8 @@ ApplicationWindow {
         message = ""
         autoGame = true
         actions.prepareHostMedia()
-        actions.setCaptureQuality(detailCapture)
-        call.shareSize = detailCapture ? "original" : "1080"
+        actions.setCaptureQuality(captureLimit)
+        call.shareSize = captureLimit === standardLimit ? "1080" : "original"
         call.shareFrameRate = 30
         call.share(true, false)
     }
@@ -296,6 +299,15 @@ ApplicationWindow {
             if (window.code && window.call.state === CallController.Idle)
                 window.leaveRoom(window.notice || "媒体连接已结束，请重新加入。")
         }
+        function onNoticeChanged() {
+            if (!window.host || window.call.sharing || window.call.choosing ||
+                    window.captureLimit !== window.ultraLimit || window.resumeNeeded) return
+            const problem = window.call.notice || ""
+            if (problem.startsWith("The screen cannot be shared") || problem.startsWith("Sharing failed")) {
+                window.captureLimit = window.hdLimit
+                window.message = "超清共享失败，已切回高清。请重新开始共享。"
+            }
+        }
         function onMutedChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
         function onCameraChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
         function onSharingChanged() {
@@ -341,7 +353,7 @@ ApplicationWindow {
             window.host = host
             window.code = code
             window.connecting = false
-            if (host) window.detailCapture = true
+            if (host) window.captureLimit = window.hdLimit
             window.annotationsUrl = annotationsUrl.toString()
             window.token = token
             window.call.deafened = false
