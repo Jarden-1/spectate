@@ -149,3 +149,5 @@ Unity 保留游戏内入口。观众的播放画面由 Qt 渲染到游戏窗口�
 #### V4 本地审查记录
 
 按 spectate-review 对照 d8f5ff0 检查 Windows 游戏共享、服务限流、激光排队、切窗和日志白名单，未改 APK 和线上配置。首次配置 GoogleTest 下载超时，改用同版本本地源。并发构建冲突 C1041，分开构建通过。固定像素读回首次在缩放桌面失败 5 项，按进程 100% 缩放复测通过，新增切窗用例改按物理图宽取点，原缩放单测通过。Qt 首次未开放夹具读权限，补齐环境后通过。新增积压用例暴露切房时旧定时器多发一段，已修复并回归。node --test server/rooms/annotations.test.mjs 10 项、QML_XHR_ALLOW_FILE_READ=1 下 qmltestrunner -platform offscreen -input app/tests 71 项、CTest 媒体会话、码率、视频、诊断、IPC 等 159 项通过。未发现本地试包阻塞项。真实多人网络、游戏切窗和 OBS 持续采集待验证，暂不对外发布。
+
+V4 测试包源码 3acff69。统一发布脚本仅在本机生成 0.3.0-dev.54，安装器 SHA-256 为 9108b2d765815cef274512679c11c48b4622894c282f2064b83a5ea0fa1d337e。已核对清单 173 个文件。test-spectate-windows-package.ps1 通过桌面和观战入口，test-spectate-install.ps1 使用实际 ZIP、EXE 和隔离目录验证安装、更新、拒绝降级、恢复、保留其他插件、卸载和重装。线上服务和现有游戏安装未替换。实机联测仍按 SP-308 至 SP-310 验收。
