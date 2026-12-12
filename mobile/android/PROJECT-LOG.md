@@ -383,3 +383,7 @@ SP-304 至 SP-307。用户补充游戏声音、房主菜单复制、电脑与手
 - qmltestrunner -platform offscreen -input mobile/android/tests/tst_mobile_lifecycle.qml 配合 tests/imports，31 项通过，已知离屏缺组织名和打包资源警告保留。javac 与 java 执行 CaptureSizeTest 10 组、CaptureTransitionTest 切屏隐藏恢复及菜单边界、UpdateReleaseTest 版本和坏包检查均通过。node --test server/rooms/annotations.test.mjs 9 项通过。encoder_release、mic_smoke、speaker_smoke 通过，模拟编码释放请求 81 微秒返回。
 - 首次 cmake --build 的 mergeDexRelease 遇到旧 Gradle 占用 classes.dex，停止该安卓工具目录的 Gradle 守护进程后重建通过。0.1.18 版本码 19，arm64，SDK 29/36。aapt2、zipalign、apksigner 与桌面副本比对通过。DEX 含新弹幕、采集、更新类，JNI 符号存在，原生库与剥离调试信息后的构建结果一致。83,977,405 字节，SHA-256 为 2b9d7636b2f0689fb8b30c13c37940c8e7b22864fa98d555a81d4fa565687670。
 - 待荣耀实机测试最小化后直接返回游戏，息屏解锁的进程、原房间与重新授权，实际卡牌识别，关麦实声，剪贴板和双向弹幕、键盘关闭及系统覆盖安装。未运行托管 CI。
+
+### 0.1.18 内测发布回查
+
+源码 53ea85b 已合并。安卓受限预览通道完成 HTTPS 全包下载校验后切换清单，使用应用 UpdateRelease.latest 再读版本码 19，0.1.17 可发现更新，同版与更高版本不提示，清单长度及哈希与桌面包相同。官网公开下载和 Windows 更新未变动。离屏复跑桌面 tst_spectate_marks 14 项、tst_spectate_quick_chat 5 项通过。构建扫描提示 Ratcast.Call、Ratcast.Video 未从导入目录解析，已核对构建生成的两个类型注册入口及 APK 内模块名。SP-253 至 SP-307 总表和安卓问题记录逐条核对一致，git diff --check 和 check-spectate-links.py 通过。真机验收项保留。
