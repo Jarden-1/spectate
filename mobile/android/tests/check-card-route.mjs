@@ -69,14 +69,16 @@ Item {
         name: "AndroidHostCardRoute"
         when: windowShown
         function test_bothViewers() {
-            const c = board[0]
-            const x = (c.rect[0] + c.rect[2] / 2) * 640
-            const y = (c.rect[1] + c.rect[3] / 2) * 360
             source.sendCards({frame: 980, cards: board})
-            layer.cursor = Qt.point(x + 40, y + 50)
-            tryVerify(() => layer.inspectionNote.visible && layer.inspectedCard?.details === c.details)
-            viewer.inspectAt(x, y)
-            tryVerify(() => viewer.card?.details === c.details)
+            let x, y
+            for (const c of board) {
+                x = (c.rect[0] + c.rect[2] / 2) * 640
+                y = (c.rect[1] + c.rect[3] / 2) * 360
+                layer.cursor = Qt.point(x + 40, y + 50)
+                tryVerify(() => layer.inspectionNote.visible && layer.inspectedCard?.details === c.details)
+                viewer.inspectAt(x, y)
+                tryVerify(() => viewer.card?.details === c.details)
+            }
             source.sendCards({frame: 990, cards: []})
             tryVerify(() => !layer.inspectedCard)
             viewer.inspectAt(x, y)

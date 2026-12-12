@@ -7,7 +7,7 @@
 // format asked for — or, GPU pictures asked for, handed out as it is, in its
 // AHardwareBuffer (android/hardware_picture.h), for MediaCodec's encoder to
 // draw into its surface, the reader kept while any of its pictures is. A turn
-// of the screen is looked for twice a second, and the display mirrored into
+// of the screen is looked for four times a second, and the display mirrored into
 // a reader of the turned size from then on — as it is, at once, into one of
 // fewer lines when the size is limited (limit_size()): the system draws the
 // screen smaller.
@@ -51,7 +51,7 @@ namespace {
 // This upper bound must allow the optional ultra setting through unchanged.
 constexpr uint32_t kLongestSide = 2560;
 /// How often the screen's turn and the projection are looked at.
-constexpr Duration kWatchEvery = std::chrono::milliseconds(500);
+constexpr Duration kWatchEvery = std::chrono::milliseconds(250);
 /// Pictures a reader holds: the one read, the one coming, one spare.
 constexpr int32_t kHeldImages = 3;
 /// Pictures a reader of GPU pictures holds, those the sink keeps among them:
@@ -153,7 +153,7 @@ public:
         const Timestamp now = clock_.now();
         {
             std::lock_guard lock(mutex_);
-            if (over_ || !pacer_.admit(now)) return;
+            if (over_ || paused_ || current_ != &link || !pacer_.admit(now)) return;
         }
         if (options_.gpu) {
             hand_out(std::move(image), link.shared_from_this(), now);
@@ -175,6 +175,10 @@ private:
                          : AImageReader_new(int32_t(width), int32_t(height),
                                             AIMAGE_FORMAT_RGBA_8888, kHeldImages, &reader->reader);
         if (made != AMEDIA_OK) return fail(Errc::Unavailable);
+        {
+            std::lock_guard lock(mutex_);
+            paused_ = true;
+        }
         reader->capture = this;
         AImageReader_ImageListener listener{reader.get(), &AndroidScreenCapture::on_image};
         AImageReader_setImageListener(reader->reader, &listener);
@@ -190,6 +194,11 @@ private:
         // The reader before goes once the display draws into this one.
         std::swap(reader_, reader);
         if (reader) retire(std::move(reader));
+        {
+            std::lock_guard lock(mutex_);
+            current_ = reader_.get();
+            paused_ = false;
+        }
         shown_ = screen;
         std::lock_guard lock(watch_mutex_);
         shown_lines_ = lines;
@@ -229,9 +238,15 @@ private:
                 return;
             }
             const std::optional<android::Projection::Screen> screen = projection_->screen();
-            if (!screen || (screen->width == shown_.width && screen->height == shown_.height &&
-                            lines == shown_lines_))
-                continue;
+            {
+                std::lock_guard lock(mutex_);
+                if (!screen) {
+                    paused_ = true;
+                    continue;
+                }
+                if (!paused_ && screen->width == shown_.width && screen->height == shown_.height &&
+                    screen->dpi == shown_.dpi && lines == shown_lines_) continue;
+            }
             if (Result<void> shown = show(*screen, lines); !shown) {
                 LOG_WARN("engine", "the turned screen is not shown");
                 end(fail(shown.error()));
@@ -317,6 +332,8 @@ private:
     VideoSource::EndHandler ended_;
     FramePacer pacer_;
     bool over_ = true;
+    bool paused_ = true;
+    ReaderLink* current_ = nullptr;  // identity only, never dereferenced
 };
 
 }  // namespace

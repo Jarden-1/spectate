@@ -129,7 +129,28 @@ std::vector<Candidate> proposals(const QImage& image) {
             if (h < minimumHeight || w * 5 < h || w * 4 > h * 7 ||
                 h * 5 < (std::max(a.bottom, b.bottom) - std::min(a.top, b.top) + 1) * 3) continue;
             const QRect area(a.x, top, w, h);
-            const int score = a.strength + b.strength + std::min(h, height / 3) / 2;
+            // Dense boards produce many pairs spanning several adjacent cards.
+            // Prefer a closed border and a single 1/2/3-slot rectangle.
+            const auto border = [&](int y) {
+                int best = 0;
+                for (int d = -3; d <= 3; ++d) {
+                    const int line = y + d;
+                    if (line < 1 || line >= height - 1) continue;
+                    const auto* above = reinterpret_cast<const QRgb*>(image.constScanLine(line - 1));
+                    const auto* below = reinterpret_cast<const QRgb*>(image.constScanLine(line + 1));
+                    int hits = 0;
+                    for (int i = 1; i < 10; ++i) {
+                        const int x = a.x + w * i / 10;
+                        hits += contrast(above[x], below[x]) > 80;
+                    }
+                    best = std::max(best, hits);
+                }
+                return best;
+            };
+            const int aspect = w * 100 / h;
+            const int delta = std::min({std::abs(aspect - 50), std::abs(aspect - 100), std::abs(aspect - 150)});
+            const int score = a.strength + b.strength + std::min(h, height / 3) / 2
+                + (width >= height ? (border(top) + border(bottom)) * 7 - 3 * delta : 0);
             candidates.push_back({area, score});
         }
     }
@@ -151,17 +172,14 @@ std::vector<Candidate> proposals(const QImage& image) {
 }  // namespace
 
 struct MobileCardRecognizer::Catalog {
-    struct Card {
-        QVariantMap payload;
-        bool skill;
+    struct Samples {
+        // The coarse pass is linear. Keep the much larger signatures out of it.
+        std::vector<Coarse> quick;
+        std::vector<Signature> full;
+        std::vector<int> card;
     };
-    struct Sample {
-        Coarse coarse;
-        Signature full;
-        int card;
-    };
-    std::vector<Card> cards;
-    std::vector<Sample> samples;
+    std::vector<QVariantMap> cards;
+    std::array<Samples, 2> samplesByKind;
 
     struct Match {
         int card = -1;
@@ -169,13 +187,12 @@ struct MobileCardRecognizer::Catalog {
     };
 
     Match identify(const Signature& query, bool small) const {
+        const auto& samples = samplesByKind[small];
         const Coarse search = coarse(query);
         struct Choice { int score = 0; size_t index = 0; };
         std::array<Choice, 16> shortlist{};
-        for (size_t i = 0; i < samples.size(); ++i) {
-            const auto& sample = samples[i];
-            if (cards[sample.card].skill != small) continue;
-            const int score = similarity(search, sample.coarse);
+        for (size_t i = 0; i < samples.quick.size(); ++i) {
+            const int score = similarity(search, samples.quick[i]);
             if (score <= shortlist.back().score) continue;
             const auto pos = std::ranges::find_if(shortlist, [score](Choice v) { return score > v.score; });
             std::copy_backward(pos, shortlist.end() - 1, shortlist.end());
@@ -184,15 +201,15 @@ struct MobileCardRecognizer::Catalog {
         Match best, second;
         for (const auto& entry : shortlist) {
             if (!entry.score) break;
-            const auto& sample = samples[entry.index];
-            const int score = similarity(query, sample.full);
-            if (sample.card == best.card) {
+            const int card = samples.card[entry.index];
+            const int score = similarity(query, samples.full[entry.index]);
+            if (card == best.card) {
                 best.score = std::max(best.score, score);
             } else if (score > best.score) {
                 second = best;
-                best = {sample.card, score};
+                best = {card, score};
             } else if (score > second.score) {
-                second = {sample.card, score};
+                second = {card, score};
             }
         }
         // A clear winner avoids showing a different card when artwork is ambiguous.
@@ -218,35 +235,46 @@ MobileCardRecognizer::MobileCardRecognizer(const QString& path) : catalog_(std::
             {QStringLiteral("id"), id}, {QStringLiteral("artId"), id}, {QStringLiteral("name"), name},
             {QStringLiteral("kind"), skill ? QStringLiteral("skill") : QStringLiteral("item")},
             {QStringLiteral("skill"), skill}, {QStringLiteral("tier"), 0}, {QStringLiteral("details"), details}};
-        catalog_->cards.push_back({std::move(payload), skill});
+        catalog_->cards.push_back(std::move(payload));
         for (const auto& sample : card.value(QStringLiteral("samples")).toArray()) {
             const auto bytes = QByteArray::fromBase64(sample.toString().toLatin1());
             if (bytes.size() != dimensions) continue;
             Signature fine;
             std::copy(bytes.begin(), bytes.end(), fine.begin());
-            catalog_->samples.push_back({coarse(fine), fine, index});
+            auto& samples = catalog_->samplesByKind[skill];
+            samples.quick.push_back(coarse(fine));
+            samples.full.push_back(fine);
+            samples.card.push_back(index);
         }
     }
 }
 
 MobileCardRecognizer::~MobileCardRecognizer() = default;
 
-bool MobileCardRecognizer::available() const { return !catalog_->samples.empty(); }
+bool MobileCardRecognizer::available() const {
+    return !catalog_->samplesByKind[0].quick.empty() || !catalog_->samplesByKind[1].quick.empty();
+}
 
 QVariantList MobileCardRecognizer::read(const QImage& picture) const {
     if (!available() || picture.isNull() || picture.width() < 96 || picture.height() < 96) return {};
     auto cards = readAtScale(picture, 640);
-    const auto item = [](const QVariant& card) {
-        return !card.toMap().value(QStringLiteral("skill")).toBool();
-    };
-    if (std::ranges::any_of(cards, item) || std::max(picture.width(), picture.height()) <= 640)
-        return cards;
+    if (cards.size() >= 16 || std::max(picture.width(), picture.height()) <= 640) return cards;
 
-    // Use one larger analysis size when narrow borders disappear in the first reduction.
-    const auto refined = readAtScale(picture, 800);
-    if (cards.empty()) return refined;
-    for (const auto& card : refined)
-        if (item(card) && cards.size() < 16) cards.append(card);
+    // A wide card can match at 640 while the next card only has a visible
+    // border at 800. Combine by location, not id (duplicates are legal).
+    const auto rect = [](const QVariant& card) {
+        const auto r = card.toMap().value(QStringLiteral("rect")).toList();
+        return QRectF(r[0].toDouble(), r[1].toDouble(), r[2].toDouble(), r[3].toDouble());
+    };
+    for (const auto& card : readAtScale(picture, 800)) {
+        const QRectF candidate = rect(card);
+        const auto same = [&](const QVariant& existing) {
+            const QRectF other = rect(existing);
+            return candidate.contains(other.center()) || other.contains(candidate.center());
+        };
+        if (!std::ranges::any_of(cards, same)) cards.append(card);
+        if (cards.size() >= 16) break;
+    }
     return cards;
 }
 
@@ -262,12 +290,20 @@ QVariantList MobileCardRecognizer::readAtScale(const QImage& picture, int limit)
         const auto& bounds = candidate.bounds;
         const bool small = bounds.height() * 12 < scene.height() * 2 &&
                            bounds.width() * 5 > bounds.height() * 3;
-        if (!small && bounds.width() * 100 < bounds.height() * 26) continue;
+        if (!small && (bounds.width() * 100 < bounds.height() * 26 ||
+                       bounds.height() * 10 < std::min(scene.width(), scene.height()))) continue;
+        if (std::ranges::any_of(matched, [&](const Located& hit) {
+                return hit.match.score > 36000 && overlap(hit.area, bounds) > .8;
+            })) continue;
         const int horizontal = std::max(1, bounds.width() / 10);
         const int vertical = std::max(1, bounds.height() / 10);
         auto match = catalog_->identify(
             describe(scene, bounds.adjusted(horizontal, vertical, -horizontal, -vertical)), small);
-        if (!small) {
+        if (!small && match.card < 0) {
+            const int inset = std::max(1, bounds.height() / 24);
+            match = catalog_->identify(describe(scene, bounds.adjusted(inset, inset, -inset, -inset)), false);
+        }
+        if (!small && match.card < 0) {
             const auto alternate = catalog_->identify(describe(scene, bounds.adjusted(
                 horizontal, vertical, -horizontal, -2 * vertical)), false);
             if (alternate.score > match.score) match = alternate;
@@ -281,7 +317,7 @@ QVariantList MobileCardRecognizer::readAtScale(const QImage& picture, int limit)
         const auto& bounds = candidate.area;
         if (std::ranges::any_of(chosen, [&](QRect area) { return overlap(area, bounds) > .55; })) continue;
         chosen.push_back(bounds);
-        QVariantMap card = catalog_->cards[candidate.match.card].payload;
+        QVariantMap card = catalog_->cards[candidate.match.card];
         const double width = scene.width(), height = scene.height();
         card.insert(QStringLiteral("rect"), QVariantList{
             bounds.x() / width, bounds.y() / height, bounds.width() / width, bounds.height() / height});

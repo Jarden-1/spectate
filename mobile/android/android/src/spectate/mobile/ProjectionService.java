@@ -229,6 +229,18 @@ public final class ProjectionService extends Service {
                 .putLong("time", System.currentTimeMillis()).apply();
     }
 
+    private static String exitLabel(int reason) {
+        switch (reason) {
+            case ApplicationExitInfo.REASON_ANR: return "应用无响应";
+            case ApplicationExitInfo.REASON_CRASH: return "应用异常";
+            case ApplicationExitInfo.REASON_CRASH_NATIVE: return "原生崩溃";
+            case ApplicationExitInfo.REASON_LOW_MEMORY: return "系统内存不足";
+            case ApplicationExitInfo.REASON_USER_REQUESTED: return "用户或系统要求退出";
+            case ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE: return "资源占用过高";
+            default: return "其他";
+        }
+    }
+
     public static String report(Context context) {
         SharedPreferences previous = history(context);
         long time = previous.getLong("time", 0);
@@ -237,17 +249,20 @@ public final class ProjectionService extends Service {
         String report = "上次共享状态 " + previous.getString("event", "")
                 + "\n时间 " + DateFormat.getDateTimeInstance().format(new Date(time))
                 + "\n手机 " + Build.MODEL + " · Android " + Build.VERSION.RELEASE;
-        if (pid != 0 && pid != Process.myPid() && previous.getBoolean("running", false)) {
-            report += "\n共享过程中应用进程已更换";
+        if (pid != 0 && pid != Process.myPid()) {
+            report += "\n上次录屏后应用进程已更换";
             if (Build.VERSION.SDK_INT >= 30) {
                 ActivityManager manager = context.getSystemService(ActivityManager.class);
-                if (manager != null) {
+                if (manager == null) return report;
+                try {
                     for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(
                             context.getPackageName(), pid, 3)) {
                         if (info.getTimestamp() < time) continue;
-                        report += "\n系统进程退出原因 " + info.getReason();
+                        report += "\n系统进程退出原因 " + exitLabel(info.getReason()) + " (" + info.getReason() + ")";
                         break;
                     }
+                } catch (RuntimeException unavailable) {
+                    report += "\n系统未提供退出记录";
                 }
             }
         }

@@ -220,6 +220,15 @@ ScrollView {
                                 }
                             }
                         }
+                        CheckBox {
+                            visible: page.actions.audioAvailable && !lobby.sharing
+                            enabled: !page.call.choosing
+                            checked: page.gameAudio
+                            text: "共享游戏声音（麦克风单独控制）"
+                            font.pixelSize: 14
+                            palette.windowText: "#d9f2e8"
+                            onToggled: page.gameAudio = checked
+                        }
                         Hint {
                             text: lobby.sharing ? "切回游戏后继续传送画面。"
                                 : page.call.choosing ? "请在系统弹窗中确认共享。"

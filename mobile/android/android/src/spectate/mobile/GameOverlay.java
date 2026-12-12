@@ -60,11 +60,14 @@ public final class GameOverlay {
         }
         if (next != null) next.run();
     };
+    static native void sendChat(String code, String text);
     private static native void command(int action);
     private static native void stroke(String points, boolean point, long id);
 
     private final Context windowContext;
     private final WindowManager windows;
+    private final String roomCode;
+    private final OverlayChat chat;
     private final Ink ink;
     private final LinearLayout menu;
     private final ScrollView menuBody;
@@ -161,17 +164,18 @@ public final class GameOverlay {
         main.post(applyPending);
     }
 
-    public static void update(Activity activity, boolean shown, boolean muted, boolean camera,
+    public static void update(Activity activity, String code, boolean shown, boolean muted, boolean camera,
                               boolean micAvailable, boolean starting) {
         postUpdate(() -> {
-            if (!shown || !allowed(activity) || !ScreenEvents.isReady(activity)) {
+            if (!shown || code.isEmpty() || activity.isDestroyed() || !allowed(activity) || !ScreenEvents.isReady(activity)) {
                 if (current != null) current.close();
                 current = null;
                 return;
             }
             try {
-                if (current == null) {
-                    current = new GameOverlay(activity);
+                if (current == null || !current.roomCode.equals(code)) {
+                    if (current != null) current.close();
+                    current = new GameOverlay(activity, code);
                     current.attach();
                 }
                 current.micButton.setEnabled(micAvailable);
@@ -196,12 +200,21 @@ public final class GameOverlay {
         });
     }
 
-    private GameOverlay(Activity activity) {
+    public static void message(String code, String text) {
+        main.post(() -> {
+            if (current != null && current.roomCode.equals(code) && !ScreenEvents.sleeping())
+                current.chat.add(text);
+        });
+    }
+
+    private GameOverlay(Activity activity, String code) {
+        roomCode = code;
         windowContext = Build.VERSION.SDK_INT >= 30
                 ? activity.createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
                 : activity;
         windows = windowContext.getSystemService(WindowManager.class);
         ink = new Ink(windowContext);
+        chat = new OverlayChat(ink, windows, roomCode);
 
         menu = new LinearLayout(windowContext);
         menu.setOrientation(LinearLayout.VERTICAL);
@@ -222,6 +235,24 @@ public final class GameOverlay {
         mediaOptions = new LinearLayout(windowContext);
         mediaOptions.addView(micButton);
         mediaOptions.addView(cameraButton);
+        Button copy = button("房间号  " + roomCode + "    复制", "复制房间号 " + roomCode);
+        copy.setTextColor(0xff9ce4cf);
+        copy.setOnClickListener(v -> {
+            try {
+                windowContext.getSystemService(android.content.ClipboardManager.class)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("房间号", roomCode));
+                if (Build.VERSION.SDK_INT < 33) toast(windowContext, "已复制房间号");
+            } catch (RuntimeException error) {
+                toast(windowContext, "复制失败，请回房间复制");
+            }
+        });
+        rows.addView(copy);
+        Button write = button("发弹幕", "输入并发送房间弹幕");
+        write.setOnClickListener(v -> {
+            if (expanded) open.performClick();
+            chat.edit();
+        });
+        rows.addView(write);
         rows.addView(mediaOptions, new LinearLayout.LayoutParams(-1, -2));
         rows.addView(stopButton);
         rows.addView(closeButton);
@@ -309,6 +340,7 @@ public final class GameOverlay {
     }
 
     private void close() {
+        chat.close();
         menuDock.stopIdle();
         laserDock.stopIdle();
         ink.reset();
@@ -316,7 +348,7 @@ public final class GameOverlay {
             if (view.getParent() == null) continue;
             try {
                 windows.removeView(view);
-            } catch (IllegalArgumentException ignored) {
+            } catch (IllegalArgumentException | WindowManager.InvalidDisplayException ignored) {
                 // A concurrent activity teardown has already detached this window.
             }
         }
@@ -434,7 +466,13 @@ public final class GameOverlay {
             params.x = x;
             params.y = y;
             params.width = width;
-            if (root.isAttachedToWindow()) windows.updateViewLayout(root, params);
+            if (root.isAttachedToWindow() && current == GameOverlay.this) {
+                try {
+                    windows.updateViewLayout(root, params);
+                } catch (IllegalArgumentException | WindowManager.InvalidDisplayException error) {
+                    Log.w("SpectateOverlay", "Window detached during display change", error);
+                }
+            }
         }
 
         @Override public boolean onTouch(View view, MotionEvent event) {
@@ -724,6 +762,7 @@ public final class GameOverlay {
 
         @Override protected void onDraw(Canvas canvas) {
             super.onDraw(canvas);
+            chat.draw(canvas);
             for (int i = 0; i < marks.length(); ++i) {
                 JSONObject mark = marks.optJSONObject(i);
                 if (mark == null || mark.optBoolean("local")) continue;

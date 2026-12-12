@@ -3,6 +3,7 @@ package ratcast.engine;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.media.AudioAttributes;
@@ -13,7 +14,6 @@ import android.media.projection.MediaProjection;
 import android.media.projection.MediaProjectionManager;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.Process;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.view.Display;
@@ -23,7 +23,9 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import spectate.mobile.CaptureSize;
+import spectate.mobile.CaptureTransition;
 import spectate.mobile.ScreenEvents;
+import spectate.mobile.GameLauncher;
 
 /**
  * The screen shared through MediaProjection, for the engine's captures of
@@ -55,12 +57,11 @@ public final class ScreenShare {
     private ScreenConsent consent;  // while it shows the dialog
     private MediaProjection projection;
     private MediaProjection.Callback callback;
-    private int[] lastSize;
+    private final CaptureTransition transition = new CaptureTransition();
     private VirtualDisplay display;
     private volatile boolean stopped;
     private ProjectionService.Session projectionSession;
     private final int longestSide = nextLongestSide;
-    private volatile int[] contentSize;
     private static volatile int[] overlayCaptureSize;
 
     public static int[] capturedSize() { return overlayCaptureSize; }
@@ -160,10 +161,14 @@ public final class ScreenShare {
             @Override
             public void onCapturedContentResize(int width, int height) {
                 if (stopped || width <= 0 || height <= 0) return;
-                contentSize = new int[] {width, height};
-                overlayCaptureSize = contentSize;
+                transition.resize(width, height);
                 Log.i(TAG, "projection content " + width + "x" + height
                         + ", longest side budget " + longestSide);
+            }
+
+            @Override
+            public void onCapturedContentVisibilityChanged(boolean visible) {
+                if (!stopped) transition.visibility(visible);
             }
 
             @Override
@@ -188,17 +193,13 @@ public final class ScreenShare {
     /** The screen as it is now: width, height (as it is turned) and density. */
     @SuppressWarnings("deprecation")  // getRealMetrics(), the same from Android 10 on
     public int[] screen() {
-        // Do not rebuild the virtual display and encoder for the lock screen's orientation.
-        if (ScreenEvents.sleeping() && lastSize != null) return lastSize;
         Display shown = application.getSystemService(DisplayManager.class)
                 .getDisplay(Display.DEFAULT_DISPLAY);
+        if (shown == null || !shown.isValid()) return null;
         DisplayMetrics metrics = new DisplayMetrics();
         shown.getRealMetrics(metrics);
-        int[] content = contentSize;
-        int width = content == null ? metrics.widthPixels : content[0];
-        int height = content == null ? metrics.heightPixels : content[1];
-        lastSize = CaptureSize.fit(width, height, metrics.densityDpi, longestSide);
-        return lastSize;
+        return transition.sample(metrics.widthPixels, metrics.heightPixels, metrics.densityDpi,
+                longestSide, ScreenEvents.sleeping(), ScreenEvents.displayEpoch());
     }
 
     /** The screen mirrored into `surface`, `width` x `height`; false if it cannot be. */
@@ -208,11 +209,13 @@ public final class ScreenShare {
             if (display == null) {
                 display = projection.createVirtualDisplay("ratcast", width, height, dpi,
                         DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null);
-                return display != null;
+                if (display == null) return false;
+            } else {
+                display.setSurface(null);
+                display.resize(width, height, dpi);
+                display.setSurface(surface);
             }
-            // Android 14 makes one display a projection: the same, resized.
-            display.resize(width, height, dpi);
-            display.setSurface(surface);
+            overlayCaptureSize = new int[] {width, height};
             return true;
         } catch (RuntimeException e) {
             Log.w(TAG, "the screen is not shown: " + e);
@@ -235,18 +238,19 @@ public final class ScreenShare {
     }
 
     /**
-     * What the other applications play — media, games, and what says
-     * nothing of itself; never a call's voices — read by an AudioRecord of
-     * float samples, started; null if it cannot be (no RECORD_AUDIO).
+     * Only the installed game's eligible playback. Never fall back to the
+     * entire device when the game or audio permission is unavailable.
      */
     public AudioRecord sound(int rate, int channels) {
+        AudioRecord record = null;
         try {
+            int gameUid = application.getPackageManager().getApplicationInfo(GameLauncher.GAME_PACKAGE, 0).uid;
             AudioPlaybackCaptureConfiguration heard =
                     new AudioPlaybackCaptureConfiguration.Builder(projection)
                             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
                             .addMatchingUsage(AudioAttributes.USAGE_GAME)
                             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
-                            .excludeUid(Process.myUid())
+                            .addMatchingUid(gameUid)
                             .build();
             AudioFormat format = new AudioFormat.Builder()
                     .setEncoding(AudioFormat.ENCODING_PCM_FLOAT)
@@ -260,14 +264,17 @@ public final class ScreenShare {
                                                        : AudioFormat.CHANNEL_IN_STEREO,
                                          AudioFormat.ENCODING_PCM_FLOAT),
                     rate / 10 * channels * 4);
-            AudioRecord record = new AudioRecord.Builder()
+            record = new AudioRecord.Builder()
                     .setAudioFormat(format)
                     .setBufferSizeInBytes(bytes)
                     .setAudioPlaybackCaptureConfig(heard)
                     .build();
             record.startRecording();
+            if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING)
+                throw new IllegalStateException("Playback capture unavailable");
             return record;
-        } catch (RuntimeException e) {
+        } catch (PackageManager.NameNotFoundException | RuntimeException e) {
+            if (record != null) record.release();
             Log.w(TAG, "the applications' sound is not heard: " + e);
             return null;
         }

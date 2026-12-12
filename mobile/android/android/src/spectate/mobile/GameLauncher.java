@@ -10,6 +10,8 @@ import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 
 public final class GameLauncher {
+    public static final String GAME_PACKAGE = "com.tempogames.thebazaar";
+
     private GameLauncher() {}
 
     @SuppressWarnings("deprecation")
@@ -39,7 +41,7 @@ public final class GameLauncher {
 
     public static boolean open(Context context) {
         try {
-            Intent intent = context.getPackageManager().getLaunchIntentForPackage("com.tempogames.thebazaar");
+            Intent intent = context.getPackageManager().getLaunchIntentForPackage(GAME_PACKAGE);
             if (intent == null) return false;
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);

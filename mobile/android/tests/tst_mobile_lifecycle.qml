@@ -40,7 +40,9 @@ Item {
             function copy(text) {}
             function embeddedMembers() { return [{id:'windows-peer', name:'电脑观众甲'}] }
             function stopSharing() { sharing = false }
-            function share(window, sound) { choosing = true }
+            signal gameSoundUnavailable(string reason)
+            property bool withSound: false
+            function share(window, sound) { withSound = sound; choosing = true }
             function leave() { state = CallController.Idle }
         }
     }
@@ -85,8 +87,9 @@ Item {
             signal closeRoomRequested()
             function captureStopping() { return false }
             function overlayAllowed() { return false }
-            function updateOverlay(shown) {}
-            function prepareHostMedia() {}
+            function updateOverlay(shown, code) {}
+            property bool audioGranted: true
+            function prepareHostMedia() { return audioGranted }
             function requestOverlay() {}
             function displayMarks(marks) {}
             function toggleMicrophone() {}
@@ -365,6 +368,33 @@ Item {
         tryCompare(page, "viewerSuspended", false)
         compare(page.call.video, video)
         verify(video.visible)
+    }
+
+    function test_gameAudioIsIndependentOfMicrophone() {
+        const page = newWindow()
+        page.openRoom("")
+        page.beginSharing()
+        verify(page.call.withSound && page.call.muted)
+        page.call.choosing = false
+        page.call.sharing = true
+        page.call.gameSoundUnavailable("声音不可用")
+        compare(page.message, "声音不可用")
+        verify(page.inRoom && page.call.sharing)
+        page.call.sharing = false
+        page.gameAudio = false
+        page.beginSharing()
+        verify(!page.call.withSound && page.call.muted)
+        page.call.choosing = false
+        page.leaveRoom("")
+        page.openRoom("")
+        verify(page.gameAudio)
+        page.actions.audioGranted = false
+        page.beginSharing()
+        verify(!page.call.withSound && page.message.includes("录音权限"))
+        page.call.choosing = false
+        page.actions.audioAvailable = false
+        page.beginSharing()
+        verify(!page.call.withSound)
     }
 
     function test_hostSleepKeepsRoomAndExplainsRestart() {

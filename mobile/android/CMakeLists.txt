@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(spectate_android VERSION 0.1.17 LANGUAGES C CXX)
+project(spectate_android VERSION 0.1.18 LANGUAGES C CXX)
 
 if(NOT ANDROID OR NOT ANDROID_ABI STREQUAL "arm64-v8a")
     message(FATAL_ERROR "Configure this source directory with Qt for Android, ABI arm64-v8a.")
@@ -142,7 +142,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${qt_android_gra
 file(READ "${qt_android_gradle}" SPECTATE_QT_GRADLE_TEMPLATE)
 configure_file(android/build.gradle.in "${android_package}/build.gradle" @ONLY)
 configure_file(android/AndroidManifest.xml "${android_package}/AndroidManifest.xml" COPYONLY)
-foreach(name IN ITEMS CaptureSize GameLauncher SpectateActivity StallDiagnostics ScreenEvents GameOverlay
+foreach(name IN ITEMS CaptureTransition CaptureSize OverlayChat GameLauncher SpectateActivity StallDiagnostics ScreenEvents GameOverlay
                       OverlayDockPosition OverlayMenuLayout MicrophoneRecorder
                       AppUpdates UpdateRelease UpdateProvider UpdatePackage)
     configure_file("android/src/spectate/mobile/${name}.java"
@@ -201,6 +201,6 @@ set_target_properties(spectate_mobile PROPERTIES
     QT_ANDROID_MIN_SDK_VERSION 29
     QT_ANDROID_TARGET_SDK_VERSION 36
     QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-    QT_ANDROID_VERSION_CODE 18
+    QT_ANDROID_VERSION_CODE 19
     QT_ANDROID_EXTRA_LIBS "${runtime_libs}"
 )

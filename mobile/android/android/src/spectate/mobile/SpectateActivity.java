@@ -41,6 +41,7 @@ public final class SpectateActivity extends QtActivity {
         runOnUiThread(() -> {
             if (isDestroyed() || hosting == active) return;
             hosting = active;
+            ScreenEvents.hosting(active);
             if (Build.VERSION.SDK_INT < 33) return;
             if (hosting) {
                 hostBack = BackNavigation.register(this);
@@ -64,6 +65,7 @@ public final class SpectateActivity extends QtActivity {
     @Override public void onDestroy() {
         if (Build.VERSION.SDK_INT >= 33 && hostBack != null)
             BackNavigation.unregister(this, hostBack);
+        ScreenEvents.hosting(false);
         updates.close();
         super.onDestroy();
     }

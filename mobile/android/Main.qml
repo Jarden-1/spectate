@@ -41,10 +41,10 @@ ApplicationWindow {
     property bool overlayAllowed: false
     readonly property bool gameOverlay: host && call.sharing && actions.screenAvailable && Qt.application.state !== Qt.ApplicationActive
     onGameOverlayChanged: {
-        actions.updateOverlay(gameOverlay)
+        actions.updateOverlay(gameOverlay, code)
         if (gameOverlay) actions.displayMarks(JSON.stringify(hostMarks.visibleMarks))
     }
-    onOverlayAllowedChanged: if (gameOverlay) actions.updateOverlay(true)
+    onOverlayAllowedChanged: if (gameOverlay) actions.updateOverlay(true, window.code)
     onWatchingChanged: if (watching && !actions.screenAvailable) suspendViewer()
     property string message: ""
     property string backgroundReportText: ""
@@ -161,11 +161,18 @@ ApplicationWindow {
         resumeHost.stop()
         message = ""
         autoGame = true
-        actions.prepareHostMedia()
+        const soundAllowed = actions.prepareHostMedia()
+        if (actions.audioAvailable && gameAudio && !soundAllowed)
+            message = "没有录音权限，本次仅共享画面。允许录音后请重新共享。"
         actions.setCaptureQuality(captureLimit)
         call.shareSize = captureLimit === standardLimit ? "1080" : "original"
         call.shareFrameRate = 30
-        call.share(true, false)
+        call.share(true, actions.audioAvailable && gameAudio && soundAllowed)
+    }
+
+    property bool gameAudio: true
+    function gameAudioUnavailable(reason) {
+        if (host && call.sharing && gameAudio) message = reason
     }
 
     function stopSharing() {
@@ -283,7 +290,7 @@ ApplicationWindow {
             if (hostMarks.ready)
                 hostMarks.sendMark(point ? "point" : "trail", window.call.annotationClock(), JSON.parse(points), id)
         }
-        function onMicrophoneStartingChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
+        function onMicrophoneStartingChanged() { if (window.gameOverlay) window.actions.updateOverlay(true, window.code) }
         function onMicrophoneFailed(message) {
             window.message = message
             if (window.watching) roomActions.close()
@@ -299,6 +306,7 @@ ApplicationWindow {
             if (window.code && window.call.state === CallController.Idle)
                 window.leaveRoom(window.notice || "媒体连接已结束，请重新加入。")
         }
+        function onGameSoundUnavailable(reason) { window.gameAudioUnavailable(reason) }
         function onNoticeChanged() {
             if (!window.host || window.call.sharing || window.call.choosing ||
                     window.captureLimit !== window.ultraLimit || window.resumeNeeded) return
@@ -308,8 +316,8 @@ ApplicationWindow {
                 window.message = "超清共享失败，已切回高清。请重新开始共享。"
             }
         }
-        function onMutedChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
-        function onCameraChanged() { if (window.gameOverlay) window.actions.updateOverlay(true) }
+        function onMutedChanged() { if (window.gameOverlay) window.actions.updateOverlay(true, window.code) }
+        function onCameraChanged() { if (window.gameOverlay) window.actions.updateOverlay(true, window.code) }
         function onSharingChanged() {
             if (window.call.sharing) {
                 window.wasSharing = true
@@ -353,7 +361,10 @@ ApplicationWindow {
             window.host = host
             window.code = code
             window.connecting = false
-            if (host) window.captureLimit = window.hdLimit
+            if (host) {
+                window.captureLimit = window.hdLimit
+                window.gameAudio = true
+            }
             window.annotationsUrl = annotationsUrl.toString()
             window.token = token
             window.call.deafened = false

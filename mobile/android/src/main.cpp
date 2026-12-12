@@ -42,6 +42,22 @@ public:
             cardCapture_.setHostUiVisible(!screenAvailable_ || state == Qt::ApplicationActive);
         });
         cardCapture_.setHostUiVisible(QGuiApplication::applicationState() == Qt::ApplicationActive);
+        connect(call_.chat(), &QAbstractItemModel::rowsInserted, this,
+                [this](const QModelIndex&, int first, int last) {
+            if (overlayRoom_.isEmpty() || !call_.sharing() || !screenAvailable_) return;
+            using Chat = ratcast::app::ChatModel;
+            auto* chat = call_.chat();
+            for (int row = first; row <= last; ++row) {
+                const auto index = chat->index(row);
+                const auto name = chat->data(index, Chat::NameRole).toString().simplified();
+                const auto body = chat->data(index, Chat::TextRole).toString().simplified();
+                if (body.isEmpty()) continue;
+                const auto label = (name.isEmpty() ? tr("观众") : name.left(32)) + QStringLiteral("　") + body;
+                QJniObject::callStaticMethod<void>("spectate/mobile/GameOverlay", "message",
+                    "(Ljava/lang/String;Ljava/lang/String;)V", QJniObject::fromString(overlayRoom_).object(),
+                    QJniObject::fromString(label.left(256)).object());
+            }
+        });
         uiPulse_.setInterval(500);
         connect(&uiPulse_, &QTimer::timeout, this, [this] {
             QJniObject::callStaticMethod<void>("spectate/mobile/StallDiagnostics", "pulse",
@@ -119,11 +135,19 @@ public:
                 "(Landroid/content/Context;)V", context.object());
     }
 
-    Q_INVOKABLE void updateOverlay(bool shown) {
+    void sendChat(const QString& room, const QString& text) {
+        if (!inRoom() || !screenAvailable_ || !call_.sharing() || room.isEmpty() || room != overlayRoom_) return;
+        if (text.trimmed().isEmpty() || text.size() > 120 || !call_.say(text.trimmed()))
+            showToast(tr("弹幕未发送，请重试。"));
+    }
+
+    Q_INVOKABLE void updateOverlay(bool shown, const QString& code) {
+        overlayRoom_ = shown ? code : QString{};
         const auto activity = QNativeInterface::QAndroidApplication::context();
         if (activity.isValid())
             QJniObject::callStaticMethod<void>("spectate/mobile/GameOverlay", "update",
-                "(Landroid/app/Activity;ZZZZZ)V", activity.object(), jboolean(shown),
+                "(Landroid/app/Activity;Ljava/lang/String;ZZZZZ)V", activity.object(),
+                QJniObject::fromString(overlayRoom_).object(), jboolean(shown),
                 jboolean(call_.muted()), jboolean(call_.camera()), jboolean(audioAvailable()),
                 jboolean(microphoneStarting()));
     }
@@ -140,10 +164,12 @@ public:
             "(Ljava/lang/String;)V", QJniObject::fromString(marks).object());
     }
 
-    Q_INVOKABLE void prepareHostMedia() {
+    Q_INVOKABLE bool prepareHostMedia() {
         markUi(tr("开始共享"));
         refreshCallService();
         cardCapture_.warmAutomatic();
+        return audioAvailable() &&
+               qApp->checkPermission(QMicrophonePermission{}) == Qt::PermissionStatus::Granted;
     }
 
     Q_INVOKABLE void toggleCamera() {
@@ -308,7 +334,7 @@ public:
         cameraPending_ = false;
         speakerRecovery_.stop();
         cardCapture_.clear();
-        updateOverlay(false);
+        updateOverlay(false, {});
         showResumeControl(false);
     }
 
@@ -413,11 +439,21 @@ private:
     bool microphoneStarting_ = false;
     bool cameraPending_ = false;
     bool quitting_ = false;
+    QString overlayRoom_;
     bool screenAvailable_ = true;
 };
 
 namespace {
 MobileActions* actionsForOverlay = nullptr; // Accessed only on Qt's UI thread.
+}
+
+extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_sendChat(
+        JNIEnv*, jclass, jstring room, jstring text) {
+    if (auto* app = QCoreApplication::instance()) {
+        QMetaObject::invokeMethod(app, [code = QJniObject(room).toString(), body = QJniObject(text).toString()] {
+            if (actionsForOverlay) actionsForOverlay->sendChat(code, body);
+        }, Qt::QueuedConnection);
+    }
 }
 
 extern "C" JNIEXPORT void JNICALL Java_spectate_mobile_GameOverlay_command(JNIEnv*, jclass, jint action) {
@@ -480,10 +516,14 @@ int main(int argc, char* argv[]) {
         actions.setSpeakerRecovery(speaker->recovery());
         return speaker;
     };
-    environment.open_share = [tap = actions.cardCapture().sourceTap(), open = std::move(environment.open_share)](
+    environment.open_share = [audioWorker, tap = actions.cardCapture().sourceTap(), open = std::move(environment.open_share)](
             const ratcast::ScreenShareConfig& config, std::stop_token stop) {
         auto sources = open(config, stop);
         if (sources && sources->pictures) sources->pictures = tap(std::move(sources->pictures));
+        // AudioRecord.startRecording/stop may block a vendor driver. Reuse the
+        // asynchronous source adapter without touching the microphone or its mute state.
+        if (sources && sources->sound)
+            sources->sound = std::make_unique<MobileMicrophone>(*audioWorker, std::move(sources->sound));
         return sources;
     };
     call.setEnvironment(std::move(environment));
