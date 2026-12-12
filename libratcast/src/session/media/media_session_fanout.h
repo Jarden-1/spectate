@@ -51,6 +51,10 @@ struct MediaSession::Copy {
     std::optional<uint64_t> capacity;
     std::optional<uint64_t> carried;
     std::optional<uint64_t> forwarding_budget;
+    /// Local game sharing only. Discard evidence when the route changes.
+    std::optional<Timestamp> healthy_at;
+    std::optional<Timestamp> pressure_since;
+    std::optional<Timestamp> pressure_at;
 
     /// A keyframe of the stream is known to have reached it.
     bool joined = false;
@@ -85,6 +89,9 @@ struct MediaSession::Copy {
         capacity.reset();
         carried.reset();
         forwarding_budget.reset();
+        healthy_at.reset();
+        pressure_since.reset();
+        pressure_at.reset();
         joined = false;
         joining.reset();
         relayed_rtt.reset();

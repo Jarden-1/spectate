@@ -1,5 +1,16 @@
 const lifetimeMs = 2500;
 const maxEvents = 96;
+const markIntervalMs = 48;
+const markBurst = 4;
+
+// A delay can bunch several otherwise well-spaced segments. Charge time per
+// member, preserving the sustained limit and a fixed bound on burst credit.
+function acceptMark(member, now) {
+    const next = Math.max(now, member.nextMarkAt ?? now);
+    if (next - now > (markBurst - 1) * markIntervalMs) return false;
+    member.nextMarkAt = next + markIntervalMs;
+    return true;
+}
 
 export function annotationState() {
     return { cursor: 0, events: [], cards: null, waiters: new Map() };
@@ -100,8 +111,7 @@ export function annotations(request, response, reply, state, member, owner, sinc
         !Array.isArray(body.points) || body.points.length === 0 || body.points.length > 12 ||
         !body.points.every(coordinate) || (body.kind === 'point' && body.points.length !== 1))
         return reply(response, 400, { error: 'invalid_annotation' });
-    if ((member.annotationAt ?? 0) + 48 > now) return reply(response, 429, { error: 'rate_limit' });
-    member.annotationAt = now;
+    if (!acceptMark(member, now)) return reply(response, 429, { error: 'rate_limit' });
     state.events = state.events.filter(event => now - event.at < lifetimeMs).slice(-(maxEvents - 1));
     state.events.push({ id: ++state.cursor, peer: member.peer, color: member.color, kind: body.kind,
         frame: body.frame, stroke: body.stroke, points: body.points, at: now });

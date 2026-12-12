@@ -27,6 +27,7 @@ Item {
     property point lastCursor: Qt.point(-1, -1)
     property double movedAt: 0
     property var points: []
+    property var previousSegment: []
     property var localTrail: []
     readonly property bool hasLocalTrail: localTrail.length > 1
     property bool dragging: false
@@ -47,6 +48,7 @@ Item {
         const point = normalized(x, y)
         if (!inside(point)) {
             flushTrail()
+            previousSegment = []
             points = []
             localTrail = []
             paintTrail.stop()
@@ -59,12 +61,23 @@ Item {
         const next = [point.x, point.y]
         localTrail = localTrail.concat([next]).slice(-96)
         if (!paintTrail.running) paintTrail.start()
-        points = points.length < 12 ? points.concat([next]) : points.slice(0, -1).concat([next])
+        points = points.length < 96 ? points.concat([next]) : points.slice(0, -1).concat([next])
     }
 
     function flushTrail() {
-        if (points.length > 1 && marks.sendMark("trail", frameNow(), points, stroke))
-            points = [points[points.length - 1]]
+        if (points.length < 2) return
+        // Two six-point segments share an endpoint. Every packet can repair one
+        // missing predecessor without changing the 12-point wire format.
+        const last = points.length - 1
+        const segment = []
+        const steps = Math.min(5, last)
+        for (let i = 0; i <= steps; ++i)
+            segment.push(points[Math.round(i * last / steps)])
+        const packet = previousSegment.slice(0, -1).concat(segment)
+        if (marks.sendMark("trail", frameNow(), packet, stroke)) {
+            previousSegment = segment
+            points = [points[last]]
+        }
     }
 
     function finishTrail() {
@@ -80,6 +93,20 @@ Item {
             points = []
         }
         fadeTrail.restart()
+    }
+
+    Connections {
+        target: overlay.marks
+        function onSessionReset() {
+            relayTrail.stop()
+            paintTrail.stop()
+            fadeTrail.stop()
+            overlay.dragging = false
+            overlay.points = []
+            overlay.previousSegment = []
+            overlay.localTrail = []
+            localInk.points = []
+        }
     }
 
     onDrawingChanged: if (!drawing) {
@@ -248,6 +275,7 @@ Item {
             localInk.points = []
             overlay.localTrail = []
             overlay.points = []
+            overlay.previousSegment = []
             overlay.stroke = Date.now()
             overlay.moved = false
             overlay.addPoint(x + mouse.x, y + mouse.y)

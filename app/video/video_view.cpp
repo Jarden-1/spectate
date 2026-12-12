@@ -47,6 +47,20 @@ void VideoView::clear() {
     update();
 }
 
+bool VideoView::refreshPendingFrame() {
+    auto* surface = window();
+    if (!surface || !surface->isVisible() || !isVisible()) return false;
+    {
+        std::lock_guard lock(inbox_->mutex);
+        if (!inbox_->fresh || !inbox_->picture) return false;
+    }
+    // The item may still be marked dirty from before the native child was hidden.
+    // Wake the window as well. Only updatePaintNode consumes and counts the frame.
+    update();
+    surface->update();
+    return true;
+}
+
 void VideoView::setUpscaleClarity(bool enabled) {
     if (upscale_clarity_ == enabled) return;
     upscale_clarity_ = enabled;

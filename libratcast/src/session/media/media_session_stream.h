@@ -325,6 +325,43 @@ struct MediaSession::OutgoingStream {
         cuts.reset();
     }
 
+    // One encoder feeds the entire group. Give an isolated, direct viewer a short
+    // repair window only while an independent viewer demonstrably gets the video.
+    // Never ignore simultaneous pressure, a forwarding constraint or a full uplink.
+    uint32_t isolated_loss_floor(Copy& copy, const PathSignal& path, Timestamp now, bool overloaded,
+                                 bool limited) {
+        using namespace std::chrono_literals;
+        if (!rate->limits().protect_single_viewer_loss) return 0;
+        const auto recent_pressure = [now](const Copy& c) {
+            return c.pressure_at && now - *c.pressure_at < 1s;
+        };
+        if (overloaded) {
+            if (!recent_pressure(copy)) copy.pressure_since = now;
+            copy.pressure_at = now;
+            copy.healthy_at.reset();
+        } else if (!path.starting && path.since > 0ms && path.since <= 400ms &&
+                   path.carried.value_or(0) >= 1'500'000) {
+            copy.healthy_at = now;
+        }
+        if (!overloaded || limited || fanout.copies.size() < 2) return 0;
+        bool healthy = false;
+        for (const Copy& other : fanout.copies) {
+            if (!other.direct() || other.peer->is_forwarder() || other.forwarding_budget) return 0;
+            if (&other == &copy) continue;
+            if (other.backpressured || recent_pressure(other)) return 0;
+            if (other.healthy_at && now - *other.healthy_at <= 400ms) healthy = true;
+        }
+        if (!healthy) return 0;
+        const auto elapsed = now - *copy.pressure_since;
+        if (elapsed == 0ms)
+            notes.push_back("stream " + std::to_string(description.id) +
+                            ": isolated viewer pressure, holding shared bitrate");
+        if (elapsed < 1200ms) return rate->target();
+        // Don't starve a persistently slow viewer. Soften cuts for a few seconds
+        // before reverting to normal control, even if its neighbours remain clear.
+        return elapsed < 6s ? 1'800'000u : 0u;
+    }
+
     /// Rate control hears a sample of `subscriber`'s path — from here, or as
     /// its relay told — of which a copy may take at most `uplink` where the
     /// uplink they all go through is known.
@@ -344,8 +381,12 @@ struct MediaSession::OutgoingStream {
                 });
             }
         }
-        if (backpressured || rate->overused(path)) {
-            return count(rate->on_overuse(now, path), before, now, [&] {
+        const bool overloaded = backpressured || rate->overused(path);
+        const uint32_t floor =
+            isolated_loss_floor(subscriber, path, now, overloaded, uplink.has_value());
+        if (overloaded) {
+            if (floor >= before) return std::nullopt;
+            return count(rate->on_overuse(now, path, floor), before, now, [&] {
                 const std::string peer = subscriber.peer->id.short_hex();
                 return backpressured ? "the queue to " + peer + " filled up"
                        : path.expired
@@ -363,6 +404,10 @@ struct MediaSession::OutgoingStream {
         std::optional<uint64_t> carried;
         std::optional<uint64_t> forwarding_budget;
         for (const Copy& other : fanout.copies) {
+            // A clear sample from another viewer cannot grow the queue we just spared.
+            if (rate->limits().protect_single_viewer_loss && fanout.copies.size() > 1 &&
+                other.pressure_at && now - *other.pressure_at < std::chrono::seconds(1))
+                return std::nullopt;
             capacity = least(capacity, other.capacity);
             carried = least(carried, other.carried);
             forwarding_budget = least(forwarding_budget, other.forwarding_budget);

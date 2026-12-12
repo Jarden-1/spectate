@@ -123,7 +123,8 @@ PathSignal PathMonitor::update(const PathStats& sample, Timestamp now) {
 RateController::RateController(BitrateLimits limits, Duration lifetime) noexcept
     : limits_(limits), lifetime_(lifetime), target_(limits.start), probe_every_(kRaiseInterval) {}
 
-std::optional<uint32_t> RateController::on_overuse(Timestamp now, const PathSignal& path) noexcept {
+std::optional<uint32_t> RateController::on_overuse(Timestamp now, const PathSignal& path,
+                                                   uint32_t floor) noexcept {
     // Frames sent before the last cut are still on their way, and may yet
     // expire; they say nothing about the new rate.
     if (last_cut_ && now - *last_cut_ < lifetime_ + path.rtt) return std::nullopt;
@@ -142,7 +143,7 @@ std::optional<uint32_t> RateController::on_overuse(Timestamp now, const PathSign
         from = std::clamp(double(*carries), target_* kMaxCut, from);
         ceiling_ = from;
     }
-    return set_target(from * kBackoff);
+    return set_target(std::max(from * kBackoff, double(std::min(floor, target_))));
 }
 
 std::optional<uint32_t> RateController::on_clear(Timestamp now, std::optional<uint64_t> capacity,

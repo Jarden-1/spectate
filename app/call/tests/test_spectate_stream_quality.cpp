@@ -16,6 +16,8 @@ TEST(SpectateStreamQuality, MatchesFrameRateBitrateAndResolution) {
     const auto reduced = spectate_game_share_config(1440, 30);
     EXPECT_EQ(original.video.frame_rate_num, 60u);
     EXPECT_EQ(original.video.bitrate, 8'000'000u);
+    EXPECT_TRUE(original.protect_single_viewer_loss);
+    EXPECT_FALSE(ScreenShareConfig{}.protect_single_viewer_loss);
     EXPECT_EQ(original.high_resolution_min_bitrate, 5'000'000u);
     EXPECT_EQ(reduced.video.frame_rate_num, 30u);
     EXPECT_EQ(reduced.max_lines, 1440u);

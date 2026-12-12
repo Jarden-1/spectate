@@ -116,6 +116,33 @@ test('room markers wake subscribers, authorize data, and clear revoked markers',
     assert.equal((await hostWaiting).status, 404);
 });
 
+test('jittered trails survive, sustained excess remains limited per member', async () => {
+    const owner = await request('/rooms', null, 'POST', { clientKey: '4'.repeat(32), limit: 4 });
+    const room = '/rooms/' + owner.body.code;
+    const guest = await request(room + '/join', null, 'POST', { clientKey: '5'.repeat(32) });
+    for (const [token, peer] of [[owner.body.token, 'a'], [guest.body.token, 'b']])
+        assert.equal((await request(room + '/session', token, 'POST', { peer: peer.repeat(64) })).status, 200);
+    const path = room + '/annotations';
+    const trail = { kind: 'trail', frame: 123499, stroke: 2, points: [[.35, .38], [.41, .44]] };
+    const post = async (token = guest.body.token) => (await request(path, token, 'POST', trail)).status;
+    const start = now;
+    for (const offset of [0, 80, 360, 361, 362, 400, 480, 560]) {
+        now = start + offset;
+        assert.equal(await post(), 200);
+    }
+    const received = await request(path, owner.body.token);
+    assert.equal(received.body.events.length, 8);
+    now += 1000;
+    for (let i = 0; i < 4; ++i) assert.equal(await post(), 200);
+    assert.equal(await post(), 429);
+    assert.equal(await post(owner.body.token), 200);
+    now += 47;
+    assert.equal(await post(), 429);
+    now += 1;
+    assert.equal(await post(), 200);
+    assert.equal(await post(), 429);
+});
+
 test('room leases expire and the owner can refresh their own lease', async () => {
     const owner = await request('/rooms', null, 'POST', { clientKey: 'a'.repeat(32), limit: 2 });
     const room = '/rooms/' + owner.body.code;

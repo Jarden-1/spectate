@@ -56,6 +56,7 @@ Result<void> publish_screen_share(Call& call, ScreenShareSources sources,
     video.label = config.window ? "window" : "screen";
     video.lifetime = config.latency;
     video.encoder = config.video;
+    video.protect_single_viewer_loss = config.protect_single_viewer_loss;
     video.start_bitrate = std::min(video.start_bitrate, config.video.bitrate);
     video.max_lines = config.max_lines;
     video.adapt_size = config.adapt_size;

@@ -175,6 +175,12 @@ Windows 普通观众在游戏前台时检测同一登录会话中的抖音直播
 | 卡牌和激光 | 使用同一实际视频内容区及媒体时间基线。切分辨率和画面布局后清理过期信息。一次临时取数失败可恢复，使用受控频率的诊断。 |
 | 音视频 | 游戏本体 FPS、编码输出 FPS 和观众新帧 FPS 分开记录。直连与同一房间内的服务器兜底、迟到的观众首帧、转发拥塞恢复和被移出后的停流是核心回归。 |
 
+Windows 游戏共享从 [画质配置](../app/call/media/spectate_stream_quality.cpp) 显式开启 protect_single_viewer_loss，经过 ScreenShareConfig、VideoPublisherConfig 传给本机 BitrateLimits。其他共享默认关闭。[发送流](../libratcast/src/session/media/media_session_stream.h) 在流锁内按订阅者保存压力与健康时间，换路即清除。仅多路直连且另一路最近 400 毫秒内有至少 1.5 Mbit/s 的正常吞吐样本时，单路受阻前 1.2 秒暂缓降速，随后到第 6 秒限制单次降速后的目标不低于 1.8 Mbit/s，当前更低时不会提速。已知上行瓶颈、转发、多路压力或持续拥塞仍可降速。用 MediaSessionTest 的 LegacySharing 和 GameShare 用例对照，再用两位观众分别验证单路限速和房主限速。共享仍使用一个编码器。
+
+[观战窗口](../app/qml/spectate/overlays/SpectateViewerWindow.qml) 再次可见时，若提交计数不变，每 180 毫秒最多检查四次。每秒采样也会检查可见但未提交的窗口。[VideoView](../app/video/video_view.cpp) 的 refreshPendingFrame 仅在有新帧积压时唤醒渲染，不主动消费或重复计数。查日志时区分 spectateViewerSurface 与 spectateObsOutput，隐藏窗口 0 FPS 正常。Windows 固定像素读回测试应在 100% 缩放进程下验证，实际游戏另查高 DPI、反复切窗、直播窗口连续性。
+
+批注发送在 [SpectateMarks](../app/qml/spectate/annotations/SpectateMarks.qml) 复用三个 SpectateRoomRequest，最多四段待发，按房间重置。sessionReset 通知输入层取消尾段。诊断对照发送接受、限速、失败、跳过和接收布局、时序丢弃计数。用 [协议](SPECTATE-WIRE.md) 对照新旧服务，不能把房间 HTTP 延时等同于视频丢帧。
+
 Windows 游戏共享对采集与编码使用同一个帧率上限。低码率持续时复用 `SizeAdapter` 降分辨率，带宽恢复并稳定后逐级回升。验证同时检查真实出帧情况、接收尺寸、观众呈现帧率，以及摄像头开关期间游戏流是否连续。
 
 Windows 房主共享先用 WGC 采集游戏窗口。接口报告可用仍需实测创建对象和首帧。WGC 创建失败时自动尝试通过 DXGI 从屏幕帧裁取游戏客户区，两种采集共用房主选择的帧率。成功切换后向房主短暂显示正在使用兼容采集。保持游戏完整位于启动采集时的横向显示器中。切后台、最小化、其他应用遮挡或切换输入桌面期间停止送出新游戏帧，恢复到可采集状态后继续。窗口局部采集的激光和查卡坐标以客户区为准。观众端沿用播放器的停帧检测显示「等待房主画面恢复…」，新帧到达后自动清除。录制仅游戏时使用同一类采集方式。[房主入口](../app/call/spectate_call.cpp) · [DXGI 实现](../engine/src/windows/desktop_duplication.cpp) · [观众播放器](../app/qml/spectate/overlays/SpectateViewerWindow.qml)

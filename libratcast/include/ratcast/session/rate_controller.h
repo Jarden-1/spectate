@@ -80,6 +80,8 @@ struct BitrateLimits {
     uint32_t min = 0;
     uint32_t start = 0;
     uint32_t max = 0;
+    /// Local policy only. Never signalled to the receiver.
+    bool protect_single_viewer_loss = false;
 
     friend bool operator==(const BitrateLimits&, const BitrateLimits&) = default;
 };
@@ -172,8 +174,9 @@ public:
     bool overused(const PathSignal& signal) const noexcept { return overuses(signal, lifetime_); }
 
     /// A path is overused (see overused(), or a subscriber's queue was full);
-    /// `path` is its latest signal. Returns the new target if it changed.
-    std::optional<uint32_t> on_overuse(Timestamp now, const PathSignal& path) noexcept;
+    /// `path` is its latest signal. A temporary floor can soften this cut, never raise.
+    std::optional<uint32_t> on_overuse(Timestamp now, const PathSignal& path,
+                                       uint32_t floor = 0) noexcept;
 
     /// A path reported no overuse. `capacity` is the least any path of the
     /// stream is known to carry, `carried` the least any of them carried over

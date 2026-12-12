@@ -111,6 +111,12 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     record("[qml] Spectate game-video submission FPS 85 1728 1080");
     record("[app] game share video limit 1440p 60 FPS 16 Mbit/s");
     record("[qml] Spectate game-video submission FPS 0 1728 1080 hidden");
+    record("[qml] Spectate game-video pending repaint spectateViewerSurface");
+    record("[qml] Spectate marks: accepted=8, limited=1, failed=0, skipped=0");
+    record(
+        "[qml] Spectate marks: shown=6, discarded=2, layout=1, timing=1, mean relay-to-render "
+        "ms=82");
+    record("[qml] Spectate marks: accepted=8, limited=1, failed=0, skipped=0 Private");
     record("[qml] Spectate laser hold viewer camera true");
     record("[qml] Spectate sharing toolbar collapsed false");
     record("[qml] Spectate laser hold viewer camera true Private");
@@ -138,6 +144,9 @@ TEST(SpectateDiagnosticsTest, KeepsMediaEvidenceAndExcludesPrivateLogLines) {
     EXPECT_TRUE(result.contains("game-video submission FPS 85 1728 1080"));
     EXPECT_TRUE(result.contains("game share video limit 1440p 60 FPS 16 Mbit/s"));
     EXPECT_TRUE(result.contains("game-video submission FPS 0 1728 1080 hidden"));
+    EXPECT_TRUE(result.contains("pending repaint spectateViewerSurface"));
+    EXPECT_TRUE(result.contains("accepted=8, limited=1, failed=0, skipped=0"));
+    EXPECT_TRUE(result.contains("shown=6, discarded=2, layout=1, timing=1"));
     EXPECT_TRUE(result.contains("Spectate laser hold viewer camera true"));
     EXPECT_TRUE(result.contains("sharing toolbar collapsed false"));
     EXPECT_TRUE(result.contains("sending camera 3"));

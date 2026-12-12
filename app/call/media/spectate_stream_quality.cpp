@@ -18,6 +18,7 @@ ScreenShareConfig spectate_game_share_config(int lines, int frame_rate, int bitr
     const bool reduced = frame_rate == 30;
     ScreenShareConfig config;
     config.window = true;
+    config.protect_single_viewer_loss = true;
     config.sound = false;
     config.bitrate_by_size = false;
     config.video.frame_rate_num = reduced ? 30 : 60;

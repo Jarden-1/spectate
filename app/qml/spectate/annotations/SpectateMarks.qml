@@ -30,6 +30,27 @@ Item {
         onCompleted: (reply, timedOut) => marks.finishPoll(reply, timedOut)
     }
     property double lastSend: 0
+    property var createMarkRequest: () => new XMLHttpRequest()
+    property var queuedMarks: []
+    Instantiator {
+        id: senders
+        model: 3
+        delegate: SpectateRoomRequest {
+            id: sender
+            property var segment: null
+            createRequest: marks.createMarkRequest
+            timeoutMs: 1000
+            onCompleted: (reply, timedOut) => {
+                const item = sender.segment
+                sender.segment = null
+                marks.finishMark(item, timedOut ? 0 : reply.status)
+            }
+        }
+    }
+    property int limited: 0
+    property int failed: 0
+    property int accepted: 0
+    property int skipped: 0
     property double lastCardsAt: 0
     property string lastCardsKey: ""
     property string layout: ""
@@ -41,6 +62,8 @@ Item {
     property int layoutDrops: 0
     property int timingDrops: 0
     property double delayTotal: 0
+
+    signal sessionReset()
 
     onReceivingChanged: reset()
     onTokenChanged: reset()
@@ -63,8 +86,18 @@ Item {
         lastCardsKey = ""
         lastCardsAt = 0
         lastSend = 0
+        markPump.stop()
+        queuedMarks = []
+        for (let i = 0; i < senders.count; ++i) {
+            const sender = senders.objectAt(i)
+            sender.cancel()
+            sender.segment = null
+        }
+        limited = failed = accepted = skipped = 0
+        shown = discarded = layoutDrops = timingDrops = delayTotal = 0
         layout = ""
         layoutSince = 0
+        sessionReset()
         schedulePoll(0)
     }
 
@@ -133,12 +166,60 @@ Item {
         schedulePoll(ready ? 0 : pollRetryMs)
     }
 
+    function finishMark(item, status) {
+        if (status === 200) ++accepted
+        else if (status === 429) {
+            ++limited
+            // The next segment already includes this one. Only retry the tail.
+            if (!item.retried && item.sent === lastSend && !queuedMarks.length &&
+                    Date.now() - item.created < 210) {
+                item.retried = true
+                queuedMarks.push(item)
+                lastSend = Date.now()
+                markPump.restart()
+            }
+        } else ++failed
+    }
+
+    function pumpMarks() {
+        const stamp = Date.now()
+        while (queuedMarks.length && stamp - queuedMarks[0].created > 280) {
+            queuedMarks.shift()
+            ++skipped
+        }
+        if (!queuedMarks.length) {
+            markPump.stop()
+            return
+        }
+        if (stamp - lastSend < 60) return
+        for (let i = 0; i < senders.count; ++i) {
+            const sender = senders.objectAt(i)
+            if (sender.active) continue
+            const item = queuedMarks.shift()
+            item.sent = lastSend = stamp
+            sender.segment = item
+            sender.send("POST", roomUrl, token, item.body)
+            break
+        }
+    }
+
+    Timer {
+        id: markPump
+        interval: 32
+        repeat: true
+        onTriggered: marks.pumpMarks()
+    }
+
     function sendMark(kind, frame, points, stroke) {
         const stamp = Date.now()
-        if (!ready || frame <= 0 || !points.length ||
-                stamp - lastSend < 55) return false
-        lastSend = stamp
-        post({ kind, frame, points, stroke })
+        if (!ready || !receiving || !token || !roomUrl || frame <= 0 || !points.length) return false
+        if (queuedMarks.length >= 4) {
+            queuedMarks.shift()
+            ++skipped
+        }
+        queuedMarks.push({ body: { kind, frame, points, stroke }, created: stamp })
+        if (!markPump.running) markPump.start()
+        pumpMarks()
         if (kind === "point") {
             const item = { local: true, color: localColor, kind, points, label: "", until: stamp + pointDurationMs }
             visibleMarks = visibleMarks.concat([item]).slice(-64)
@@ -218,6 +299,10 @@ Item {
         running: marks.receiving
         repeat: true
         onTriggered: {
+            if (marks.accepted || marks.limited || marks.failed || marks.skipped)
+                console.info("Spectate marks: accepted=" + marks.accepted + ", limited=" + marks.limited
+                    + ", failed=" + marks.failed + ", skipped=" + marks.skipped)
+            marks.accepted = marks.limited = marks.failed = marks.skipped = 0
             if (marks.shown || marks.discarded)
                 console.info("Spectate marks: shown=" + marks.shown + ", discarded=" + marks.discarded
                     + ", layout=" + marks.layoutDrops + ", timing=" + marks.timingDrops

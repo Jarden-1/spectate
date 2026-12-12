@@ -100,6 +100,7 @@ struct VideoPublisherConfig {
     bool bitrate_by_size = false;
     /// 1080-line bitrate reference for the size adapter at the configured frame rate.
     uint32_t size_adaptation_bitrate = 0;
+    bool protect_single_viewer_loss = false;  ///< cushion isolated loss on a shared game stream
     uint32_t high_resolution_min_bitrate = 0;
     /// Each frame as it goes to the session, on the encoder's thread, with
     /// the stream as announced: what a recording of this side's own

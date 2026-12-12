@@ -60,6 +60,9 @@ QString spectate_diagnostic_tail(const QString& log_path) {
         R"(cannot (?:open a process's sound|set a process's sound up|start hearing a process's sound): HRESULT 0x[0-9a-f]{8}(?: \([A-Z_]+\))?$|)"
         R"(video (?:encoder|decoder): |game window duplication (?:paused|resumed)$)|)"
         R"(\[qml\] Spectate (?:game-video submission FPS |)"
+        R"(game-video pending repaint spectate(?:ViewerSurface|ObsOutput)$|)"
+        R"(marks: (?:accepted=\d+, limited=\d+, failed=\d+, skipped=\d+|)"
+        R"(shown=\d+, discarded=\d+, layout=\d+, timing=\d+, mean relay-to-render ms=\d+)$|)"
         R"(laser (?:hold|toggle|off) (?:host|viewer) camera (?:true|false)$|)"
         R"(sharing toolbar collapsed (?:true|false)$)))"));
     static const QRegularExpression private_data(QStringLiteral(

@@ -70,6 +70,100 @@ Rectangle {
             marks.pending = []
         }
 
+        function mockTransport() {
+            const sent = []
+            marks.createPollRequest = () => ({
+                open() {}, setRequestHeader() {}, send() {}, abort() {}
+            })
+            marks.createMarkRequest = () => ({
+                aborted: false, readyState: 0, status: 0,
+                open() {}, setRequestHeader() {},
+                send(body) { this.body = JSON.parse(body); sent.push(this) },
+                abort() { this.aborted = true },
+                finish(status) {
+                    this.status = status
+                    this.readyState = XMLHttpRequest.DONE
+                    this.onreadystatechange()
+                }
+            })
+            marks.roomUrl = "http://localhost/rooms/test/annotations"
+            marks.token = "one"
+            marks.receiving = true
+            marks.ready = true
+            return sent
+        }
+
+        function test_oneLostSegmentCoveredWithoutJoiningSeparateStrokes() {
+            const sent = mockTransport()
+            layer.previousSegment = []
+            layer.stroke = 1
+            layer.points = Array.from({length: 24}, (_, i) => [i / 100, 0.2])
+            layer.flushTrail()
+            compare(sent.length, 1)
+            compare(sent[0].body.points.length, 6)
+            layer.points = layer.points.concat([[0.4, 0.2], [0.5, 0.2]])
+            layer.flushTrail()
+            sent[0].finish(429)
+            tryCompare(sent, "length", 2)
+            compare(sent[1].body.points.slice(0, 6), sent[0].body.points)
+            compare(sent[1].body.points[7][0], 0.5)
+            verify(sent[1].body.points.length <= 12)
+            sent[1].finish(200)
+            layer.drawing = true
+            mousePress(layer, 100, 120, Qt.LeftButton)
+            compare(layer.previousSegment.length, 0)
+            mouseRelease(layer, 100, 120, Qt.LeftButton)
+        }
+
+        function test_legacyRateLimitRetriesTailOnlyOnce() {
+            const sent = mockTransport()
+            verify(marks.sendMark("trail", 2200, [[0,0],[1,1]], 1))
+            sent[0].finish(429)
+            tryCompare(sent, "length", 2)
+            compare(sent[1].body, sent[0].body)
+            sent[1].finish(429)
+            wait(150)
+            compare(sent.length, 2)
+            compare(marks.limited, 2)
+        }
+
+        function test_rejoiningCancelsLayerRetry() {
+            layer.drawing = true
+            mousePress(layer, 100, 120, Qt.LeftButton)
+            mouseMove(layer, 210, 190)
+            mouseRelease(layer, 210, 190, Qt.LeftButton)
+            const sent = mockTransport()
+            wait(150)
+            compare(sent.length, 0)
+            compare(layer.points.length, 0)
+            compare(layer.previousSegment.length, 0)
+        }
+
+        function test_stalledPostsAreBoundedAndTimeOut() {
+            const sent = mockTransport()
+            for (let i = 1; i <= 10; ++i)
+                verify(marks.sendMark("point", 2200, [[0.1, 0.2]], i))
+            compare(marks.queuedMarks.length, 4)
+            tryCompare(sent, "length", 3)
+            tryCompare(marks, "failed", 3, 2500)
+            compare(marks.queuedMarks.length, 0)
+            compare(marks.skipped, 7)
+            verify(sent.every(request => request.aborted))
+        }
+
+        function test_latePostCannotRetryIntoNewRoom() {
+            const sent = mockTransport()
+            verify(marks.sendMark("point", 2200, [[0,0]], 1))
+            verify(marks.sendMark("point", 2200, [[1,1]], 2))
+            marks.token = "two"
+            verify(sent[0].aborted)
+            sent[0].finish(429)
+            wait(100)
+            compare(sent.length, 1)
+            compare(marks.limited, 0)
+            compare(marks.queuedMarks.length, 0)
+        }
+
         function test_releasingShortcutFinishesAnActiveStroke() {
             layer.drawing = true
             mousePress(layer, 100, 120, Qt.LeftButton)

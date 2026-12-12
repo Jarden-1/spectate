@@ -42,6 +42,33 @@ Window {
         viewerSurface.leaveRequested()
     }
 
+    // The embedded window can return at exactly the same bounds. Give Qt a
+    // second chance after Win32 has finished showing it, without resetting OBS.
+    Timer {
+        id: resumePaint
+        property double baseline: 0
+        property int attempts: 0
+        interval: 180
+        repeat: true
+        onTriggered: {
+            if (!viewerSurface.visible || !viewerSurface.watching ||
+                    picture.submittedFrames() !== baseline) {
+                stop()
+                return
+            }
+            picture.refreshPendingFrame()
+            if (++attempts >= 4) stop()
+        }
+    }
+    onVisibleChanged: {
+        resumePaint.stop()
+        if (visible && watching && objectName === "spectateViewerSurface") {
+            resumePaint.baseline = picture.submittedFrames()
+            resumePaint.attempts = 0
+            resumePaint.restart()
+        }
+    }
+
     Timer {
         id: frameSamples
 
@@ -77,6 +104,9 @@ Window {
                 frameSamples.hasPicture = true
                 frameSamples.lastFrame = now
             }
+            if (count === 0 && viewerSurface.visible && picture.refreshPendingFrame() &&
+                    !frameSamples.stalled)
+                console.info("Spectate game-video pending repaint", viewerSurface.objectName)
             frameSamples.fps = Math.round(1000 * count / Math.max(1, now - frameSamples.lastSample))
             if (!viewerSurface.visible) frameSamples.lastFrame = now
             frameSamples.stalled = viewerSurface.visible && frameSamples.hasPicture && now - frameSamples.lastFrame > 2000
@@ -86,7 +116,7 @@ Window {
             if (++frameSamples.fpsSamples % 5 === 0)
                 console.info("Spectate game-video submission FPS", frameSamples.fps,
                              picture.pictureSize.width, picture.pictureSize.height,
-                             viewerSurface.visible ? "visible" : "hidden")
+                             viewerSurface.visible ? "visible" : "hidden", viewerSurface.objectName)
             if (frameSamples.hasPicture || viewerSurface.frameAvailable)
                 viewerSurface.frameStatusReported(viewerSurface.frameAvailable)
         }

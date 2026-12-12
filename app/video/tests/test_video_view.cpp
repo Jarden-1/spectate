@@ -127,6 +127,24 @@ TEST_F(VideoViewTest, DrawsEachLayoutAndColourSpaceInItsColours) {
     EXPECT_EQ(view_->pictureSize(), QSize(64, 64));
 }
 
+TEST_F(VideoViewTest, HiddenViewerKeepsOnlyTheNewestFrameAcrossResume) {
+    EXPECT_FALSE(view_->refreshPendingFrame());
+    show(quadrants(64, 64, PixelFormat::I420, {}));
+    show(quadrants(32, 64, PixelFormat::I420, {}));
+    EXPECT_FALSE(view_->refreshPendingFrame());
+    EXPECT_EQ(view_->submittedFrames(), 0);
+    window_->show();
+    view_->refreshPendingFrame();
+    const QImage image = draw();
+    EXPECT_EQ(view_->submittedFrames(), 1);
+    // The grab is in physical pixels even when the window uses scaled coordinates.
+    EXPECT_TRUE(near(image.pixel(image.width() * 7 / 16, image.height() / 4), kQuadrants[0]));
+    EXPECT_TRUE(near(image.pixel(image.width() / 4, image.height() / 2), qRgb(0, 0, 0)));
+    EXPECT_FALSE(view_->refreshPendingFrame());
+    view_->clear();
+    EXPECT_FALSE(view_->refreshPendingFrame());
+}
+
 TEST_F(VideoViewTest, APictureOfAnotherShapeIsFittedAnew) {
     show(quadrants(64, 64, PixelFormat::I420, {}));
     draw();

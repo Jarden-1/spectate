@@ -55,6 +55,8 @@ public:
 
     /// Draw nothing until the next picture.
     Q_INVOKABLE void clear();
+    /// GUI thread only. Wake a stalled surface without resubmitting a stale frame.
+    Q_INVOKABLE bool refreshPendingFrame();
     Q_INVOKABLE double submittedFrames() const { return double(submitted_frames_.load()); }
     Q_INVOKABLE double submittedCaptureMs() const { return double(submitted_capture_ms_.load()); }
 

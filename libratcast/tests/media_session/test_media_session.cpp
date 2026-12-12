@@ -677,6 +677,76 @@ TEST_F(MediaSessionTest, RateControlRampsPastWhereThePathFilledUpOnlyOnceItCarri
     EXPECT_EQ(sender.bitrates.back(), 3'469'247u);
 }
 
+TEST_F(MediaSessionTest, LegacySharingCutsTheCommonRateForOneSlowViewer) {
+    Party other(hub, clock, 3);
+    connect(sender, other);
+    add_rated_stream();
+    subscribe(receiver, 2);
+    subscribe(other, 2);
+    sender.session.on_peer_path(other.id, carried(0));
+    clock.advance(100ms);
+    sender.session.on_peer_path(other.id, carried(25'000));
+    sender.session.on_peer_path(receiver.id, carried(5'000, 1));
+    EXPECT_EQ(sender.session.outgoing_stats(2)->bitrate, 1'700'000u);
+}
+
+TEST_F(MediaSessionTest, GameShareCushionsOneSlowViewerButStillAdaptsToPersistentLoss) {
+    Party other(hub, clock, 3);
+    connect(sender, other);
+    auto limits = kBitrate;
+    limits.protect_single_viewer_loss = true;
+    ASSERT_TRUE(sender.session.add_stream(screen(2), limits));
+    hub.deliver_all();
+    subscribe(receiver, 2);
+    subscribe(other, 2);
+    sender.session.on_peer_path(other.id, carried(0));
+    for (uint64_t i = 1; i <= 70; ++i) {
+        clock.advance(100ms);
+        sender.session.on_peer_path(other.id, carried(25'000 * i));
+        sender.session.on_peer_path(receiver.id, carried(5'000 * i, i));
+        const auto target = sender.session.outgoing_stats(2)->bitrate;
+        if (i <= 12) EXPECT_EQ(target, kBitrate.start);
+        if (i > 12 && i <= 60) EXPECT_EQ(target, 1'800'000u);
+    }
+    EXPECT_LT(sender.session.outgoing_stats(2)->bitrate, 1'800'000u);
+}
+
+TEST_F(MediaSessionTest, GameShareStillCutsWhenBothPathsLoseFrames) {
+    Party other(hub, clock, 3);
+    connect(sender, other);
+    auto limits = kBitrate;
+    limits.protect_single_viewer_loss = true;
+    ASSERT_TRUE(sender.session.add_stream(screen(2), limits));
+    hub.deliver_all();
+    subscribe(receiver, 2);
+    subscribe(other, 2);
+    sender.session.on_peer_path(other.id, carried(0));
+    clock.advance(100ms);
+    sender.session.on_peer_path(other.id, carried(30'000));
+    sender.session.on_peer_path(receiver.id, carried(30'000, 1));
+    EXPECT_TRUE(sender.bitrates.empty());
+    clock.advance(100ms);
+    sender.session.on_peer_path(other.id, carried(60'000, 1));
+    EXPECT_LT(sender.session.outgoing_stats(2)->bitrate, kBitrate.start);
+}
+
+TEST_F(MediaSessionTest, GameShareCannotRelyOnAStaleHealthyPath) {
+    Party other(hub, clock, 3);
+    connect(sender, other);
+    auto limits = kBitrate;
+    limits.protect_single_viewer_loss = true;
+    ASSERT_TRUE(sender.session.add_stream(screen(2), limits));
+    hub.deliver_all();
+    subscribe(receiver, 2);
+    subscribe(other, 2);
+    sender.session.on_peer_path(other.id, carried(0));
+    clock.advance(100ms);
+    sender.session.on_peer_path(other.id, carried(30'000));
+    clock.advance(500ms);
+    sender.session.on_peer_path(receiver.id, path(1));
+    EXPECT_EQ(sender.bitrates, Bitrates{1'700'000});
+}
+
 TEST_F(MediaSessionTest, CopiesThroughAFullUplinkShareIt) {
     Party other(hub, clock, 3);
     connect(sender, other);

@@ -911,7 +911,8 @@ int run_spectate_window(QGuiApplication& app, QQmlApplicationEngine& engine, Lin
         }
         place_room_overlays(room, game, overlays, available, viewing);
         // Showing the embedded child at the same bounds can leave Qt without a paint event.
-        if (viewing && viewer_repaint_pending && IsChild(game, viewer)) {
+        if (viewing && (viewer_repaint_pending || (foreground_changed && foreground)) &&
+            IsChild(game, viewer)) {
             viewer_repaint_pending = false;
             InvalidateRect(viewer, nullptr, FALSE);
         }

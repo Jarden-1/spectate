@@ -212,7 +212,10 @@ std::optional<BitrateLimits> VideoPublisher::bitrate_limits() const {
                                cadence_.max_bitrate)
             : cadence_.max_bitrate;
     const uint32_t start = std::min(config_.start_bitrate, max);
-    return BitrateLimits{.min = std::min(config_.min_bitrate, start), .start = start, .max = max};
+    return BitrateLimits{.min = std::min(config_.min_bitrate, start),
+                         .start = start,
+                         .max = max,
+                         .protect_single_viewer_loss = config_.protect_single_viewer_loss};
 }
 
 VideoPublisherStats VideoPublisher::stats() const {
